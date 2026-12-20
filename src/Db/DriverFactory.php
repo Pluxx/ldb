@@ -82,6 +82,7 @@ final class DriverFactory
                 'database' => isset($p['database']) ? (string) $p['database'] : null,
                 'user' => isset($p['user']) ? (string) $p['user'] : null,
                 'read_only' => !empty($p['read_only']) || $this->config->bool('read_only'),
+                'env' => self::normalizeEnv($p['env'] ?? null),
             ];
         }
         return $out;
@@ -248,6 +249,40 @@ final class DriverFactory
             }
         }
         return false;
+    }
+
+    /** Environment tags a preset may carry (`'env' => 'production'`); drives the UI colour cue. */
+    public const ENVS = ['production', 'staging', 'development', 'test'];
+
+    /**
+     * Environment tag of a connection, taken from its preset (re-read on every request, like
+     * read_only), or null when the connection has no preset or the preset no valid `env`.
+     * @param array<string,mixed> $conn
+     */
+    public function env(array $conn): ?string
+    {
+        $presetId = isset($conn['preset']) && $conn['preset'] !== '' ? (string) $conn['preset'] : null;
+        if ($presetId === null) {
+            return null;
+        }
+        foreach ($this->config->arr('servers') as $i => $p) {
+            if (is_array($p) && (string) ($p['id'] ?? $i) === $presetId) {
+                return self::normalizeEnv($p['env'] ?? null);
+            }
+        }
+        return null;
+    }
+
+    /** @param mixed $env */
+    private static function normalizeEnv($env): ?string
+    {
+        if (!is_string($env)) {
+            return null;
+        }
+        $env = strtolower(trim($env));
+        $aliases = ['prod' => 'production', 'stage' => 'staging', 'dev' => 'development', 'testing' => 'test'];
+        $env = $aliases[$env] ?? $env;
+        return in_array($env, self::ENVS, true) ? $env : null;
     }
 
     /** @param mixed $v */

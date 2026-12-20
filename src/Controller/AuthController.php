@@ -19,6 +19,7 @@ final class AuthController extends AbstractController
             'csrf' => $this->session->csrf()->token(),
             'connections' => array_map(function (array $c): array {
                 $c['read_only'] = $this->factory->isReadOnly($c);
+                $c['env'] = $this->factory->env($c);
                 return $c;
             }, $this->session->connections()),
             'presets' => $this->factory->presets(),

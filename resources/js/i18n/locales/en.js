@@ -1048,6 +1048,11 @@ export default {
   'readonly.error': 'Not allowed: this connection is read-only.',
   'readonly.unavailableTitle': 'Read-only connection',
   'readonly.unavailable': 'This action changes data or structure and is disabled for read-only connections.',
+  'env.production': 'Production',
+  'env.staging': 'Staging',
+  'env.development': 'Development',
+  'env.test': 'Test',
+  'env.badgeTitle': 'Environment: {env}',
 
   // ---- server version support (banner for servers older than the supported minimum)
   'version.unsupported': 'This server version is older than LDB supports. Some features may not work.',

@@ -18,6 +18,9 @@ return [
         // ['id' => 'mssql', 'label' => 'SQL Server', 'driver' => 'sqlsrv', 'host' => 'mssql', 'port' => 1433],
         // 'read_only' => true forces read-only connections for a preset (users cannot turn it off):
         // ['id' => 'prod', 'label' => 'Production (read-only)', 'driver' => 'mysql', 'host' => 'db.prod', 'read_only' => true],
+        // 'env' tags a preset as 'production', 'staging', 'development' or 'test': LDB then shows a coloured
+        // badge and a stripe at the top of the window and prefixes the tab title, so environments are hard to confuse:
+        // ['id' => 'live', 'label' => 'Shop DB', 'driver' => 'mysql', 'host' => 'db.prod', 'env' => 'production'],
         // Per-preset driver 'options' (all optional):
         //   MySQL:      ['ssl_ca' => '/etc/ssl/ca.pem', 'ssl_verify' => true]
         //   PostgreSQL: ['sslmode' => 'require']   (disable, allow, prefer, require, verify-ca, verify-full)

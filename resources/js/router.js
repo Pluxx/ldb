@@ -133,6 +133,7 @@ export function setLeaveGuard(fn) {
  * @param {(route: object) => Promise<HTMLElement>} h.mount  ensure the shell and return the outlet
  * @param {(route: object) => Promise<object>} h.context  build ctx extras (e.g. caps)
  * @param {(route: object, ctx: object) => void} [h.after]  called after render (breadcrumbs …)
+ * @param {(route: object) => string} [h.titlePrefix]  prepended to document.title
  * @param {() => string} h.fallback  default hash when nothing matches
  */
 export function startRouter(h) {
@@ -213,7 +214,8 @@ async function handle() {
   outlet.replaceChildren(container);
   currentView = view;
   try {
-    document.title = `${view.title ? view.title(fullCtx) : ''} · LDB`.replace(/^ · /, '');
+    const prefix = hooks.titlePrefix?.(route) || '';
+    document.title = prefix + `${view.title ? view.title(fullCtx) : ''} · LDB`.replace(/^ · /, '');
   } catch { document.title = 'LDB'; }
   try {
     await view.render(container, fullCtx);

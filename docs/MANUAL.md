@@ -318,6 +318,7 @@ password; the host and port are fixed by you. Credentials are never stored in th
 | `host`, `port` | Server address. The port defaults to the engine's standard port. |
 | `database` | Optional default database or schema to open after login. |
 | `read_only` | `true` forces read-only connections for this preset; users cannot turn it off. |
+| `env` | `'production'`, `'staging'`, `'development'` or `'test'` (also `prod`, `stage`, `dev`). LDB shows a coloured badge next to the connection name, a coloured stripe at the top of the window (red, amber, green, violet) and prefixes the browser tab title, so environments are hard to confuse. Other values are ignored. |
 | `options` | Optional driver options, for example `['pdo_driver' => 'dblib']` for SQL Server. |
 
 Preset host and port are visible to anyone who can reach the login page. Do not expose

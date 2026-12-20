@@ -158,6 +158,12 @@
   }
   ::selection { background: var(--o-selection); }
   :focus { outline: none; }
+  /* Environment stripe for presets tagged with 'env' (shell.js sets <html data-env>). */
+  html[data-env="production"] { --o-env: var(--o-danger); }
+  html[data-env="staging"] { --o-env: var(--o-warning); }
+  html[data-env="development"] { --o-env: var(--o-success); }
+  html[data-env="test"] { --o-env: var(--o-accent); }
+  html[data-env] .app-header { box-shadow: inset 0 3px 0 var(--o-env); }
   :focus-visible {
     outline: 2px solid var(--o-accent);
     outline-offset: 2px;

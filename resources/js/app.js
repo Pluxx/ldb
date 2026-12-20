@@ -17,7 +17,7 @@ import { toast } from './ui/toast.js';
 import { startRouter, navigate, refresh, href, currentRoute } from './router.js';
 import { mountShell } from './layout/shell.js';
 import { getCaps, getDatabases, getObjects, clearCache } from './data.js';
-import { setAuth, logout, changeLocale, isReadOnly } from './session.js';
+import { setAuth, logout, changeLocale, isReadOnly, envOf } from './session.js';
 
 let shell = null;
 let root = null;
@@ -229,6 +229,11 @@ async function boot() {
     guard,
     mount,
     context,
+    // Tab title prefix for connections tagged production/staging/…, e.g. "[Production] users · LDB".
+    titlePrefix: (route) => {
+      const env = route.conn ? envOf(route.conn) : null;
+      return env ? `[${t(`env.${env}`)}] ` : '';
+    },
     fallback: () => (authed() ? href.server(firstConn()) : href.login()),
   });
 }

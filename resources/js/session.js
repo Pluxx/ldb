@@ -32,6 +32,23 @@ export function isReadOnly(conn) {
   return !!c?.read_only;
 }
 
+/** Environment tags a preset may carry (config `'env'`), mapped to a badge style. */
+const ENV_BADGE = { production: 'badge-danger', staging: 'badge-warning', development: 'badge-success', test: 'badge-accent' };
+
+/**
+ * Environment tag of a connection ('production' | 'staging' | 'development' | 'test'), or null.
+ * Set per preset on the server; unknown values are ignored.
+ * @param {string|number|object} conn  connection id or connection meta object
+ * @returns {string|null}
+ */
+export function envOf(conn) {
+  const c = conn && typeof conn === 'object' ? conn : connections().find((x) => String(x.id) === String(conn));
+  return c?.env && ENV_BADGE[c.env] ? c.env : null;
+}
+
+/** Badge class for an environment tag (see envOf). */
+export const envBadgeClass = (env) => ENV_BADGE[env] || '';
+
 /**
  * Drop menu items marked `write: true` when the connection is read-only, then tidy up
  * leading/trailing/double separators.

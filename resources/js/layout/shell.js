@@ -13,8 +13,14 @@ import { appStore, storage } from '../store.js';
 import { href, navigate } from '../router.js';
 import { setTheme, themeIcon } from '../ui/theme.js';
 import { createSidebar } from './sidebar.js';
-import { changeLocale, logout, isReadOnly } from '../session.js';
+import { changeLocale, logout, isReadOnly, envOf, envBadgeClass } from '../session.js';
 import { getOverview } from '../data.js';
+
+/** Mirror the current connection's environment tag on <html data-env> (drives the top stripe). */
+function setEnvAttr(env) {
+  if (env) document.documentElement.dataset.env = env;
+  else delete document.documentElement.dataset.env;
+}
 
 /** Display label of a connection. */
 export function connectionLabel(c) {
@@ -75,15 +81,17 @@ export function mountShell(root) {
   // Lock badge for read-only connections (shown/hidden in update()).
   const roBadge = h('span', { class: 'badge badge-warning', title: t('readonly.badgeTitle'), hidden: true },
     icon('lock'), h('span', { class: 'hidden sm:inline' }, t('readonly.badge')));
+  // Environment tag of the preset (config 'env'): coloured badge + stripe on <html data-env>.
+  const envBadge = h('span', { class: 'badge', hidden: true });
   const connBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm min-w-0 gap-1.5 text-fg', 'aria-label': t('topbar.connection') },
-    icon('server', 'text-muted'), connLabel, roBadge, icon('chevron-down', 'size-3.5 text-muted'));
+    icon('server', 'text-muted'), connLabel, envBadge, roBadge, icon('chevron-down', 'size-3.5 text-muted'));
   bindMenu(connBtn, () => {
     const { auth, route } = appStore.get();
     const items = [{ header: t('topbar.connections') }];
     for (const c of auth?.connections || []) {
       items.push({
         label: connectionLabel(c), icon: isReadOnly(c) ? 'lock' : (c.driver === 'sqlite' ? 'hard-drive' : 'server'), dir: 'auto',
-        hint: [c.server || c.version || c.driver, isReadOnly(c) ? t('readonly.badge') : null].filter(Boolean).join(' · '), checked: String(c.id) === String(route?.conn),
+        hint: [c.server || c.version || c.driver, envOf(c) ? t(`env.${envOf(c)}`) : null, isReadOnly(c) ? t('readonly.badge') : null].filter(Boolean).join(' · '), checked: String(c.id) === String(route?.conn),
         onSelect: () => navigate(href.server(c.id)),
       });
     }
@@ -142,7 +150,7 @@ export function mountShell(root) {
 
   const logoutBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-icon', 'aria-label': t('topbar.logout'), title: t('topbar.logout'), onClick: () => logout().catch(toastError) }, icon('log-out'));
 
-  const header = h('header', { class: 'safe-x flex h-12 shrink-0 items-center gap-1.5 border-b border-border bg-surface px-2 pt-[env(safe-area-inset-top)] sm:gap-2 sm:px-3' },
+  const header = h('header', { class: 'app-header safe-x flex h-12 shrink-0 items-center gap-1.5 border-b border-border bg-surface px-2 pt-[env(safe-area-inset-top)] sm:gap-2 sm:px-3' },
     menuBtn, logo,
     h('span', { class: 'mx-1 hidden h-5 w-px bg-border sm:block', 'aria-hidden': 'true' }),
     connBtn, crumbNav,
@@ -208,11 +216,18 @@ export function mountShell(root) {
       connLabel.textContent = connectionLabel(c);
       roBadge.hidden = !isReadOnly(c || {});
       connBtn.title = roBadge.hidden ? '' : t('readonly.badgeTitle');
+      const env = envOf(c || {});
+      envBadge.hidden = !env;
+      envBadge.className = `badge ${envBadgeClass(env)}`;
+      envBadge.textContent = env ? t(`env.${env}`) : '';
+      envBadge.title = env ? t('env.badgeTitle', { env: t(`env.${env}`) }) : '';
+      setEnvAttr(env);
       renderCrumbs(route);
       renderVersionBanner(c);
       sidebar.update(route).catch((e) => console.error(e));
     },
     destroy() {
+      setEnvAttr(null);
       offs.forEach((f) => f());
       sidebar.destroy();
     },
