@@ -151,6 +151,59 @@ final class ConfigTest extends TestCase
         $this->assertStringContainsString("'theme_default' should be one of", $w);
     }
 
+    public function testBoolOptionsWrittenAsStrings(): void
+    {
+        // A mistyped boolean must not switch a feature on: 'false' / 'no' / 'off' are false (as in LDB_* variables).
+        foreach (['false', 'FALSE', 'no', 'off', '0', '', ' false '] as $v) {
+            $this->assertFalse((new Config(['allow_arbitrary_server' => $v]))->bool('allow_arbitrary_server'), var_export($v, true));
+        }
+        foreach (['true', 'yes', 'on', '1', 'TRUE'] as $v) {
+            $this->assertTrue((new Config(['read_only' => $v]))->bool('read_only'), var_export($v, true));
+        }
+        $this->assertTrue((new Config(['read_only' => 1]))->bool('read_only'));
+        $this->assertFalse((new Config(['read_only' => 0]))->bool('read_only'));
+    }
+
+    public function testWarningMarkerIsPrivateAndOncePerSet(): void
+    {
+        $base = sys_get_temp_dir() . '/ldb_cfgwarn_test_' . bin2hex(random_bytes(4));
+        mkdir($base, 0700);
+        $prevLog = (string) ini_set('error_log', $base . '/php.log');
+        try {
+            $dir = $base . '/markers';
+            $this->assertTrue(Config::warningsUnreported(['a'], $dir));
+            $this->assertFalse(Config::warningsUnreported(['a'], $dir));
+            $this->assertTrue(Config::warningsUnreported(['a', 'b'], $dir));
+            $this->assertSame(0700, fileperms($dir) & 0777);
+
+            if (DIRECTORY_SEPARATOR === '/' && function_exists('posix_geteuid')) {
+                // A directory planted by someone else (here: a symlink to another directory, and a
+                // world-writable one) is never written to; the warnings are then logged every time.
+                mkdir($base . '/victim', 0700);
+                symlink($base . '/victim', $base . '/planted');
+                $this->assertTrue(Config::warningsUnreported(['a'], $base . '/planted'));
+                $this->assertTrue(Config::warningsUnreported(['a'], $base . '/planted'));
+                $this->assertSame(['.', '..'], scandir($base . '/victim'));
+                mkdir($base . '/shared', 0777);
+                chmod($base . '/shared', 0777);
+                $this->assertTrue(Config::warningsUnreported(['a'], $base . '/shared'));
+                $this->assertSame(['.', '..'], scandir($base . '/shared'));
+            }
+        } finally {
+            ini_set('error_log', $prevLog);
+            exec('rm -rf ' . escapeshellarg($base));
+        }
+    }
+
+    public function testDirectLoginTwoFactorBypassWarns(): void
+    {
+        $base = ['direct_login' => true, 'direct_login_origins' => ['https://panel.example.com'], 'direct_login_bypass_2fa' => true];
+        $c = Config::load($this->file($base + ['secret_key' => str_repeat('k', 32), 'data_dir' => '/srv/ldb']), [], false);
+        $this->assertStringContainsString("'direct_login_bypass_2fa' is on while two-factor authentication is set up", implode("\n", $c->warnings()));
+        // Without 2FA there is nothing to bypass.
+        $this->assertSame([], Config::load($this->file($base), [], false)->warnings());
+    }
+
     public function testShortSecretsWarn(): void
     {
         $c = Config::load($this->file(['sso_secret' => 'short', 'secret_key' => 'tiny']), [], false);

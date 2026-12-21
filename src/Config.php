@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ldb;
 
+use Ldb\Support\PrivateDir;
+
 /**
  * Immutable application configuration: defaults merged with config/config.php (if present).
  */
@@ -68,7 +70,7 @@ final class Config
         'direct_login_origins' => [],
         // Preset ids direct login may use ([] = all presets; free hosts/SQLite as on the login form).
         'direct_login_allowed_presets' => [],
-        // Skip the 2FA code step for direct logins (the panel authenticates the user itself).
+        // Skip the 2FA code step for direct logins. Weakens 2FA: the password alone is then enough (SECURITY.md).
         'direct_login_bypass_2fa' => false,
         // Origins that may show LDB in an iframe (CSP frame-ancestors); [] = none (X-Frame-Options: DENY).
         'frame_ancestors' => [],
@@ -168,17 +170,37 @@ final class Config
         if ($warnings === []) {
             return;
         }
-        if (PHP_SAPI !== 'cli') {
-            // One log entry per distinct warning set, not one per request.
-            $marker = sys_get_temp_dir() . '/ldb_cfgwarn_' . substr(hash('sha256', implode("\n", $warnings)), 0, 16);
-            if (is_file($marker)) {
-                return;
-            }
-            @touch($marker);
+        // Web requests: one log entry per distinct warning set, not one per request.
+        if (PHP_SAPI !== 'cli' && !self::warningsUnreported($warnings)) {
+            return;
         }
         foreach ($warnings as $w) {
             error_log('[ldb] config warning: ' . $w);
         }
+    }
+
+    /**
+     * True the first time this warning set is seen (a marker file is created), false afterwards.
+     * The markers live in a private per-install directory (PrivateDir, default in
+     * sys_get_temp_dir()), so other local users can neither plant a symlink that we would follow
+     * nor silence the warnings; an unsafe directory means: report every time.
+     * @param list<string> $warnings
+     * @internal public for tests
+     */
+    public static function warningsUnreported(array $warnings, ?string $dir = null): bool
+    {
+        $dir = $dir ?? PrivateDir::tempPath('ldb_cfgwarn_', __DIR__);
+        if (!PrivateDir::ensure($dir, 'config warning de-duplication')) {
+            return true;
+        }
+        $marker = $dir . DIRECTORY_SEPARATOR . substr(hash('sha256', implode("\n", $warnings)), 0, 16);
+        $fh = @fopen($marker, 'x'); // O_CREAT|O_EXCL: never follows an existing path
+        if ($fh === false) {
+            clearstatcache(true, $marker);
+            return !file_exists($marker) && !is_link($marker);
+        }
+        fclose($fh);
+        return true;
     }
 
     /** @return mixed */
@@ -187,9 +209,17 @@ final class Config
         return array_key_exists($key, $this->values) ? $this->values[$key] : $default;
     }
 
+    /**
+     * Boolean option. Strings are read like LDB_* variables ('false', 'no', 'off', '0' and ''
+     * are false), so a quoted 'false' in config.php cannot switch a feature on.
+     */
     public function bool(string $key): bool
     {
-        return (bool) $this->get($key, false);
+        $v = $this->get($key, false);
+        if (is_string($v)) {
+            return !in_array(strtolower(trim($v)), ['', '0', 'false', 'no', 'off'], true);
+        }
+        return (bool) $v;
     }
 
     public function int(string $key, int $default = 0): int
@@ -203,6 +233,20 @@ final class Config
     {
         $v = $this->get($key, []);
         return is_array($v) ? $v : [];
+    }
+
+    /**
+     * List of strings (e.g. preset ids). A single non-empty string counts as a one-element list,
+     * so a restriction written without brackets still restricts instead of meaning "all".
+     * @return list<string>
+     */
+    public function strings(string $key): array
+    {
+        $v = $this->get($key, []);
+        if (is_string($v) || is_int($v)) {
+            return trim((string) $v) === '' ? [] : [trim((string) $v)];
+        }
+        return is_array($v) ? array_values(array_map('strval', array_filter($v, 'is_scalar'))) : [];
     }
 
     /** @return array<string,mixed> */

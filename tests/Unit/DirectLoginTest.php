@@ -203,6 +203,12 @@ final class DirectLoginTest extends TestCase
             'only allows presets',
         );
         $this->expectRejected(fn() => DirectLogin::loginInput(['driver' => 'sqlite', 'database' => '/x.db'], $restricted), 'only allows presets');
+        // A single preset id written as a string (not a list) restricts too, instead of allowing everything.
+        $single = $this->config(['direct_login_allowed_presets' => 'prod', 'allow_arbitrary_server' => true]);
+        $this->expectRejected(fn() => DirectLogin::loginInput(self::fields(), $single), 'preset "mariadb" is not in direct_login_allowed_presets');
+        $this->expectRejected(fn() => DirectLogin::loginInput(['driver' => 'mysql', 'host' => '10.0.0.1', 'user' => 'u'], $single), 'only allows presets');
+        [$input] = DirectLogin::loginInput(self::fields(['preset' => 'prod']), $single);
+        $this->assertSame('prod', $input['preset']);
     }
 
     public function testLoginFormPolicyStillApplies(): void

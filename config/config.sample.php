@@ -175,8 +175,9 @@ return [
     // Preset ids direct login may use; [] = all presets (plus free hosts and SQLite files exactly
     // as the login form allows them). A non-empty list allows only those presets.
     'direct_login_allowed_presets' => [],
-    // Skip the 2FA code step (and twofa_required setup) for direct logins: the panel vouches for
-    // the user. Otherwise a login with 2FA enabled is asked for its code as usual.
+    // Skip the 2FA code step (and twofa_required setup) for direct logins. Weakens 2FA: a script can
+    // post a direct login with any Origin, so the password alone is then enough (SECURITY.md).
+    // Otherwise a login with 2FA enabled is asked for its code as usual.
     'direct_login_bypass_2fa' => false,
     // Origins that may show LDB in an iframe, e.g. ['https://panel.example.com']. [] = none
     // (X-Frame-Options: DENY). Cross-site iframes still do not work: see docs/sso.md.

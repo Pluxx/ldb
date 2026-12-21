@@ -87,7 +87,7 @@ rate-limit bucket, and that `X-Forwarded-For` is deliberately ignored, because i
 | `direct_login` | `false` | Direct login: panels post plain credentials to `signon.php`, see below |
 | `direct_login_origins` | `[]` | Panel origins allowed to post a direct login (required; empty = off) |
 | `direct_login_allowed_presets` | `[]` | Presets direct login may use (`[]` = all, plus free hosts/SQLite as on the login form) |
-| `direct_login_bypass_2fa` | `false` | Direct logins skip the 2FA code step |
+| `direct_login_bypass_2fa` | `false` | Direct logins skip the 2FA code step. Weakens 2FA for every login that direct login can reach (see below) |
 | `frame_ancestors` | `[]` | Origins that may frame LDB (`[]` = none: `frame-ancestors 'none'`, `X-Frame-Options: DENY`) |
 
 ## Single sign-on links
@@ -131,7 +131,8 @@ plain database user and password (setup and examples: [docs/sso.md](docs/sso.md#
 It is off unless `direct_login` is `true` **and** `direct_login_origins` lists at least one valid origin.
 
 - **No new secret, no new power.** Direct login does not let anyone in who could not use the
-  login form: the credentials must be correct, and the login goes through the same code
+  login form (unless `direct_login_bypass_2fa` is on, see below): the credentials must be correct,
+  and the login goes through the same code
   (`Auth\LoginService` → `DriverFactory::resolveLogin()`) with the same checks (presets,
   `only_presets`, free hosts only with `allow_arbitrary_server`, host validation, the SQLite
   password and `sqlite_paths`, forced read-only; a form can add read-only but never remove it).
@@ -141,7 +142,8 @@ It is off unless `direct_login` is `true` **and** `direct_login_origins` lists a
   header that exactly matches one of `direct_login_origins` (scheme, host and port; no wildcards).
   The `Referer` is used only when a browser sends no `Origin` at all, and `Origin: null` never matches. A wrong
   `Origin` is not rescued by a matching `Referer`. Browsers do not let pages forge these headers.
-  Scripts outside a browser can, but they still need the password, exactly as with the login form.
+  Scripts outside a browser can, but they still need the password (and the second factor, unless
+  `direct_login_bypass_2fa` is on), exactly as with the login form.
   **Every page of an allowed origin can start a direct login**, so only list origins that you control
   completely (not a shared host with user content).
 - **Only POST, only form encoding, no query string.** GET is refused, so credentials are never
@@ -153,8 +155,13 @@ It is off unless `direct_login` is `true` **and** `direct_login_origins` lists a
   Requests refused before the origin check passes (method, content type, query string, origin) are not counted, so that a website cannot use its visitors' browsers to lock them out.
 - **Two-factor authentication** is not skipped: a login with 2FA enabled gets the normal code step
   (pending login in the session, `auth.verify2fa`). `direct_login_bypass_2fa` skips the code step and the
-  `twofa_required` setup. Please enable it only when the panel authenticates its users strongly itself, because the
-  password alone then opens LDB from the panel.
+  `twofa_required` setup. **This weakens 2FA for every login that direct login can reach, not only for
+  the panel:** unlike an SSO token, nothing proves that a direct login comes from the panel. The
+  `Origin` check stops other websites in the browser, but a script can send any `Origin`, so anyone who
+  knows a database password can then skip the second factor by posting to `signon.php` directly. For
+  the logins that direct login can reach (all presets, or those in `direct_login_allowed_presets`), 2FA
+  then no longer stops someone who knows the password. Please leave the option off where 2FA matters. If the panel already authenticates its users strongly,
+  SSO tokens with `sso_bypass_2fa` do the same without this gap, because only the panel can create them.
 - **The password is visible to the browser.** It is in the panel's page and in the POST body
   (protected by HTTPS). A captured request can be replayed for as long as the password is valid.
   There is no expiry or nonce, unlike SSO tokens. Please prefer SSO tokens when users should not see their DB password.

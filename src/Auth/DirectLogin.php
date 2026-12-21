@@ -109,7 +109,7 @@ final class DirectLogin
             }
         }
 
-        $allowed = array_map('strval', $config->arr('direct_login_allowed_presets'));
+        $allowed = $config->strings('direct_login_allowed_presets');
         if ($has('preset')) {
             foreach (['driver', 'host', 'port'] as $k) {
                 if ($has($k)) {
