@@ -16,6 +16,7 @@ use Ldb\Controller\RoutineController;
 use Ldb\Controller\ServerController;
 use Ldb\Controller\SqlController;
 use Ldb\Controller\TableController;
+use Ldb\Controller\TableStatsController;
 use Ldb\Controller\TwoFactorController;
 use Ldb\Db\DriverFactory;
 use Ldb\Http\ApiException;
@@ -108,6 +109,10 @@ final class Kernel
         'table.copy' => [TableController::class, 'copy', self::WRITE],
         'table.maintenance' => [TableController::class, 'maintenance', self::WRITE],
         'table.fkValues' => [TableController::class, 'fkValues', 0],
+        // Statistics tab: read-only queries; the profile can be stopped via sql.cancel (run_id).
+        'table.health' => [TableStatsController::class, 'health', self::GET_OK],
+        'table.profile' => [TableStatsController::class, 'profile', 0],
+        'table.profileColumn' => [TableStatsController::class, 'profileColumn', 0],
 
         // Routines / triggers / events editor. routine.execute is not WRITE: functions may run on
         // read-only connections (ReadOnlyGuard + read-only session); procedures are refused there.

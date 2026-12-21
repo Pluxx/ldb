@@ -1,6 +1,6 @@
 /**
  * Table shell: header with the object name and tab strip (browse, structure, sql, search,
- * insert, ddl, ops); lazily loads the sub-view module for the active tab. Routines and
+ * insert, ddl, stats, ops); lazily loads the sub-view module for the active tab. Routines and
  * triggers (?type=routine|procedure|function|trigger) only get the DDL tab.
  */
 import { h } from '../ui/dom.js';
@@ -17,6 +17,7 @@ const TABS = {
   search: { icon: 'text-search', load: () => import('./table-search.js') },
   insert: { icon: 'plus', load: () => import('./table-insert.js') },
   ddl: { icon: 'file-code', load: () => import('./table-ddl.js') },
+  stats: { icon: 'chart-line', load: () => import('./table-stats.js') },
   ops: { icon: 'wrench', load: () => import('./table-ops.js') },
 };
 const NON_TABLE = new Set(['routine', 'procedure', 'function', 'trigger', 'event']);

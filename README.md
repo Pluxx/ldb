@@ -44,6 +44,7 @@ Features that a driver cannot support are hidden automatically. See the [changel
 
 **Structure and schema**
 - Create and alter tables with an SQL preview, table operations, DDL view, editor for routines, events and triggers
+- Table statistics: health panel (sizes, reclaimable space, auto-increment headroom, maintenance status, missing keys) and a column profile with NULL share, distinct values, ranges, top values and histograms (sampled on large tables)
 - Editable ER diagram, whole-database search, and a schema diff that produces reviewed migration scripts
 
 **Import and export**

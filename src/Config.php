@@ -38,6 +38,8 @@ final class Config
         'run_registry_dir' => null,
         'max_rows_browse' => 1000,
         'query_timeout' => 30,
+        // Column profile (table Statistics tab): tables with more estimated rows are sampled; 0 = never sample.
+        'stats_sample_rows' => 100000,
         // Force every connection read-only (see SECURITY.md → Read-only connections).
         'read_only' => false,
         'connect_timeout' => 10,

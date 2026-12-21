@@ -71,6 +71,8 @@ src/Sql/{SqlSplitter,SqlFormatter}.php
 src/Sql/{SqlLexer,ReadOnlyGuard,TransactionPolicy,ScriptRunner,RunRegistry}.php   editor guards, tx modes, cancel
 src/Support/PrivateDir.php   private (0700, owner-checked) state dirs (rate limiter, run registry)
 src/Controller/*Controller.php
+src/Stats/{TableStats,MySqlTableStats,PgSqlTableStats,SqliteTableStats,SqlSrvTableStats}.php   table.health / table.profile per engine
+src/Stats/{ColumnKinds,ProfileSql,Histogram,Headroom,HealthRules}.php   pure: aggregates per type, sampling SQL, buckets, headroom, warnings
 src/Export/{ExporterInterface,SqlExporter,CsvExporter,JsonExporter,XmlExporter,MarkdownExporter,ExcelXmlExporter}.php
 src/Import/{SqlImporter,CsvImporter}.php
 src/Insights/IndexHealth.php    pure index-health rules (duplicates, redundant prefixes, unused, no PK, unindexed FKs, DROP text)
@@ -175,6 +177,9 @@ Downloads (export) stream a file instead of JSON (`action=export.download`, form
 | `table.copy` | `…table,new_name,target_db?,with_data` | `true` |
 | `table.maintenance` | `…tables,op(optimize/analyze/check/repair/vacuum)` | `{columns,rows}` |
 | `table.fkValues` | `…table,column,term?` | `[{value,label}]` (for FK dropdowns, max 100) |
+| `table.health` | `…table` | `TableHealth` (views: `{driver,is_view:true}`); cheap catalog queries only |
+| `table.profile` | `…table,full?,columns?:[name],run_id?` | `ColumnProfile`; sampled above config `stats_sample_rows` unless `full`; `run_id` makes it stoppable via `sql.cancel` (409 `cancelled`) |
+| `table.profileColumn` | `…table,column,full?,run_id?` | `{column,kind,top:[{value,count}]\|null,histogram:[{from,to,count}]\|null,histogram_kind:'number'\|'date'\|null,sample}` (dates as Unix seconds) |
 | `routine.info` | `conn,db,schema?,name,type?(procedure/function),signature?(PG identity args)` | `RoutineDefinition+{sql}` (caps `routines`) |
 | `routine.save` | `…,definition:RoutineDefinition,original?:{name,type,signature?},preview?` (WRITE) | `{sql:[…],warnings:[code],executed,script}` |
 | `routine.drop` | `…,name,type?,signature?` (WRITE) | same |
@@ -222,6 +227,14 @@ QueryResult = {sql,is_result_set:bool,columns:[{name,type?,table?}],rows:[[…]]
 ColumnDefinition = {name,type,length:?string,unsigned:bool,nullable:bool,
                     default_kind:'none'|'null'|'value'|'expression',default:?string,
                     auto_increment:bool,comment:?string,collation:?string}
+TableHealth = {driver,is_view,rows:{estimate,exact},size:{data,index,free,free_scope:'table'|'database',file?},
+               engine?(mysql),dead?:{live,dead,modified_since_analyze}(pgsql),maintenance:{…engine keys: created,updated,checked,
+               stats_updated,stats_oldest,last_vacuum,last_autovacuum,last_analyze,last_autoanalyze},
+               identity:[{column,type,current,max,percent,level:'ok'|'warning'|'danger'}],primary_key,index_count,
+               warnings:[{id,severity,params,action:'optimize'|'analyze'|'vacuum'|null}],unavailable:[part]}
+ColumnProfile = {rows (profiled), estimate, is_view, threshold, time_ms,
+                 sample:{mode:'full'|'tablesample'|'limit',rows,percent,sampled},
+                 columns:[{name,type,kind,nulls,null_share,distinct,min,max,avg,avg_length,length_unit,top:bool,histogram:bool,error}]}
 DatabaseInfo = {driver,name,settings:{…},size,…}  // per driver:
   mysql:  settings{charset,collation}, table_count, view_count, objects{routines,triggers,events},
           tables:[{name,type,engine,collation,rows,size,columns_differing,differs}], differing_tables, differing_columns, system
@@ -310,7 +323,7 @@ MySQL `CALL p(?, @ldb_pN)` + `SELECT @ldb_pN` for OUT/INOUT, PG `SELECT * FROM f
 
 - `public/index.php` renders a minimal shell (+ inline-free theme bootstrap via `assets/dist/theme.js` loaded in <head> to avoid FOUC); JS mounts everything into `#app`.
 - Hash router: `#/login`, `#/c/{conn}` (server), `#/c/{conn}/db/{db}[@{schema}]` (database),
-  `#/c/{conn}/db/{db}/t/{table}/{tab}` (tab = browse|structure|sql|search|insert|ddl|ops),
+  `#/c/{conn}/db/{db}/t/{table}/{tab}` (tab = browse|structure|sql|search|insert|ddl|stats|ops; ops accepts `?section=maintenance`),
   `#/c/{conn}/db/{db}/routine|trigger|event[/{name}]` (routine editor; `?new=procedure|function`, `?type=`, `?sig=`, `?table=`),
   `#/c/{conn}/sql`, `#/c/{conn}/security` (2FA), `#/c/{conn}/db/{db}/erd`, `#/c/{conn}/db/{db}/settings` (database settings), `#/c/{conn}/db/{db}/insights` (sizes, growth, index health), `#/c/{conn}/server/{tab}`, `#/c/{conn}/server/monitor` (server monitor, own view), `#/c/{conn}/import`, `#/c/{conn}/export`.
 - `api.js` exports `api(action, params)` → Promise(data), throws `ApiError{message,code,sql}`;
@@ -355,6 +368,23 @@ MySQL `CALL p(?, @ldb_pN)` + `SELECT @ldb_pN` for OUT/INOUT, PG `SELECT * FROM f
   targets ≥ 40px, no hover-only affordances. `viewport` meta with `viewport-fit=cover` + safe-area insets.
 - Weight budget: built JS ≤ 200 KB min (≈ 60 KB gzip) excluding lazily-loaded locale/view chunks; CSS ≤ 60 KB.
   Lucide icons imported individually (tree-shaken), never the full set. Views lazy-loaded via `import()`.
+
+## Table statistics (`src/Stats/`, `…/t/{table}/stats`)
+
+`TableStats::for($driver)` mirrors `Monitor\ServerMonitor`: one subclass per engine for the catalog
+queries (MySQL `information_schema.TABLES` + `mysql.innodb_table_stats`, PostgreSQL `pg_class` /
+`pg_stat_user_tables` / `pg_sequences`, SQLite `MAX(rowid)` / `dbstat` / `PRAGMA freelist_count` /
+`sqlite_sequence`, SQL Server `sys.partitions` / `sys.allocation_units` / `sys.identity_columns` /
+`STATS_DATE`); every optional source degrades to `unavailable` instead of an error. The column
+profile is shared: `ColumnKinds` decides per type which aggregates run (no DISTINCT/MIN/MAX on
+MySQL TEXT/BLOB, JSON, spatial, SQL Server text/ntext/image; PostgreSQL types without equality or
+ordering), `ProfileSql` builds one `COUNT(*)/COUNT(c)/COUNT(DISTINCT c)/MIN/MAX/AVG` query per 24
+columns over the source chosen by `ProfileSql::plan()` (full table; `TABLESAMPLE SYSTEM (p) REPEATABLE (42)`
+on PostgreSQL / `TABLESAMPLE (p PERCENT) REPEATABLE (42)` on SQL Server base tables; a
+`LIMIT`/`TOP` subquery on MySQL, SQLite, views and unknown estimates). A batch that fails is retried
+per column, then as NULL count only; timeouts and cancels are not retried. Histograms bucket numbers
+as floats and dates as Unix seconds (`TO_SECONDS`, `EXTRACT(EPOCH …)`, `DATEDIFF_BIG`, `julianday`);
+bounds are PHP-computed numeric literals, aliases (`ldb_v`, `ldb_n`, `ldb_b`) cannot shadow columns.
 
 ## Schema diff (`src/Diff/`, `#/c/{conn}/db/{db}/diff`)
 
