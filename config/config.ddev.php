@@ -9,6 +9,8 @@ return [
         ['id' => 'mariadb', 'label' => 'MariaDB 11.8 (DDEV)', 'driver' => 'mysql', 'host' => 'db', 'port' => 3306],
         ['id' => 'mysql', 'label' => 'MySQL 8.0 (DDEV)', 'driver' => 'mysql', 'host' => 'mysql', 'port' => 3306],
         ['id' => 'pgsql', 'label' => 'PostgreSQL 17 (DDEV)', 'driver' => 'pgsql', 'host' => 'postgres', 'port' => 5432, 'database' => 'ldb_demo'],
+        // Read-only preset tagged as production (exercises the read-only UI and the environment badge; used by the E2E tests).
+        ['id' => 'mariadb-ro', 'label' => 'MariaDB 11.8 read-only (DDEV)', 'driver' => 'mysql', 'host' => 'db', 'port' => 3306, 'read_only' => true, 'env' => 'production'],
     ],
     'only_presets' => false,
     'allow_arbitrary_server' => true,

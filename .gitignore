@@ -27,3 +27,9 @@ HANDOVER.md
 .php-cs-fixer.cache
 # DDEV: SQLite demo files and LDB data dir
 /var/
+
+# Playwright (browser tests)
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/

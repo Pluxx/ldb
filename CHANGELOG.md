@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **PHP 8.5:** supported and tested in CI; the driver-specific PDO constants that PHP 8.5 deprecates are no longer used.
 - **Coding style:** the PHP code follows PER-CS 2.0, enforced with PHP-CS-Fixer in CI (`composer cs`, `composer cs-fix`).
 - **Environment tags:** presets can set `'env' => 'production' | 'staging' | 'development' | 'test'`; LDB shows a coloured badge, a stripe at the top of the window and a tab-title prefix for such connections.
+- **Browser tests:** a Playwright suite (`npm run test:e2e`, desktop, mobile and right-to-left projects, axe accessibility checks) that runs against DDEV or the docker compose stack, each spec in its own throw-away database, and an `e2e` CI job; [TESTING.md](TESTING.md) describes every test layer and what a new feature must add.
 
 ### Changed
 - Browse toolbar collapses secondary buttons to icons when labels don't fit (long translations), keeping the search field usable; a "Sorted by … (hidden)" chip shows a sort on a hidden column.

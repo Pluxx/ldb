@@ -77,6 +77,7 @@ export function toast(message, opts = {}) {
   };
   const el = h('div', {
     class: 'popover animate-toast pointer-events-auto flex w-full max-w-sm items-start gap-3 p-3 text-[13px] shadow-pop',
+    'data-testid': 'toast', 'data-type': type, // test hooks (E2E)
     onMouseenter: () => clearTimeout(timer),
     onMouseleave: () => arm(),
     onFocusin: () => clearTimeout(timer),

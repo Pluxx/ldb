@@ -10,8 +10,9 @@ you install it by unzipping it on any PHP server. The full user manual is availa
 
 ![LDB: browsing a table with multilingual data in the dark theme](docs/screenshots/browse-dark.png)
 
-> **Status: beta (0.1).** LDB is still young. It is tested with unit, integration and browser tests on
-> PHP 7.4 to 8.5 against real MariaDB, MySQL, PostgreSQL, SQLite and SQL Server. However, it has not yet
+> **Status: beta (0.1).** LDB is still young. It is tested with unit and integration tests on
+> PHP 7.4 to 8.5 against real MariaDB, MySQL, PostgreSQL, SQLite and SQL Server, and with
+> [browser tests](TESTING.md#browser-tests-playwright) (Playwright, desktop and mobile, including accessibility checks). However, it has not yet
 > had an external security audit, and the translations have not yet been reviewed by native speakers. Please try it on
 > non-critical servers first, preferably with read-only connections, and please report any issues you find.
 
@@ -172,6 +173,7 @@ MariaDB 11, MySQL 8.0 and PostgreSQL 17 with a multilingual demo database `ldb_d
 | Preset | Server | User / password |
 |---|---|---|
 | `mariadb` | MariaDB 11 | `root` / `root` |
+| `mariadb-ro` | MariaDB 11, read-only, tagged as production | `root` / `root` |
 | `mysql` | MySQL 8.0 | `root` / `root` |
 | `pgsql` | PostgreSQL 17 | `postgres` / `postgres` |
 | `mssql` | SQL Server 2022 (profile `mssql`, see below) | `sa` / `Ldb_Passw0rd!` |
@@ -287,7 +289,7 @@ resources/js/     frontend sources: vanilla ES modules (views/, ui/, i18n/locale
 resources/css/    Tailwind CSS v4 entry (app.css)
 config/           config.sample.php, config.docker.php
 docker/           PHP image and demo seed data for the dev stack
-tests/            Unit and Integration (PHPUnit 9)
+tests/            Unit and Integration (PHPUnit 9), e2e (Playwright browser tests)
 bin/              build-assets, test, check-i18n.py
 docs/             nginx.conf.example, sso.md (single sign-on links)
 ```
@@ -297,7 +299,7 @@ docs/             nginx.conf.example, sso.md (single sign-on links)
   - With Docker, no local Node: `bin/build-assets` (runs `npm ci && npm run build` in `node:22-alpine`)
   - With local Node: `npm ci && npm run build`, or `npm run dev` to watch
 - **UI without PHP:** serve `public/` statically and open it with `?mock=1` to use the mock API in the browser.
-- **Tests:** `sh bin/test lint|unit|integration|all` (this runs in Docker, and the integration tests use the compose databases; use `PHP_VERSION=8.3 sh bin/test` for another PHP version). Without Docker, use `composer lint` and `composer test`.
+- **Tests:** see [TESTING.md](TESTING.md) for all test layers, how to run them and what a new feature must add. In short: `ddev ldb-test all` or `sh bin/test lint|unit|integration|all` (this runs in Docker, and the integration tests use the compose databases; use `PHP_VERSION=8.3 sh bin/test` for another PHP version), `npm test` for the JavaScript unit tests and `npm run test:e2e` for the browser tests. Without Docker, use `composer lint` and `composer test`.
 - **i18n:** locales live in `resources/js/i18n/locales/<code>.js` (same keys as `en.js`, keep `{placeholders}`, plural keys `.one`/`.other`). To add or translate a locale, please edit or create the file, register it in `resources/js/i18n/index.js` and then run:
 
   ```sh
@@ -307,7 +309,7 @@ docs/             nginx.conf.example, sso.md (single sign-on links)
   Afterwards, rebuild the assets. Please never hard-code user-visible strings in views, but use `t()`.
 
 **Contributing:** contributions are welcome. For larger changes, please open an issue first, so that we can agree on the approach.
-Before you open a pull request, please run `sh bin/test all` and `npm test`, and keep all translations complete
+Before you open a pull request, please run `sh bin/test all`, `npm test` and `npm run test:e2e`, and keep all translations complete
 (`bin/check-i18n.py` must pass). If you change the frontend, please rebuild the assets and commit them.
 
 **Adding a language:** copy `resources/js/i18n/locales/en.js` to `<code>.js` and translate it, register the language in `LOCALES` in

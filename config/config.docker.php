@@ -7,6 +7,8 @@ return [
     'debug' => false,
     'servers' => [
         ['id' => 'mariadb', 'label' => 'MariaDB 11 (docker)', 'driver' => 'mysql', 'host' => 'mariadb', 'port' => 3306],
+        // Read-only preset tagged as production (exercises the read-only UI and the environment badge; used by the E2E tests).
+        ['id' => 'mariadb-ro', 'label' => 'MariaDB 11 read-only (docker)', 'driver' => 'mysql', 'host' => 'mariadb', 'port' => 3306, 'read_only' => true, 'env' => 'production'],
         ['id' => 'mysql', 'label' => 'MySQL 8.0 (docker)', 'driver' => 'mysql', 'host' => 'mysql', 'port' => 3306],
         ['id' => 'pgsql', 'label' => 'PostgreSQL 17 (docker)', 'driver' => 'pgsql', 'host' => 'postgres', 'port' => 5432, 'database' => 'ldb_demo'],
         ['id' => 'mssql', 'label' => 'SQL Server 2022 (docker)', 'driver' => 'sqlsrv', 'host' => 'mssql', 'port' => 1433],

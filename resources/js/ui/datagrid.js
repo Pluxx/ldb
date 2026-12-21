@@ -139,7 +139,7 @@ export function createDataGrid(o) {
   const overlay = h('div', { class: 'pointer-events-none absolute inset-x-0 bottom-0 top-9 flex items-start justify-center', hidden: true });
   // selection statistics (status bar under the rows; aria-live so a new selection is announced politely)
   const statsBar = h('div', { class: 'dg-stats flex min-h-7 shrink-0 items-center gap-x-3 overflow-x-auto whitespace-nowrap border-t border-border bg-surface-2/60 px-3 py-1 text-[12px] tabular-nums', role: 'status', 'aria-live': 'polite', hidden: true });
-  const el = h('div', { class: cls('relative flex min-h-0 flex-col bg-surface', o.className) }, scroll, statsBar, overlay);
+  const el = h('div', { class: cls('relative flex min-h-0 flex-col bg-surface', o.className), 'data-testid': 'datagrid' }, scroll, statsBar, overlay);
 
   const isRtl = () => document.documentElement.dir === 'rtl';
   const canEdit = (ci) => {
@@ -265,6 +265,7 @@ export function createDataGrid(o) {
         'aria-sort': sdir ? (sdir === 'ASC' ? 'ascending' : 'descending') : 'none',
         'aria-colindex': String(di + 1 + (selectable ? 1 : 0)),
         'data-ci': String(ci),
+        'data-col': c.name, // test hook (E2E)
       }, btn, handle));
     });
     table.style.width = `${totalWidth()}px`;
@@ -362,6 +363,7 @@ export function createDataGrid(o) {
         tabindex: isActive(dc) ? '0' : '-1',
         'aria-colindex': String(dc + 1 + (selectable ? 1 : 0)),
         'data-c': String(dc),
+        'data-col': c.name, // test hook (E2E)
         dir: 'auto',
         class: cls(
           numeric[ci] && v !== null && typeof v !== 'object' && 'dg-num',

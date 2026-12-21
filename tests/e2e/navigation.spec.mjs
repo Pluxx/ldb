@@ -1,0 +1,78 @@
+// Navigation: command palette (Ctrl+K), jump to a table, pin / unpin, the sidebar's pinned section,
+// sidebar tree and breadcrumbs. Uses the demo database read-only (pins live in localStorage).
+import { test, expect, routes, go, expectToast, isMobile, DEMO_DB } from './fixtures.mjs';
+
+const palette = (page) => page.getByRole('dialog', { name: 'Command palette' });
+
+async function openPalette(page) {
+  if (isMobile(page)) await page.getByRole('button', { name: 'Search or jump to…' }).click();
+  else await page.keyboard.press('Control+k');
+  await expect(palette(page)).toBeVisible();
+  return palette(page).getByRole('combobox', { name: 'Command palette' });
+}
+
+async function openSidebar(page) {
+  if (!isMobile(page)) return page.getByRole('complementary', { name: 'Sidebar' });
+  const toggle = page.getByRole('button', { name: 'Toggle sidebar' });
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  return page.getByRole('complementary', { name: 'Sidebar' });
+}
+
+test.describe('navigation', () => {
+  test('command palette jumps to a table', async ({ page, conn }) => {
+    await go(page, routes.db(conn, DEMO_DB));
+    const input = await openPalette(page);
+    await input.fill('products');
+    await expect(palette(page).getByRole('option', { name: /^products/ }).first()).toHaveAttribute('aria-selected', 'true');
+    await input.press('Enter');
+    await expect(palette(page)).toBeHidden();
+    await expect(page).toHaveURL(new RegExp(`/db/${DEMO_DB}/t/products/browse$`));
+    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('products');
+  });
+
+  test('pins and unpins a table from the palette; the sidebar shows the pinned section', async ({ page, conn }) => {
+    await go(page, routes.db(conn, DEMO_DB));
+    let input = await openPalette(page);
+    await input.fill('customers');
+    await input.press('Shift+Enter');
+    await expectToast(page, 'Pinned customers', 'success');
+    await page.keyboard.press('Escape');
+    await expect(palette(page)).toBeHidden();
+
+    let sidebar = await openSidebar(page);
+    const pinned = sidebar.getByRole('treeitem', { name: /^Pinned/ });
+    await expect(pinned).toHaveAccessibleName('Pinned 1');
+    await expect(sidebar.getByRole('group').first().getByRole('treeitem', { name: 'customers' })).toBeVisible();
+
+    // The palette lists it under "Pinned" when opened empty
+    if (isMobile(page)) { // close the drawer
+      await sidebar.getByRole('button', { name: 'Close' }).click();
+      await expect(page.getByRole('button', { name: 'Toggle sidebar' })).toHaveAttribute('aria-expanded', 'false');
+    }
+    input = await openPalette(page);
+    await expect(palette(page)).toContainText('Pinned');
+    await input.fill('customers');
+    await input.press('Shift+Enter');
+    await expectToast(page, 'Unpinned customers', 'success');
+    await page.keyboard.press('Escape');
+
+    sidebar = await openSidebar(page);
+    await expect(sidebar.getByRole('treeitem', { name: /^Pinned/ })).toHaveCount(0);
+  });
+
+  test('sidebar tree opens a table', async ({ page, conn }) => {
+    await go(page, routes.db(conn, DEMO_DB));
+    const sidebar = await openSidebar(page);
+    await sidebar.getByRole('treeitem', { name: 'order_items' }).click();
+    await expect(page).toHaveURL(new RegExp(`/db/${DEMO_DB}/t/order_items/browse$`));
+  });
+
+  test('breadcrumbs lead back to the database', { tag: '@desktop-only' }, async ({ page, conn }) => {
+    await go(page, routes.table(conn, DEMO_DB, null, 'orders', 'structure'));
+    const crumbs = page.getByRole('navigation', { name: 'Breadcrumbs' });
+    await expect(crumbs.getByRole('link', { name: 'orders' })).toHaveAttribute('aria-current', 'page');
+    await crumbs.getByRole('link', { name: DEMO_DB }).click();
+    await expect(page).toHaveURL(new RegExp(`/db/${DEMO_DB}$`));
+    await expect(crumbs.getByRole('link', { name: DEMO_DB })).toHaveAttribute('aria-current', 'page');
+  });
+});

@@ -1,0 +1,97 @@
+// SQL editor: run, several result sets with their own export menus, history with timings,
+// error display and the risky-SQL confirmation.
+import { test, expect, testDatabase, routes, go, waitForApi, dialog, clipboardText, LdbApi, isMobile } from './fixtures.mjs';
+
+const db = testDatabase(test, {
+  setupSql: `
+    CREATE TABLE notes (id INT PRIMARY KEY, body VARCHAR(50) NOT NULL);
+    INSERT INTO notes VALUES (1, 'alpha'), (2, 'beta'), (3, 'gamma');
+    CREATE PROCEDURE two_sets() BEGIN SELECT id FROM notes ORDER BY id; SELECT body, id FROM notes WHERE id > 1 ORDER BY id; END`,
+});
+
+const editor = (page) => page.getByRole('textbox', { name: 'SQL editor' });
+const results = (page) => page.getByRole('region', { name: 'Results' });
+
+async function openEditor(page, conn) {
+  await go(page, routes.sql(conn, { db: db.name }));
+  await expect(editor(page)).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Database' })).toHaveValue(db.name);
+}
+
+/** Replace the editor content and run all of it with the Run button. */
+async function run(page, sql) {
+  await editor(page).fill(sql);
+  const done = waitForApi(page, 'sql.execute');
+  await page.getByRole('toolbar', { name: 'Query actions' }).getByRole('button', { name: /^Run/ }).click();
+  return done;
+}
+
+test.describe('SQL editor', () => {
+  test('runs a query and shows the rows', async ({ page, conn }) => {
+    await openEditor(page, conn);
+    await run(page, 'SELECT id, body FROM notes ORDER BY id');
+    await expect(results(page)).toContainText('3 rows');
+    const grid = results(page).getByRole('grid');
+    await expect(grid.locator('td[data-col="body"]').first()).toHaveText('alpha');
+    await expect(grid.locator('td[data-col="body"]').last()).toHaveText('gamma');
+  });
+
+  test('several result sets each get an export menu', async ({ page, conn, browserName }) => {
+    await openEditor(page, conn);
+    await run(page, 'CALL two_sets()');
+    const exp1 = results(page).getByRole('button', { name: 'Export result set 1' });
+    const exp2 = results(page).getByRole('button', { name: 'Export result set 2' });
+    await expect(exp1).toBeVisible();
+    await expect(exp2).toBeVisible();
+    await exp2.click();
+    const menu = page.getByRole('menu');
+    await expect(menu.getByRole('menuitem', { name: 'Copy as JSON' })).toBeVisible();
+    if (browserName !== 'chromium') return; // clipboard permissions are Chromium only
+    await menu.getByRole('menuitem', { name: 'Copy as JSON' }).click();
+    await expect.poll(async () => JSON.parse(await clipboardText(page))).toEqual([{ body: 'beta', id: 2 }, { body: 'gamma', id: 3 }]);
+  });
+
+  test('history keeps the runs with their timings', async ({ page, conn }) => {
+    await openEditor(page, conn);
+    const sql = 'SELECT COUNT(*) AS n FROM notes';
+    await run(page, sql);
+    await run(page, sql);
+    await page.getByRole('button', { name: 'History' }).click();
+    const panel = isMobile(page) ? dialog(page) : page.getByRole('complementary', { name: 'History and saved queries' });
+    const entry = panel.getByRole('listitem').filter({ hasText: sql }).first();
+    await expect(entry).toBeVisible();
+    await expect(entry).toContainText(/2× · avg \S+/);
+  });
+
+  test('shows the database error of a failing statement', async ({ page, conn }) => {
+    await openEditor(page, conn);
+    await run(page, 'SELECT 1 AS ok;\nSELECT missing_column FROM notes');
+    const res = results(page);
+    await expect(res.getByRole('tab', { name: /Error/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(res.getByRole('alert')).toContainText("Unknown column 'missing_column'");
+    await expect(res.getByRole('tab', { name: /Result 1/ })).toBeVisible();
+  });
+
+  test('asks before running risky statements', async ({ page, conn }) => {
+    await openEditor(page, conn);
+    await editor(page).fill('DELETE FROM notes');
+    await page.getByRole('toolbar', { name: 'Query actions' }).getByRole('button', { name: /^Run/ }).click();
+    const confirm = dialog(page);
+    await expect(confirm.getByRole('heading', { name: 'Run risky statements?' })).toBeVisible();
+    await expect(confirm).toContainText('DELETE FROM notes');
+    // Cancel: nothing runs
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect(confirm).toBeHidden();
+    const api = await LdbApi.open('mariadb');
+    try {
+      expect((await api.sql('SELECT COUNT(*) FROM notes', db.name))[0].rows[0][0]).toBe(3);
+    } finally { await api.close(); }
+
+    // Run anyway: it runs
+    await page.getByRole('toolbar', { name: 'Query actions' }).getByRole('button', { name: /^Run/ }).click();
+    const done = waitForApi(page, 'sql.execute');
+    await dialog(page).getByRole('button', { name: 'Run anyway' }).click();
+    await done;
+    await expect(results(page)).toContainText('3 rows affected');
+  });
+});
