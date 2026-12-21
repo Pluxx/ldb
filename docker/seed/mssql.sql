@@ -1,5 +1,5 @@
--- SQL Server demo seed, applied by the "mssql-init" service (sqlcmd, UTF-8: -f 65001).
--- Idempotent: skipped when the database already exists.
+-- SQL Server demo seed, applied by the "mssql-init" service and by "ddev sqlserver on" (sqlcmd, UTF-8: -f 65001).
+-- Idempotent: skipped when the database already exists (safe to run on every start).
 IF DB_ID(N'ldb_demo') IS NOT NULL
 BEGIN
   PRINT 'ldb_demo already exists, skipping seed';
@@ -81,13 +81,15 @@ INSERT INTO order_items (order_id, product_id, quantity, unit_price) VALUES
  (1,1,2,24.50),(2,2,1,18.00),(3,3,3,3.20),(4,4,1,4.75),(5,5,1,12.90),(6,7,2,7.80);
 GO
 
-CREATE VIEW v_order_summary AS
+-- Views and triggers through EXEC: when the seed is skipped (NOEXEC) their batches are still compiled,
+-- and they cannot reference tables that do not exist in the current database (master).
+EXEC (N'CREATE VIEW v_order_summary AS
 SELECT o.id AS order_id, c.name AS customer, c.country, o.status, o.total,
        COUNT(i.id) AS line_count, o.ordered_at
 FROM orders o
 JOIN customers c ON c.id = o.customer_id
 LEFT JOIN order_items i ON i.order_id = o.id
-GROUP BY o.id, c.name, c.country, o.status, o.total, o.ordered_at;
+GROUP BY o.id, c.name, c.country, o.status, o.total, o.ordered_at');
 GO
 
 CREATE FUNCTION fn_order_total(@p_order_id INT) RETURNS DECIMAL(12,2) AS
@@ -102,14 +104,14 @@ BEGIN
 END;
 GO
 
-CREATE TRIGGER orders_status_audit ON orders AFTER UPDATE AS
+EXEC (N'CREATE TRIGGER orders_status_audit ON orders AFTER UPDATE AS
 BEGIN
   SET NOCOUNT ON;
   INSERT INTO audit_log (order_id, message)
-  SELECT i.id, CONCAT(N'status ', d.status, N' -> ', i.status)
+  SELECT i.id, CONCAT(N''status '', d.status, N'' -> '', i.status)
   FROM inserted i JOIN deleted d ON d.id = i.id
   WHERE i.status <> d.status;
-END;
+END;');
 GO
 SET NOEXEC OFF;
 GO

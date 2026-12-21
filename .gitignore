@@ -27,3 +27,7 @@ HANDOVER.md
 .php-cs-fixer.cache
 # DDEV: SQLite demo files and LDB data dir
 /var/
+# DDEV: optional SQL Server files, copied from .ddev/optional/sqlserver/ by "ddev sqlserver on"
+/.ddev/docker-compose.mssql.yaml
+/.ddev/config.mssql.yaml
+/.ddev/web-build/Dockerfile.sqlsrv

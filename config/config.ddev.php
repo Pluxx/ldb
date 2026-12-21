@@ -3,13 +3,20 @@
 declare(strict_types=1);
 
 /* Config for the DDEV environment; selected with LDB_CONFIG_FILE in .ddev/docker-compose.ldb.yaml. */
+
+$servers = [
+    ['id' => 'mariadb', 'label' => 'MariaDB 11.8 (DDEV)', 'driver' => 'mysql', 'host' => 'db', 'port' => 3306],
+    ['id' => 'mysql', 'label' => 'MySQL 8.0 (DDEV)', 'driver' => 'mysql', 'host' => 'mysql', 'port' => 3306],
+    ['id' => 'pgsql', 'label' => 'PostgreSQL 17 (DDEV)', 'driver' => 'pgsql', 'host' => 'postgres', 'port' => 5432, 'database' => 'ldb_demo'],
+];
+// Optional SQL Server ("ddev sqlserver on" sets MSSQL_HOST): user sa, password Ldb_Passw0rd!
+if (getenv('MSSQL_HOST')) {
+    $servers[] = ['id' => 'mssql', 'label' => 'SQL Server 2022 (DDEV)', 'driver' => 'sqlsrv', 'host' => (string) getenv('MSSQL_HOST'), 'port' => 1433, 'database' => 'ldb_demo'];
+}
+
 return [
     'debug' => false,
-    'servers' => [
-        ['id' => 'mariadb', 'label' => 'MariaDB 11.8 (DDEV)', 'driver' => 'mysql', 'host' => 'db', 'port' => 3306],
-        ['id' => 'mysql', 'label' => 'MySQL 8.0 (DDEV)', 'driver' => 'mysql', 'host' => 'mysql', 'port' => 3306],
-        ['id' => 'pgsql', 'label' => 'PostgreSQL 17 (DDEV)', 'driver' => 'pgsql', 'host' => 'postgres', 'port' => 5432, 'database' => 'ldb_demo'],
-    ],
+    'servers' => $servers,
     'only_presets' => false,
     'allow_arbitrary_server' => true,
     'sqlite_paths' => ['/var/www/html/var/sqlite'],

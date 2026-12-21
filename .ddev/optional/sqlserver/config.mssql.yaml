@@ -1,0 +1,5 @@
+# LDB, optional SQL Server (enabled by "ddev sqlserver on", which copies this file to .ddev/).
+# Seeds the demo database ldb_demo on SQL Server (docker/seed/mssql.sql skips itself when it exists).
+hooks:
+    post-start:
+        - exec: "sqlcmd -C -S mssql -U sa -P 'Ldb_Passw0rd!' -f 65001 -b -i docker/seed/mssql.sql >/dev/null && echo 'SQL Server: ldb_demo ready'"

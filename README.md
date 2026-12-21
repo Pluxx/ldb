@@ -197,6 +197,19 @@ container selects with `LDB_CONFIG_FILE`, so the checkout needs no `config/confi
 the Docker stack (`root` / `root`, `postgres` / `postgres`, SQLite password `sqlite`). See [TESTING.md](TESTING.md)
 for the test suites.
 
+SQL Server is optional, so a normal `ddev start` stays light:
+
+```sh
+ddev sqlserver on     # SQL Server 2022 (host mssql, sa / Ldb_Passw0rd!) + pdo_sqlsrv/pdo_dblib, restarts the project
+ddev sqlserver off    # back to the light setup (the SQL Server volume is kept)
+```
+
+`on` copies the files from `.ddev/optional/sqlserver/` into `.ddev/` (they are gitignored). The first start builds the
+web image with the Microsoft ODBC Driver 18 and pulls SQL Server, which takes a few minutes. Then the login form has
+a **SQL Server 2022 (DDEV)** preset with the demo database `ldb_demo`, and `ddev ldb-test integration` also runs the
+SQL Server tests. The driver build follows the PHP version, so it works with `ddev config --php-version=7.4` too
+(`pdo_sqlsrv` 5.10.1 there).
+
 ### Upgrading
 
 1. Keep `config/config.php` (and your `data_dir`, if you use two-factor authentication).
