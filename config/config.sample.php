@@ -117,6 +117,10 @@ return [
     // Query timeout in seconds (applied where the driver supports it).
     'query_timeout' => 30,
 
+    // Column profile in the table "Statistics" tab: tables with more (estimated) rows than this are
+    // profiled from a sample of about this many rows; "Profile full table" reads everything. 0 = never sample.
+    'stats_sample_rows' => 100000,
+
     // Database connect timeout in seconds.
     'connect_timeout' => 10,
 

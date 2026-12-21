@@ -223,6 +223,8 @@ export default {
     scroller.replaceChildren(h('div', { class: 'mx-auto w-full max-w-4xl space-y-4 p-3 sm:p-4' },
       info.type === 'view' ? callout('info', t('ops.viewNote')) : null,
       sections));
+    // ?section=maintenance (links from the Statistics tab's health warnings)
+    if (ctx.params?.section === 'maintenance') scroller.querySelector('[aria-labelledby="ops-h-maint"]')?.scrollIntoView({ block: 'start' });
   },
 
   destroy() {

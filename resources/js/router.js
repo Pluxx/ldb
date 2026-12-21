@@ -11,7 +11,7 @@
  *   #/c/{conn}/db/{db}[@{schema}]/erd | /search | /create | /settings
  *   #/c/{conn}/db/{db}[@{schema}]/diff          schema diff (?sc,sdb,ss source · tc,tdb,ts target)
  *   #/c/{conn}/db/{db}[@{schema}]/insights      database insights (sizes, growth, index health)
- *   #/c/{conn}/db/{db}[@{schema}]/t/{table}/{tab}  tab = browse|structure|sql|search|insert|ddl|ops
+ *   #/c/{conn}/db/{db}[@{schema}]/t/{table}/{tab}  tab = browse|structure|sql|search|insert|ddl|stats|ops
  *   #/c/{conn}/db/{db}[@{schema}]/routine[/{name}]  routine editor (?new=procedure|function, ?type=, ?sig= PG overload)
  *   #/c/{conn}/db/{db}[@{schema}]/trigger[/{name}]  trigger editor (?new=1&table=…, ?table= to disambiguate)
  *   #/c/{conn}/db/{db}[@{schema}]/event[/{name}]    event editor (?new=1)

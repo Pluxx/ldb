@@ -321,6 +321,7 @@ is missing, defaults are used.
 | `cookie_secure` | `null` | Force the `Secure` cookie flag. `null` detects HTTPS from the request. Set `true` behind a TLS proxy that does not pass `HTTPS=on` to PHP. |
 | `query_timeout` | `30` | Statement timeout in seconds, where the engine supports it (see below). `0` disables it. |
 | `connect_timeout` | `10` | Connect timeout in seconds. For SQLite this value is used as the busy timeout. |
+| `stats_sample_rows` | `100000` | Column profile in the **Statistics** tab ([8.6](#86-table-statistics)): tables with more estimated rows (and all views) are profiled from a sample of about this many rows; **Profile full table** reads everything. `0` never samples. |
 | `max_rows_browse` | `1000` | Upper limit for rows per page when browsing a table (the page-size list offers 25 to 1000 and is capped by this value). |
 | `upload_max` | `67108864` (64 MiB) | Import size limit in bytes. PHP's `upload_max_filesize` and `post_max_size` also apply; the smallest of the three wins. |
 | `theme_default` | `'system'` | Default theme: `light`, `dark` or `system`. Users can override it in the interface. |
@@ -513,7 +514,7 @@ about the server.
 - **Sidebar**: the tree of databases (for PostgreSQL and SQL Server also schemas) with their
   **Tables**, **Views** and **Routines** (plus triggers and events where supported).
 - **Main area**: the page you are on. Table pages have tabs: **Browse**, **Structure**, **SQL**,
-  **Search**, **Insert**, **DDL**, **Operations** (views and routines show fewer).
+  **Search**, **Insert**, **DDL**, **Statistics**, **Operations** (views and routines show fewer).
 
 ### 5.2 Sidebar
 
@@ -1024,6 +1025,45 @@ uses the parameter default), runs the routine and shows its result sets and **Ou
 parameters**. **Copy call** copies the call statement. Execution uses the saved version, not
 unsaved edits. Read-only connections can view everything and still execute functions, but cannot
 call procedures.
+
+### 8.6 Table statistics
+
+The **Statistics** tab of a table has two parts. Everything in it only reads, so it also works on
+read-only connections.
+
+**Table health** loads when you open the tab and uses cheap catalog queries only:
+
+- **Rows** (an exact count for small tables, otherwise the estimate from the statistics),
+  **Data size**, **Index size** and **Reclaimable space**: MySQL/MariaDB `DATA_FREE`, SQL Server
+  allocated but unused pages, SQLite free pages of the whole database file. PostgreSQL shows
+  **Dead rows** and their share instead.
+- **Auto-increment headroom**: how much of the column type's range the auto-increment, identity
+  or sequence has used (for example 2,000,000,000 of 2,147,483,647 for a signed `INT`). From 75 %
+  the bar turns amber, from 90 % red.
+- **Maintenance and statistics**: PostgreSQL last (auto)vacuum and (auto)analyze, MySQL/MariaDB
+  creation, last data change, last check and when the InnoDB statistics were updated, SQL Server
+  when the optimizer statistics were updated. Values the database user cannot read are left out
+  with a note.
+- **Findings** with a short explanation: no primary key, no indexes, headroom above 75 %,
+  reclaimable space (MySQL/MariaDB), dead rows, never analyzed or outdated statistics
+  (PostgreSQL), free pages (SQLite). Where a maintenance operation helps, a button opens
+  **Operations** at **Maintenance** (not on read-only connections).
+
+**Column profile** lists every column with its type, **NULLs** (count and share), **Distinct**
+values, **Min**, **Max** and **Average** (the value for numbers, the length for text and binary
+columns). Select a column to see its **Top 10 values** with counts and, for numeric and date
+columns, a 10-bucket **Distribution**. Statistics that a type does not support or that would be
+expensive are skipped (shown as —): for example `TEXT`/`BLOB`/`JSON` and spatial columns only get
+the NULL count (and the average length), SQL Server `text`/`ntext`/`image` cannot be compared.
+
+- **Analyze columns** runs one aggregate query per group of columns. Tables with fewer than 10,000
+  rows are analyzed as soon as you open the tab; larger tables and views only on request.
+- Tables with more estimated rows than `stats_sample_rows` (default 100,000) are **sampled**:
+  PostgreSQL and SQL Server read random pages (`TABLESAMPLE`), MySQL/MariaDB and SQLite the first
+  rows. Views always use their first rows. The badge **Sampled (≈ N rows)** says so, and counts
+  refer to the sample. **Profile full table** reads every row.
+- The queries are bound by `query_timeout`. **Stop** cancels a running analysis like the SQL
+  editor's Stop ([7.5](#75-stopping-queries); not available for SQLite).
 
 ---
 
