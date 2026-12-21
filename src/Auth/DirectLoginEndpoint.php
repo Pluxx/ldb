@@ -18,11 +18,12 @@ use Ldb\Http\Response;
  * a login with 2FA enabled is sent to the normal code step instead. Every failure shows the
  * generic sign-on page; the reason goes to error_log() only (never the password). Failures after
  * the origin check are rate-limited per client IP (IPv6: /64) with the login limits, under a
- * separate bucket from the login form and SSO.
+ * bucket shared with the login form (both take passwords, so an attacker gets no extra guesses).
  */
 final class DirectLoginEndpoint
 {
-    public const RATE_PREFIX = 'direct|';
+    /** Same bucket as the login form (AuthController::rateKey). */
+    public const RATE_PREFIX = 'login|';
 
     private Config $config;
 

@@ -257,7 +257,7 @@ final class DirectLoginEndpointTest extends TestCase
         }
     }
 
-    public function testRateLimitedPerIpInOwnBucket(): void
+    public function testRateLimitedPerIpSharedWithLoginForm(): void
     {
         $config = $this->config();
         for ($i = 0; $i < 3; $i++) {
@@ -269,8 +269,9 @@ final class DirectLoginEndpointTest extends TestCase
         $this->assertStringContainsString('Too many failed sign-on attempts', (string) $r->body());
         $this->assertStringContainsString('Direct login rejected: rate limited (client ' . self::IP . ')', $this->log());
         $this->assertSame([], $this->session($config)->connectionIds());
-        // Separate bucket: the login form's counter is untouched.
-        $this->assertFalse(LoginService::rateLimiter($config)->tooManyAttempts('login|' . self::IP));
+        // Shared bucket: the login form is locked for this IP too (no extra guesses via signon.php).
+        $this->assertTrue(LoginService::rateLimiter($config)->tooManyAttempts('login|' . self::IP));
+        $this->assertSame(DirectLoginEndpoint::RATE_PREFIX . self::IP, 'login|' . self::IP);
         // Another IP is not affected.
         $request = new Request('POST', [], $this->fields(), ['Content-Type' => 'application/x-www-form-urlencoded', 'Origin' => self::PANEL], [], ['REMOTE_ADDR' => '198.51.100.1']);
         $this->assertSame(303, (new DirectLoginEndpoint($config))->handle($request)->status());

@@ -148,8 +148,8 @@ It is off unless `direct_login` is `true` **and** `direct_login_origins` lists a
   accepted from a URL (browser history, access logs, `Referer`). A request with `password` or
   `user` in its URL is refused and logged by field name only, so that you can change that password.
 - **Brute force:** failures after the origin check count per IP (per /64 for IPv6) with
-  `login_max_attempts`/`login_window`, in a counter separate from the login form and SSO. An attacker
-  therefore gets that many guesses per window on each endpoint. Please keep `direct_login` off if you do not use it.
+  `login_max_attempts`/`login_window`, in the same counter as the login form, so direct login gives an
+  attacker no extra guesses. Please keep `direct_login` off if you do not use it.
   Requests refused before the origin check passes (method, content type, query string, origin) are not counted, so that a website cannot use its visitors' browsers to lock them out.
 - **Two-factor authentication** is not skipped: a login with 2FA enabled gets the normal code step
   (pending login in the session, `auth.verify2fa`). `direct_login_bypass_2fa` skips the code step and the

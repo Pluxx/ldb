@@ -232,8 +232,8 @@ Every field must be a single value of at most 4096 bytes. Other fields are ignor
   (and so is the `twofa_required` setup). Please only use that when the panel authenticates its users
   strongly itself.
 - **Rate limit:** failures after the origin check (bad fields, wrong password, unknown preset …)
-  count per client IP (per /64 for IPv6) with `login_max_attempts` per `login_window`, in a
-  counter separate from the login form and SSO. Requests refused earlier (method, content type,
+  count per client IP (per /64 for IPv6) with `login_max_attempts` per `login_window`, in the
+  same counter as the login form (no extra guesses for an attacker). Requests refused earlier (method, content type,
   query string, origin) are not counted, so that another website cannot use its visitors'
   browsers to lock them out.
 - **Errors** show one generic "invalid" page; the reason goes to the PHP error log. The

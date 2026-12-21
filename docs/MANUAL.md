@@ -1534,8 +1534,8 @@ When to prefer SSO tokens, the full field list and troubleshooting are in
 Failed logins are counted per client IP (per /64 for IPv6): `login_max_attempts` (default 5) per
 `login_window` seconds (default 300). The counters live in `rate_limit_dir`, which must be private
 (mode 0700, owned by the PHP user); otherwise the limiter is disabled and a message is logged.
-Wrong two-factor codes count toward the same limit, and failed SSO attempts and failed direct
-logins each have a separate counter with the same limits. LDB uses only the connection's `REMOTE_ADDR` and ignores proxy headers such as `X-Forwarded-For`, because clients can forge them. Behind a reverse proxy all users therefore share the proxy's address, and the limit applies to them together, unless the web server rewrites `REMOTE_ADDR` (for example `mod_remoteip` or nginx `realip`).
+Wrong two-factor codes and failed direct logins (`signon.php`) count toward the same limit;
+failed SSO attempts have a separate counter with the same limits. LDB uses only the connection's `REMOTE_ADDR` and ignores proxy headers such as `X-Forwarded-For`, because clients can forge them. Behind a reverse proxy all users therefore share the proxy's address, and the limit applies to them together, unless the web server rewrites `REMOTE_ADDR` (for example `mod_remoteip` or nginx `realip`).
 
 ### 12.6 Production checklist
 
