@@ -188,8 +188,11 @@ abstract class TableStats
             if (is_numeric($lo) && is_numeric($hi) && is_finite((float) $lo) && is_finite((float) $hi) && (int) ($range['n'] ?? 0) > 0) {
                 $integer = $flags['integer'] && $flags['histogram'] === 'number';
                 $hp = Histogram::plan((float) $lo, (float) $hi, $integer);
-                $buckets = $this->rows(ProfileSql::bucketSql($driver, $src, $expr, $where, $hp['lo'], $hp['width']));
-                $hist = Histogram::buckets($hp, $buckets, $integer);
+                // A range wider than a double (e.g. ±1.7e308) has no usable bucket width: no histogram.
+                if (is_finite($hp['width']) && $hp['width'] > 0 && is_finite($hp['lo'] + $hp['width'] * $hp['count'])) {
+                    $buckets = $this->rows(ProfileSql::bucketSql($driver, $src, $expr, $where, $hp['lo'], $hp['width']));
+                    $hist = Histogram::buckets($hp, $buckets, $integer);
+                }
             }
         }
         return [

@@ -119,7 +119,10 @@ final class LoginService
         return ['conn' => $conn] + ($state === TwoFactor::ENROLL ? ['twofa_enroll' => true] : []);
     }
 
-    /** The panel vouches for the user (`sso_bypass_2fa` / `direct_login_bypass_2fa`): no second factor. */
+    /**
+     * No second factor: `sso_bypass_2fa` (the token proves the panel vouches for the user) or
+     * `direct_login_bypass_2fa` (nothing proves the panel sent it: the password alone is enough).
+     */
     private function bypassesTwoFactor(string $via): bool
     {
         return ($via === self::VIA_SSO && $this->config->bool('sso_bypass_2fa'))

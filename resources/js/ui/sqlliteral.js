@@ -31,10 +31,15 @@ export function quoteIdent(name, dialect) {
 
 const isBinary = (v) => v !== null && typeof v === 'object' && v.$binary !== undefined;
 
-/** Quoted string literal for a dialect. */
+/**
+ * Quoted string literal for a dialect. PostgreSQL: a value with a backslash becomes an E'' string
+ * (backslashes doubled), because a plain '…' would end early at "\'" where the pasted SQL runs with
+ * standard_conforming_strings = off; E'' reads the same with either setting.
+ */
 export function stringLiteral(s, dialect) {
   let x = String(s).replace(/'/g, "''");
   if (dialect === 'mysql') x = x.replace(/\\/g, '\\\\').replace(/\0/g, '\\0');
+  if (dialect === 'pgsql' && x.includes('\\')) return `E'${x.replace(/\\/g, '\\\\')}'`;
   const n = dialect === 'sqlsrv' && /[^\x00-\x7f]/.test(x) ? 'N' : '';
   return `${n}'${x}'`;
 }

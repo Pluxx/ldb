@@ -226,6 +226,11 @@ final class SecurityTest extends TestCase
         $this->assertSame(RateLimiter::ipBucket('2001:db8:1:2:aaaa::1'), RateLimiter::ipBucket('2001:db8:1:2:ffff::9'));
         $this->assertNotSame(RateLimiter::ipBucket('2001:db8:1:2::1'), RateLimiter::ipBucket('2001:db8:1:3::1'));
         $this->assertSame('203.0.113.7', RateLimiter::ipBucket('203.0.113.7'));
+        // Dual-stack sockets report IPv4 clients as ::ffff:a.b.c.d: one bucket per IPv4 address,
+        // not one /64 (::ffff:0:0/96 lies in ::/64) shared by every IPv4 client.
+        $this->assertSame('203.0.113.7', RateLimiter::ipBucket('::ffff:203.0.113.7'));
+        $this->assertSame('203.0.113.7', RateLimiter::ipBucket('::FFFF:cb00:7107'));
+        $this->assertNotSame(RateLimiter::ipBucket('::ffff:203.0.113.7'), RateLimiter::ipBucket('::ffff:198.51.100.1'));
 
         $dir = $this->tmpDir();
         $safe = new RateLimiter(2, 60, $dir . '/rl');

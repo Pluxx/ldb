@@ -168,8 +168,8 @@ final class Sso
                     throw new SsoException('claims combine "preset" with "' . $k . '"');
                 }
             }
-            $allowed = $config->get('sso_allowed_presets');
-            if (is_array($allowed) && $allowed !== [] && !in_array($preset, array_map('strval', $allowed), true)) {
+            $allowed = $config->strings('sso_allowed_presets');
+            if ($allowed !== [] && !in_array($preset, $allowed, true)) {
                 throw new SsoException('preset "' . $preset . '" is not in sso_allowed_presets');
             }
             $input['preset'] = $preset;

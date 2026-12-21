@@ -308,6 +308,11 @@ final class SsoTest extends TestCase
         $this->expectRejected(fn() => Sso::loginInput(self::claims(), $restricted), 'not in sso_allowed_presets');
         [$input] = Sso::loginInput(self::claims(['preset' => 'prod']), $restricted);
         $this->assertSame('prod', $input['preset']);
+        // A single preset id written as a string (not a list) restricts too, instead of allowing everything.
+        $single = self::config(['sso_allowed_presets' => 'prod']);
+        $this->expectRejected(fn() => Sso::loginInput(self::claims(), $single), 'not in sso_allowed_presets');
+        [$input] = Sso::loginInput(self::claims(['preset' => 'prod']), $single);
+        $this->assertSame('prod', $input['preset']);
 
         $this->expectRejected(
             fn() => Sso::loginInput(self::claims(['host' => '10.0.0.1']), self::config()),

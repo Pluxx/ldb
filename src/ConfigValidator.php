@@ -179,6 +179,11 @@ final class ConfigValidator
                     . " (ignored). Use origins like 'https://panel.example.com': scheme, host and optional port, without path or wildcard.";
             }
         }
+        if (!empty($c['direct_login']) && !empty($c['direct_login_bypass_2fa'])
+            && is_string($c['secret_key'] ?? null) && strlen($c['secret_key']) >= self::MIN_SECRET_BYTES) {
+            $warnings[] = "'direct_login_bypass_2fa' is on while two-factor authentication is set up: anyone who knows a database password "
+                . 'can skip the second factor through signon.php (a script can send any Origin header). See SECURITY.md, "Direct login".';
+        }
         if (!empty($c['direct_login']) && Origin::parseList($c['direct_login_origins'] ?? [])[0] === []) {
             $warnings[] = "'direct_login' is on but 'direct_login_origins' has no valid origin, so direct login stays off. Add the origin of your panel, e.g. 'https://panel.example.com'.";
         }

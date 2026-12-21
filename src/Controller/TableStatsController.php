@@ -65,7 +65,9 @@ final class TableStatsController extends AbstractController
         if ($runId !== null && $runId !== '' && !RunRegistry::isValidRunId($runId)) {
             throw ApiException::badRequest('Invalid parameter: run_id');
         }
-        @set_time_limit(0); // every statement is bounded by query_timeout
+        // Like sql.execute: statements are bounded by query_timeout where the engine has one
+        // (not SQLite), and the user can stop the run (sql.cancel) where the engine can cancel.
+        @set_time_limit(0);
         $run = null;
         if ($runId !== null && $runId !== '') {
             try {
