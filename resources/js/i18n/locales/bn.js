@@ -238,6 +238,7 @@ export default {
   'insights.col.growth': 'বৃদ্ধি',
   'insights.growth.d7': '7 দিনে {pct}',
   'insights.growth.d30': '30 দিনে {pct}',
+  'insights.growth.sinceDay': '{date} থেকে {pct}',
   'insights.growth.since': '{date}-এর তুলনায়',
   'insights.growth.trend': '{name}-এর আকারের প্রবণতা',
   'insights.growth.note': 'বৃদ্ধির ইতিহাস শুধু এই ব্রাউজারে সংরক্ষিত হয়: প্রতিদিন আকারের একটি স্ন্যাপশট (90 দিন পর্যন্ত), যা এই পেজ বা ডেটাবেসের ওভারভিউ লোড হলে নেওয়া হয়। অন্য ব্রাউজার ও ব্যবহারকারীরা এটি দেখেন না।',

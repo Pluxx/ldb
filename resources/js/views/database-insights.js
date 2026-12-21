@@ -17,7 +17,7 @@ import { api } from '../api.js';
 import { href } from '../router.js';
 import { getObjects } from '../data.js';
 import { breakdown, segments } from './_insights-size.js';
-import { series, growth, sparkPoints } from './_insights-growth.js';
+import { series, growthLines, sparkPoints, dayDate } from './_insights-growth.js';
 import { recordSizes } from './_insights-record.js';
 
 const COLORS = { data: 'var(--mon-1)', index: 'var(--mon-2)', free: 'var(--mon-3)' };
@@ -74,14 +74,16 @@ export default {
     function growthCell(name, history) {
       const points = history ? series(history, name) : [];
       if (points.length < 2) return h('span', { class: 'text-xs text-subtle' }, '—');
-      const line = (days, key) => {
-        const g = growth(points, days);
-        return g ? h('span', { class: 'block tabular-nums', title: t('insights.growth.since', { date: fmtDate(g.from, { dateStyle: 'medium' }) }) },
-          t(key, { pct: pctText(g.pct, true) })) : null;
-      };
+      // "in 7 / 30 days" only when the compared snapshot is that old; a shorter history says "since <date>"
+      const lines = growthLines(points).map((g) => {
+        const pct = pctText(g.pct, true);
+        const date = fmtDate(dayDate(g.from), { dateStyle: 'medium' });
+        return h('span', { class: 'block tabular-nums', title: t('insights.growth.since', { date }) },
+          g.exact ? t(g.days === 7 ? 'insights.growth.d7' : 'insights.growth.d30', { pct }) : t('insights.growth.sinceDay', { pct, date: fmtDate(dayDate(g.from), { month: 'short', day: 'numeric' }) }));
+      });
       return h('div', { class: 'flex items-center gap-2' },
         h('span', { dir: 'ltr', class: 'inline-flex' }, sparkline(name, points)),
-        h('div', { class: 'min-w-0 text-xs text-muted' }, line(7, 'insights.growth.d7'), line(30, 'insights.growth.d30')));
+        h('div', { class: 'min-w-0 text-xs text-muted' }, lines));
     }
 
     function bar(x, max, label) {

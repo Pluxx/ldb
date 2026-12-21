@@ -238,6 +238,7 @@ export default {
   'insights.col.growth': 'वृद्धि',
   'insights.growth.d7': '7 दिनों में {pct}',
   'insights.growth.d30': '30 दिनों में {pct}',
+  'insights.growth.sinceDay': '{date} से {pct}',
   'insights.growth.since': '{date} की तुलना में',
   'insights.growth.trend': '{name} के आकार का रुझान',
   'insights.growth.note': 'वृद्धि का इतिहास सिर्फ़ इसी ब्राउज़र में सहेजा जाता है: हर दिन आकारों का एक स्नैपशॉट (90 दिनों तक), जो यह पेज या डेटाबेस अवलोकन लोड होने पर लिया जाता है। दूसरे ब्राउज़र और उपयोगकर्ता इसे नहीं देखते।',

@@ -261,6 +261,7 @@ export default {
   'insights.col.growth': 'צמיחה',
   'insights.growth.d7': '{pct} ב-7 ימים',
   'insights.growth.d30': '{pct} ב-30 ימים',
+  'insights.growth.sinceDay': '{pct} מאז {date}',
   'insights.growth.since': 'בהשוואה ל-{date}',
   'insights.growth.trend': 'מגמת הגודל של {name}',
   'insights.growth.note': 'היסטוריית הצמיחה נשמרת רק בדפדפן הזה: תמונת מצב אחת של הגדלים ביום (עד 90 ימים), שנלקחת כשהעמוד הזה או סקירת מסד הנתונים נטענים. דפדפנים ומשתמשים אחרים אינם רואים אותה.',

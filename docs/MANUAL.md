@@ -1212,7 +1212,8 @@ is the totals row. Sizes are the engine's estimates, the same as on the database
 LDB stores one snapshot of the table sizes per day in this browser's local storage (up to 90
 days and the 200 largest tables per database). With two or more snapshots, each table gets a
 sparkline and the change **in 7 days** and **in 30 days** (compared with the oldest snapshot in
-that window; hover for the date). The history is not sent to the server: other browsers and
+that window; hover for the date). While the history is shorter than a window, the change is shown
+as **since** the date of the oldest snapshot instead. The history is not sent to the server: other browsers and
 users do not see it, and clearing the browser's site data removes it. When storage is full,
 older snapshots are dropped.
 

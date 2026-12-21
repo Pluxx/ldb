@@ -256,6 +256,7 @@ export default {
   'insights.col.growth': 'Wachstum',
   'insights.growth.d7': '{pct} in 7 Tagen',
   'insights.growth.d30': '{pct} in 30 Tagen',
+  'insights.growth.sinceDay': '{pct} seit {date}',
   'insights.growth.since': 'Verglichen mit {date}',
   'insights.growth.trend': 'Größenverlauf von {name}',
   'insights.growth.note': 'Der Wachstumsverlauf wird nur in diesem Browser gespeichert: ein Größen-Schnappschuss pro Tag (bis zu 90 Tage), aufgenommen beim Laden dieser Seite oder der Datenbankübersicht. Andere Browser und Benutzer sehen ihn nicht.',

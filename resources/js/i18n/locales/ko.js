@@ -237,6 +237,7 @@ export default {
   'insights.col.growth': '증가',
   'insights.growth.d7': '7일 동안 {pct}',
   'insights.growth.d30': '30일 동안 {pct}',
+  'insights.growth.sinceDay': '{date} 이후 {pct}',
   'insights.growth.since': '{date} 대비',
   'insights.growth.trend': '{name} 크기 추이',
   'insights.growth.note': '증가 기록은 이 브라우저에만 저장됩니다. 이 페이지나 데이터베이스 개요를 열 때 하루에 한 번 크기 스냅샷을 저장합니다(최대 90일). 다른 브라우저와 사용자는 볼 수 없습니다.',

@@ -7,7 +7,7 @@
  */
 import { storage } from '../store.js';
 import { connections } from '../session.js';
-import { dayKey, historyKey, record } from './_insights-growth.js';
+import { dayKey, historyKey, dayMarkerKey, record } from './_insights-growth.js';
 
 /** Storage key of a connection's database (server identity, not the per-session connection id). */
 export function growthKey(conn, db, schema) {
@@ -30,9 +30,9 @@ export function recordSizes(conn, db, schema, tables, { onlyOncePerDay = false }
     if (!sizes.length) return null;
     const key = growthKey(conn, db, schema);
     const today = dayKey();
-    if (onlyOncePerDay && storage.get(`${key}.day`, null) === today) return null;
+    if (onlyOncePerDay && storage.get(dayMarkerKey(key), null) === today) return null;
     const h = record(storage, key, today, sizes);
-    storage.set(`${key}.day`, today);
+    storage.set(dayMarkerKey(key), today);
     return h;
   } catch {
     return null;

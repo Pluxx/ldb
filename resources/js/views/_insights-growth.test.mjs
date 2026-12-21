@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dayKey, daysBetween, historyKey, normalize, addSnapshot, shrink, series, growth, record, sparkPoints, MAX_DAYS } from './_insights-growth.js';
+import { dayKey, daysBetween, historyKey, dayMarkerKey, dayDate, normalize, addSnapshot, shrink, series, growth, growthLines, record, sparkPoints, MAX_DAYS } from './_insights-growth.js';
 
 const day = (offset) => {
   const d = new Date(Date.UTC(2026, 0, 1) + offset * 86400000);
@@ -100,4 +100,28 @@ test('sparkPoints', () => {
   assert.equal(sparkPoints([1], 60, 20), '');
   assert.equal(sparkPoints([0, 10], 10, 10, 0), '0.0,10.0 10.0,0.0');
   assert.equal(sparkPoints([5, 5, 5], 10, 10, 0), '0.0,5.0 5.0,5.0 10.0,5.0');
+});
+
+test('dayMarkerKey never equals another database\'s history key; dayDate is local midnight', () => {
+  const k = historyKey('db1:3306', 'shop');
+  assert.equal(dayMarkerKey(k), 'insights.growthDay.db1:3306|shop');
+  assert.notEqual(dayMarkerKey(k), historyKey('db1:3306', 'shop.day'));
+  assert.notEqual(`${k}.day`, dayMarkerKey(k));
+  const d = dayDate('2026-03-05');
+  assert.deepEqual([d.getFullYear(), d.getMonth(), d.getDate(), d.getHours()], [2026, 2, 5, 0]);
+  assert.equal(dayKey(dayDate('2026-12-31')), '2026-12-31');
+});
+
+test('growthLines: exact windows, short history and no duplicate comparison', () => {
+  const pt = (off, bytes) => ({ d: day(off), rows: null, bytes });
+  // two snapshots one day apart: one line, not exact ("since <date>"), no 30-day duplicate
+  assert.deepEqual(growthLines([pt(0, 100), pt(1, 200)]), [{ days: 7, pct: 100, from: day(0), span: 1, exact: false }]);
+  // daily-ish history over 40 days: 7-day and 30-day lines, both exact
+  const pts = [pt(0, 50), pt(10, 100), pt(33, 150), pt(40, 300)];
+  assert.deepEqual(growthLines(pts).map((g) => [g.days, g.from, g.exact]), [[7, day(33), true], [30, day(10), true]]);
+  // 30-day base younger than 30 days: not exact
+  assert.deepEqual(growthLines([pt(0, 100), pt(20, 150), pt(25, 200)]).map((g) => [g.days, g.span, g.exact]), [[7, 5, false], [30, 25, false]]);
+  // zero base: no line
+  assert.deepEqual(growthLines([pt(0, 0), pt(1, 10)]), []);
+  assert.deepEqual(growthLines([pt(0, 10)]), []);
 });

@@ -237,6 +237,7 @@ export default {
   'insights.col.growth': 'Tăng trưởng',
   'insights.growth.d7': '{pct} trong 7 ngày',
   'insights.growth.d30': '{pct} trong 30 ngày',
+  'insights.growth.sinceDay': '{pct} kể từ {date}',
   'insights.growth.since': 'So với {date}',
   'insights.growth.trend': 'Xu hướng dung lượng của {name}',
   'insights.growth.note': 'Lịch sử tăng trưởng chỉ được lưu trong trình duyệt này: mỗi ngày một ảnh chụp dung lượng (tối đa 90 ngày), được ghi khi tải trang này hoặc trang tổng quan cơ sở dữ liệu. Trình duyệt và người dùng khác không thấy được.',

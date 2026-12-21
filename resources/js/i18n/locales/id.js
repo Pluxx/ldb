@@ -238,6 +238,7 @@ export default {
   'insights.col.growth': 'Pertumbuhan',
   'insights.growth.d7': '{pct} dalam 7 hari',
   'insights.growth.d30': '{pct} dalam 30 hari',
+  'insights.growth.sinceDay': '{pct} sejak {date}',
   'insights.growth.since': 'Dibandingkan dengan {date}',
   'insights.growth.trend': 'Tren ukuran {name}',
   'insights.growth.note': 'Riwayat pertumbuhan hanya disimpan di browser ini: satu cuplikan ukuran per hari (hingga 90 hari), diambil saat halaman ini atau ringkasan basis data dimuat. Browser dan pengguna lain tidak melihatnya.',

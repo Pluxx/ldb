@@ -255,6 +255,7 @@ export default {
   'insights.col.growth': '増加',
   'insights.growth.d7': '7 日間で {pct}',
   'insights.growth.d30': '30 日間で {pct}',
+  'insights.growth.sinceDay': '{date}以降 {pct}',
   'insights.growth.since': '{date} との比較',
   'insights.growth.trend': '{name} のサイズ推移',
   'insights.growth.note': '増加の履歴はこのブラウザーにのみ保存されます。このページまたはデータベース概要の読み込み時に、1 日 1 回サイズのスナップショットを記録します（最大 90 日）。他のブラウザーやユーザーからは見えません。',
