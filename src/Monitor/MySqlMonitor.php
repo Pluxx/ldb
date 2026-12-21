@@ -23,7 +23,7 @@ final class MySqlMonitor extends ServerMonitor
                  FROM information_schema.PROCESSLIST
                  WHERE COMMAND NOT IN ('Sleep', 'Daemon', 'Binlog Dump', 'Binlog Dump GTID')
                    AND INFO IS NOT NULL AND ID <> CONNECTION_ID() AND TIME >= " . MetricsNormalizer::LONG_SEC . '
-                 ORDER BY TIME DESC LIMIT 10'
+                 ORDER BY TIME DESC LIMIT 10',
             );
         } catch (\PDOException $e) {
             // PROCESS privilege missing: only own threads are visible, nothing to report
@@ -37,7 +37,7 @@ final class MySqlMonitor extends ServerMonitor
         $limit = self::limit($limit);
         $order = self::orderKey($order);
         $vars = array_change_key_case($this->db->pdo()->query(
-            "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('slow_query_log', 'log_output', 'performance_schema')"
+            "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('slow_query_log', 'log_output', 'performance_schema')",
         )->fetchAll(PDO::FETCH_KEY_PAIR), CASE_LOWER);
         $sources = [];
         if (strtoupper((string) ($vars['slow_query_log'] ?? '')) === 'ON' && stripos((string) ($vars['log_output'] ?? ''), 'TABLE') !== false) {
@@ -51,7 +51,7 @@ final class MySqlMonitor extends ServerMonitor
         }
         $use = in_array($source, $sources, true) ? $source : $sources[0];
         $rows = $use === 'slow_log' ? $this->fromSlowLog($limit) : $this->fromDigest($limit, $order);
-        return ['source' => $use, 'sources' => $sources, 'hint' => null, 'rows' => array_map(static fn (array $r): array => self::stmtRow($r), $rows)];
+        return ['source' => $use, 'sources' => $sources, 'hint' => null, 'rows' => array_map(static fn(array $r): array => self::stmtRow($r), $rows)];
     }
 
     private function fromSlowLog(int $limit): array
@@ -63,7 +63,7 @@ final class MySqlMonitor extends ServerMonitor
                     (TIME_TO_SEC(query_time) + MICROSECOND(query_time) / 1000000) * 1000 AS avg_ms,
                     (TIME_TO_SEC(query_time) + MICROSECOND(query_time) / 1000000) * 1000 AS max_ms,
                     rows_examined, rows_sent, NULL AS no_index, CAST(start_time AS CHAR) AS last_seen
-             FROM mysql.slow_log ORDER BY start_time DESC LIMIT ' . $limit
+             FROM mysql.slow_log ORDER BY start_time DESC LIMIT ' . $limit,
         );
     }
 
@@ -71,7 +71,7 @@ final class MySqlMonitor extends ServerMonitor
     {
         $hasSample = (bool) $this->row(
             "SELECT 1 AS x FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = 'performance_schema'
-               AND TABLE_NAME = 'events_statements_summary_by_digest' AND COLUMN_NAME = 'QUERY_SAMPLE_TEXT'"
+               AND TABLE_NAME = 'events_statements_summary_by_digest' AND COLUMN_NAME = 'QUERY_SAMPLE_TEXT'",
         );
         $orderBy = ['total' => 'SUM_TIMER_WAIT', 'avg' => 'AVG_TIMER_WAIT', 'count' => 'COUNT_STAR'][$order];
         // Timers are picoseconds. LDB's own monitoring statements (SHOW …, performance_schema /
@@ -89,7 +89,7 @@ final class MySqlMonitor extends ServerMonitor
                AND DIGEST_TEXT NOT LIKE \'%`information_schema`%\'
                AND DIGEST_TEXT NOT LIKE \'%performance_schema.%\'
                AND DIGEST_TEXT NOT LIKE \'%information_schema.%\'
-             ORDER BY ' . $orderBy . ' DESC LIMIT ' . $limit
+             ORDER BY ' . $orderBy . ' DESC LIMIT ' . $limit,
         );
     }
 }

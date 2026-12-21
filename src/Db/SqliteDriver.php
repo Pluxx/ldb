@@ -79,8 +79,10 @@ class SqliteDriver extends AbstractPdoDriver
     protected function pdoOptions(array $params): array
     {
         // PHP >= 8.1: open the file read-only at the OS level (the flag must be given up front).
-        if ($this->readOnly && defined('PDO::SQLITE_ATTR_OPEN_FLAGS') && defined('PDO::SQLITE_OPEN_READONLY')) {
-            return [constant('PDO::SQLITE_ATTR_OPEN_FLAGS') => constant('PDO::SQLITE_OPEN_READONLY')];
+        $flags = PdoAttr::get('Sqlite', 'ATTR_OPEN_FLAGS');
+        $readOnly = PdoAttr::get('Sqlite', 'OPEN_READONLY');
+        if ($this->readOnly && $flags !== null && $readOnly !== null) {
+            return [$flags => $readOnly];
         }
         return [];
     }

@@ -78,9 +78,7 @@ abstract class AbstractPdoDriver implements DriverInterface
     }
 
     /** Session initialisation after the PDO object exists. */
-    protected function afterConnect(array $params): void
-    {
-    }
+    protected function afterConnect(array $params): void {}
 
     public function connect(array $params): void
     {
@@ -101,7 +99,7 @@ abstract class AbstractPdoDriver implements DriverInterface
             $this->buildDsn($params),
             isset($params['user']) ? (string) $params['user'] : null,
             isset($params['password']) ? (string) $params['password'] : null,
-            $options
+            $options,
         );
         // Not every driver accepts this attribute (e.g. some dblib builds) — ignore failures.
         try {
@@ -127,9 +125,7 @@ abstract class AbstractPdoDriver implements DriverInterface
      * Engine specific session statement(s) for setReadOnly(); runs on the open connection.
      * Default: nothing (engines without a session read-only mode, e.g. SQL Server).
      */
-    protected function applyReadOnly(bool $readOnly): void
-    {
-    }
+    protected function applyReadOnly(bool $readOnly): void {}
 
     /** Connect timeout in seconds (params.options.connect_timeout, default 10). */
     protected function connectTimeout(): int
@@ -1153,13 +1149,9 @@ abstract class AbstractPdoDriver implements DriverInterface
         return $stmt;
     }
 
-    protected function beforeQuery(): void
-    {
-    }
+    protected function beforeQuery(): void {}
 
-    protected function afterQuery(): void
-    {
-    }
+    protected function afterQuery(): void {}
 
     /** Max result sets collected from one statement/batch (guards against endless nextRowset loops). */
     protected const MAX_ROWSETS = 100;

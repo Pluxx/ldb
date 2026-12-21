@@ -209,7 +209,7 @@ final class Sso
                 throw new SsoException('redirect.' . $k . ' must be a string');
             }
         }
-        $enc = static fn (string $s): string => rawurlencode($s); // also encodes '@' (db@schema separator)
+        $enc = static fn(string $s): string => rawurlencode($s); // also encodes '@' (db@schema separator)
         $f = '#/c/' . $c;
         if (isset($target['db']) && $target['db'] !== '') {
             $f .= '/db/' . $enc($target['db']);

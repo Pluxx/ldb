@@ -86,7 +86,7 @@ final class SqlController extends AbstractController
         try {
             $result = $db->explain($sql);
         } catch (\PDOException $e) {
-            if ((new ScriptRunner($db, fn (): bool => $this->runCancelled($run)))->isCancellation($e)) {
+            if ((new ScriptRunner($db, fn(): bool => $this->runCancelled($run)))->isCancellation($e)) {
                 throw new ApiException('Query cancelled', 'cancelled', 409, $sql, $e);
             }
             throw ApiException::dbError($e->getMessage(), $sql, $e);
@@ -210,7 +210,7 @@ final class SqlController extends AbstractController
                 $name = (string) $t['name'];
                 try {
                     $info = $db->tableInfo($name);
-                    $tables[$name] = array_map(static fn (array $c): string => (string) $c['name'], $info['columns'] ?? []);
+                    $tables[$name] = array_map(static fn(array $c): string => (string) $c['name'], $info['columns'] ?? []);
                 } catch (\Throwable $e) {
                     $tables[$name] = [];
                 }
@@ -310,11 +310,11 @@ final class SqlController extends AbstractController
         if ($pk === []) {
             return null;
         }
-        $resultNames = array_map(static fn (array $c): string => (string) ($c['name'] ?? ''), $columns);
+        $resultNames = array_map(static fn(array $c): string => (string) ($c['name'] ?? ''), $columns);
         if (count($resultNames) !== count(array_unique($resultNames)) || array_diff($pk, $resultNames) !== []) {
             return null;
         }
-        $tableColumns = array_map(static fn (array $c): string => (string) $c['name'], $info['columns']);
+        $tableColumns = array_map(static fn(array $c): string => (string) $c['name'], $info['columns']);
         if (array_diff($resultNames, $tableColumns) !== []) {
             return null;
         }
@@ -335,8 +335,8 @@ final class SqlController extends AbstractController
     {
         return (string) preg_replace_callback(
             "/('(?:[^'\\\\]|\\\\.|'')*'|\"(?:[^\"]|\"\")*\")|--[^\\n]*|#[^\\n]*|\\/\\*.*?\\*\\//s",
-            static fn (array $m): string => isset($m[1]) && $m[1] !== '' ? $m[1] : ' ',
-            $sql
+            static fn(array $m): string => isset($m[1]) && $m[1] !== '' ? $m[1] : ' ',
+            $sql,
         );
     }
 }

@@ -27,7 +27,7 @@ final class PgSqlMonitor extends ServerMonitor
                     sum(tup_inserted) AS tup_inserted, sum(tup_updated) AS tup_updated,
                     sum(tup_deleted) AS tup_deleted, sum(deadlocks) AS deadlocks,
                     sum(temp_bytes) AS temp_bytes, sum(temp_files) AS temp_files
-             FROM pg_stat_database"
+             FROM pg_stat_database",
         );
         $raw += $this->row(
             "SELECT count(*) AS total,
@@ -42,17 +42,17 @@ final class PgSqlMonitor extends ServerMonitor
                     current_setting('max_wal_size') AS max_wal_size,
                     current_setting('idle_in_transaction_session_timeout') AS idle_in_transaction_session_timeout,
                     current_setting('server_version_num') AS version_num
-             FROM pg_stat_activity WHERE $client"
+             FROM pg_stat_activity WHERE $client",
         );
         try {
             if ($v >= 170000) {
                 $raw += $this->row(
                     'SELECT num_timed AS checkpoints_timed, num_requested AS checkpoints_req,
-                            buffers_written AS buffers_checkpoint FROM pg_stat_checkpointer'
+                            buffers_written AS buffers_checkpoint FROM pg_stat_checkpointer',
                 );
             } else {
                 $raw += $this->row(
-                    'SELECT checkpoints_timed, checkpoints_req, buffers_checkpoint, buffers_backend FROM pg_stat_bgwriter'
+                    'SELECT checkpoints_timed, checkpoints_req, buffers_checkpoint, buffers_backend FROM pg_stat_bgwriter',
                 );
             }
         } catch (\PDOException $e) {
@@ -61,7 +61,7 @@ final class PgSqlMonitor extends ServerMonitor
         try {
             if ($this->db->pdo()->query('SELECT pg_is_in_recovery()')->fetchColumn()) {
                 $raw['replication_lag'] = $this->db->pdo()->query(
-                    'SELECT COALESCE(EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp()), 0)'
+                    'SELECT COALESCE(EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp()), 0)',
                 )->fetchColumn();
             } elseif ($v >= 100000) {
                 $rep = $this->row('SELECT count(*) AS replicas, max(EXTRACT(EPOCH FROM replay_lag)) AS lag FROM pg_stat_replication');
@@ -78,7 +78,7 @@ final class PgSqlMonitor extends ServerMonitor
              FROM pg_stat_activity
              WHERE state = 'active' AND pid <> pg_backend_pid() AND $client
                AND query_start < now() - interval '" . MetricsNormalizer::LONG_SEC . " seconds'
-             ORDER BY query_start LIMIT 10"
+             ORDER BY query_start LIMIT 10",
         );
         return MetricsNormalizer::pgsql($raw, $long, microtime(true));
     }
@@ -106,7 +106,7 @@ final class PgSqlMonitor extends ServerMonitor
                  LEFT JOIN pg_database d ON d.oid = s.dbid
                  LEFT JOIN pg_roles r ON r.oid = s.userid
                  WHERE s.query NOT ILIKE '%pg_stat_%' AND s.query <> '<insufficient privilege>'
-                 ORDER BY $orderBy DESC NULLS LAST LIMIT $limit"
+                 ORDER BY $orderBy DESC NULLS LAST LIMIT $limit",
             );
         } catch (\PDOException $e) {
             // Extension created but library not in shared_preload_libraries.
@@ -119,6 +119,6 @@ final class PgSqlMonitor extends ServerMonitor
             }
             return $r;
         }, $rows);
-        return ['source' => 'pg_stat_statements', 'sources' => ['pg_stat_statements'], 'hint' => null, 'rows' => array_map(static fn (array $r): array => self::stmtRow($r), $rows)];
+        return ['source' => 'pg_stat_statements', 'sources' => ['pg_stat_statements'], 'hint' => null, 'rows' => array_map(static fn(array $r): array => self::stmtRow($r), $rows)];
     }
 }

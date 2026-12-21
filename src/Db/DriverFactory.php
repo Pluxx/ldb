@@ -198,7 +198,7 @@ final class DriverFactory
             throw new ApiException(
                 'SQLite login is disabled: set sqlite_password_hash in config/config.php',
                 'unsupported',
-                403
+                403,
             );
         }
         if (!password_verify($password, $hash)) {
@@ -363,6 +363,6 @@ final class DriverFactory
     /** @return array<int,array<string,mixed>> */
     private function presetsFor(string $driver): array
     {
-        return array_values(array_filter($this->presets(), static fn (array $p): bool => $p['driver'] === $driver));
+        return array_values(array_filter($this->presets(), static fn(array $p): bool => $p['driver'] === $driver));
     }
 }

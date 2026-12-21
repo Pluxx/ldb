@@ -55,7 +55,7 @@ final class MetricsNormalizer
     {
         $s = array_change_key_case($status, CASE_LOWER);
         $v = array_change_key_case($vars, CASE_LOWER);
-        $n = static fn (string $k): ?float => self::num($s[$k] ?? null);
+        $n = static fn(string $k): ?float => self::num($s[$k] ?? null);
         $sum = static function (string ...$keys) use ($n): ?float {
             $total = null;
             foreach ($keys as $k) {
@@ -120,7 +120,7 @@ final class MetricsNormalizer
      */
     public static function pgsql(array $raw, array $long, float $ts): array
     {
-        $n = static fn (string $k): ?float => self::num($raw[$k] ?? null);
+        $n = static fn(string $k): ?float => self::num($raw[$k] ?? null);
         $commits = $n('xact_commit');
         $rollbacks = $n('xact_rollback');
         $hit = $n('blks_hit');

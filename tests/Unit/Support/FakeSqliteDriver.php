@@ -43,9 +43,7 @@ final class FakeSqliteDriver implements DriverInterface
         return null;
     }
 
-    public function connect(array $params): void
-    {
-    }
+    public function connect(array $params): void {}
 
     public function pdo(): PDO
     {

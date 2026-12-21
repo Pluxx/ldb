@@ -255,7 +255,7 @@ final class MySqlRoutineEditor extends RoutineEditor
         }
         return self::plan(
             array_merge($pre['sql'], [$this->dropRoutineSql($otype, $oname), $create]),
-            array_merge($pre['warnings'], [self::WARN_GRANTS_LOST, self::WARN_NOT_ATOMIC])
+            array_merge($pre['warnings'], [self::WARN_GRANTS_LOST, self::WARN_NOT_ATOMIC]),
         );
     }
 
@@ -387,7 +387,7 @@ final class MySqlRoutineEditor extends RoutineEditor
         $name = self::name($def['name'] ?? '', 'trigger name', self::MAX_NAME);
         $table = self::name($def['table'] ?? '', 'table', self::MAX_NAME);
         $timing = self::choice($def['timing'] ?? '', ['BEFORE', 'AFTER'], 'trigger timing');
-        $events = array_values(array_unique(array_map(static fn ($e): string => self::choice($e, ['INSERT', 'UPDATE', 'DELETE'], 'trigger event'), (array) ($def['events'] ?? []))));
+        $events = array_values(array_unique(array_map(static fn($e): string => self::choice($e, ['INSERT', 'UPDATE', 'DELETE'], 'trigger event'), (array) ($def['events'] ?? []))));
         if (count($events) !== 1) {
             throw ApiException::badRequest('MySQL triggers fire on exactly one event (INSERT, UPDATE or DELETE)');
         }
@@ -415,7 +415,7 @@ final class MySqlRoutineEditor extends RoutineEditor
         }
         return self::plan(
             array_merge($pre['sql'], ['DROP TRIGGER IF EXISTS ' . $this->qualified($oname), $this->createTriggerSql($def)]),
-            array_merge($pre['warnings'], [self::WARN_NOT_ATOMIC])
+            array_merge($pre['warnings'], [self::WARN_NOT_ATOMIC]),
         );
     }
 

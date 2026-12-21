@@ -200,8 +200,15 @@ final class SchemaComparer
             $this->add('column_removed', 'table', $name, $r, [], $this->describeColumn($col, $tCols[$r]), null, true);
         }
         foreach ($renamed as $old => $new) {
-            $this->add('column_renamed', 'table', $name, $new, ['name'], $this->describeColumn($t['columns'][$tCols[$old]], $tCols[$old]) + ['name' => $old],
-                $this->describeColumn($s['columns'][$sCols[$new]], $sCols[$new]) + ['name' => $new]);
+            $this->add(
+                'column_renamed',
+                'table',
+                $name,
+                $new,
+                ['name'],
+                $this->describeColumn($t['columns'][$tCols[$old]], $tCols[$old]) + ['name' => $old],
+                $this->describeColumn($s['columns'][$sCols[$new]], $sCols[$new]) + ['name' => $new],
+            );
         }
 
         $moved = [];
@@ -238,8 +245,17 @@ final class SchemaComparer
             if (in_array('nullable', $fields, true) && $kt['nullable'] && !$ks['nullable']) {
                 $warnings[] = 'not_null';
             }
-            $this->add('column_changed', 'table', $name, $cname, $fields,
-                $this->describeColumn($tc, $tCols[$cname]), $this->describeColumn($sc, $i), $destructive, $warnings);
+            $this->add(
+                'column_changed',
+                'table',
+                $name,
+                $cname,
+                $fields,
+                $this->describeColumn($tc, $tCols[$cname]),
+                $this->describeColumn($sc, $i),
+                $destructive,
+                $warnings,
+            );
         }
 
         $this->comparePrimaryKey($name);
@@ -443,14 +459,19 @@ final class SchemaComparer
 
     private function compareIndexes(string $table, array $s, array $t): void
     {
-        $filter = static fn (array $list): array => array_values(array_filter($list, static fn (array $ix): bool => empty($ix['primary'])));
+        $filter = static fn(array $list): array => array_values(array_filter($list, static fn(array $ix): bool => empty($ix['primary'])));
         $sIx = $filter($s['indexes']);
         $tIx = $filter($t['indexes']);
-        $this->matchObjects('index', $table, $sIx, $tIx,
-            fn (array $ix): string => $this->indexSignature($ix, $this->src),
-            fn (array $ix): string => $this->indexSignature($ix, $this->tgt),
-            fn (array $ix): array => ['name' => $ix['name'], 'columns' => array_values((array) $ix['columns']), 'unique' => (bool) $ix['unique'], 'type' => $ix['type'], 'ddl' => $ix['ddl'] ?? null],
-            fn (array $ix): bool => !empty($ix['auto_name']) || Normalizer::isAutoName((string) $ix['name'], $table, $this->driver, 'index'));
+        $this->matchObjects(
+            'index',
+            $table,
+            $sIx,
+            $tIx,
+            fn(array $ix): string => $this->indexSignature($ix, $this->src),
+            fn(array $ix): string => $this->indexSignature($ix, $this->tgt),
+            fn(array $ix): array => ['name' => $ix['name'], 'columns' => array_values((array) $ix['columns']), 'unique' => (bool) $ix['unique'], 'type' => $ix['type'], 'ddl' => $ix['ddl'] ?? null],
+            fn(array $ix): bool => !empty($ix['auto_name']) || Normalizer::isAutoName((string) $ix['name'], $table, $this->driver, 'index'),
+        );
     }
 
     private function fkSignature(array $fk, SchemaSnapshot $snap): string
@@ -467,23 +488,33 @@ final class SchemaComparer
 
     private function compareForeignKeys(string $table, array $s, array $t): void
     {
-        $this->matchObjects('fk', $table, $s['foreign_keys'], $t['foreign_keys'],
-            fn (array $fk): string => $this->fkSignature($fk, $this->src),
-            fn (array $fk): string => $this->fkSignature($fk, $this->tgt),
-            static fn (array $fk): array => [
+        $this->matchObjects(
+            'fk',
+            $table,
+            $s['foreign_keys'],
+            $t['foreign_keys'],
+            fn(array $fk): string => $this->fkSignature($fk, $this->src),
+            fn(array $fk): string => $this->fkSignature($fk, $this->tgt),
+            static fn(array $fk): array => [
                 'name' => $fk['name'], 'columns' => array_values((array) $fk['columns']), 'ref_table' => $fk['ref_table'],
                 'ref_columns' => array_values((array) $fk['ref_columns']), 'on_delete' => $fk['on_delete'], 'on_update' => $fk['on_update'],
             ],
-            fn (array $fk): bool => Normalizer::isAutoName((string) $fk['name'], $table, $this->driver, 'fk'));
+            fn(array $fk): bool => Normalizer::isAutoName((string) $fk['name'], $table, $this->driver, 'fk'),
+        );
     }
 
     private function compareChecks(string $table, array $s, array $t): void
     {
-        $this->matchObjects('check', $table, $s['checks'], $t['checks'],
-            static fn (array $c): string => Normalizer::check($c['definition']),
-            static fn (array $c): string => Normalizer::check($c['definition']),
-            static fn (array $c): array => ['name' => $c['name'], 'definition' => $c['definition']],
-            fn (array $c): bool => Normalizer::isAutoName((string) $c['name'], $table, $this->driver, 'check'));
+        $this->matchObjects(
+            'check',
+            $table,
+            $s['checks'],
+            $t['checks'],
+            static fn(array $c): string => Normalizer::check($c['definition']),
+            static fn(array $c): string => Normalizer::check($c['definition']),
+            static fn(array $c): array => ['name' => $c['name'], 'definition' => $c['definition']],
+            fn(array $c): bool => Normalizer::isAutoName((string) $c['name'], $table, $this->driver, 'check'),
+        );
     }
 
     /**
@@ -672,7 +703,7 @@ final class SchemaComparer
         if (!empty($m[4])) {
             return $out; // arrays: compare as "other" (any change counts)
         }
-        $num = static fn (string $s): array => array_map('intval', array_map('trim', explode(',', $s)));
+        $num = static fn(string $s): array => array_map('intval', array_map('trim', explode(',', $s)));
         if (isset(self::INT_RANK[$base])) {
             $out['family'] = 'int';
             $out['size'] = self::INT_RANK[$base];

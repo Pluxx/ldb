@@ -49,8 +49,7 @@ class XmlExporter extends AbstractExporter
             }
             if ($data) {
                 $this->write($out, "    <data>\n");
-                $this->stream($src, function (array $cols) {
-                }, function (array $row) use ($out) {
+                $this->stream($src, function (array $cols) {}, function (array $row) use ($out) {
                     $s = '      <row>';
                     foreach ($row as $k => $v) {
                         $v = $this->scalar($v);

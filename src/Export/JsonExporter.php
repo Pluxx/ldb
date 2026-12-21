@@ -37,8 +37,7 @@ class JsonExporter extends AbstractExporter
             $firstTable = false;
             $firstRow = true;
             if ($data) {
-                $this->stream($src, function (array $cols) {
-                }, function (array $row) use ($out, &$firstRow, $pretty, $flags) {
+                $this->stream($src, function (array $cols) {}, function (array $row) use ($out, &$firstRow, $pretty, $flags) {
                     $obj = [];
                     foreach ($row as $k => $v) {
                         $obj[(string) $k] = $this->jsonValue($v);

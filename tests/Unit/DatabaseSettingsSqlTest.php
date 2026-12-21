@@ -74,11 +74,11 @@ final class DatabaseSettingsSqlTest extends TestCase
 
     public function testMysqlRejectsUnknownOrMismatchedCharsetCollation(): void
     {
-        $this->assertBadRequest(fn () => $this->mysqlPlan(['collation' => 'utf8mb4_general_ci; DROP DATABASE x']), 'Unknown collation');
-        $this->assertBadRequest(fn () => $this->mysqlPlan(['charset' => 'klingon']), 'Unknown character set');
-        $this->assertBadRequest(fn () => $this->mysqlPlan(['charset' => 'latin1', 'collation' => 'utf8mb4_general_ci']), 'does not belong');
-        $this->assertBadRequest(fn () => $this->mysqlPlan(['engine' => 'InnoDB']), 'Unknown database change');
-        $this->assertBadRequest(fn () => $this->mysqlPlan(['collation' => ['x']]), 'Invalid value');
+        $this->assertBadRequest(fn() => $this->mysqlPlan(['collation' => 'utf8mb4_general_ci; DROP DATABASE x']), 'Unknown collation');
+        $this->assertBadRequest(fn() => $this->mysqlPlan(['charset' => 'klingon']), 'Unknown character set');
+        $this->assertBadRequest(fn() => $this->mysqlPlan(['charset' => 'latin1', 'collation' => 'utf8mb4_general_ci']), 'does not belong');
+        $this->assertBadRequest(fn() => $this->mysqlPlan(['engine' => 'InnoDB']), 'Unknown database change');
+        $this->assertBadRequest(fn() => $this->mysqlPlan(['collation' => ['x']]), 'Invalid value');
     }
 
     public function testMysqlConvertTablesAllAndSelected(): void
@@ -99,7 +99,7 @@ final class DatabaseSettingsSqlTest extends TestCase
         $plan = $this->mysqlPlan(['convert_tables' => true, 'tables' => ['a']]);
         $this->assertSame(['ALTER TABLE `shop``db`.`a` CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'], $plan['sql']);
 
-        $this->assertBadRequest(fn () => $this->mysqlPlan(['convert_tables' => true, 'tables' => ['v_view']]), 'Not a base table');
+        $this->assertBadRequest(fn() => $this->mysqlPlan(['convert_tables' => true, 'tables' => ['v_view']]), 'Not a base table');
         $this->assertSame([], $this->mysqlPlan(['convert_tables' => false, 'tables' => ['a']])['sql']);
     }
 
@@ -108,7 +108,7 @@ final class DatabaseSettingsSqlTest extends TestCase
         $t = "CREATE DEFINER=`root`@`%` TRIGGER `src`.trg BEFORE INSERT ON src.books FOR EACH ROW SET NEW.x = (SELECT 1 FROM `src`.other)";
         $this->assertSame(
             "CREATE DEFINER=`root`@`%` TRIGGER `dst`.trg BEFORE INSERT ON `dst`.books FOR EACH ROW SET NEW.x = (SELECT 1 FROM `src`.other)",
-            MySqlDriver::retargetHead($t, 'trigger', '`src`', '`dst`')
+            MySqlDriver::retargetHead($t, 'trigger', '`src`', '`dst`'),
         );
         $f = 'CREATE FUNCTION `src`.`f`(x INT) RETURNS INT RETURN (SELECT x FROM `src`.t)';
         $this->assertSame('CREATE FUNCTION `dst`.`f`(x INT) RETURNS INT RETURN (SELECT x FROM `src`.t)', MySqlDriver::retargetHead($f, 'function', '`src`', '`dst`'));
@@ -140,10 +140,10 @@ final class DatabaseSettingsSqlTest extends TestCase
         $this->assertSame(['COMMENT ON DATABASE "d" IS NULL'], $d->planAlterDatabase('d', ['comment' => ''])['sql']);
         $this->assertSame(['ALTER DATABASE "d" WITH CONNECTION LIMIT -1'], $d->planAlterDatabase('d', ['connection_limit' => -1])['sql']);
         $this->assertSame([], $d->planAlterDatabase('d', ['rename' => 'd', 'owner' => ''])['sql']);
-        $this->assertBadRequest(fn () => $d->planAlterDatabase('d', ['connection_limit' => '-2']));
-        $this->assertBadRequest(fn () => $d->planAlterDatabase('d', ['connection_limit' => '5; DROP']));
-        $this->assertBadRequest(fn () => $d->planAlterDatabase('d', ['rename' => str_repeat('x', 64)]), '63 bytes');
-        $this->assertBadRequest(fn () => $d->planAlterDatabase('d', ['tablespace' => 'x']), 'Unknown database change');
+        $this->assertBadRequest(fn() => $d->planAlterDatabase('d', ['connection_limit' => '-2']));
+        $this->assertBadRequest(fn() => $d->planAlterDatabase('d', ['connection_limit' => '5; DROP']));
+        $this->assertBadRequest(fn() => $d->planAlterDatabase('d', ['rename' => str_repeat('x', 64)]), '63 bytes');
+        $this->assertBadRequest(fn() => $d->planAlterDatabase('d', ['tablespace' => 'x']), 'Unknown database change');
     }
 
     public function testSqlitePragmaWhitelist(): void
@@ -164,13 +164,13 @@ final class DatabaseSettingsSqlTest extends TestCase
         $this->assertSame(['PRAGMA auto_vacuum = FULL'], $plan['sql']);
         $this->assertSame(['sqlite_auto_vacuum_needs_vacuum'], $plan['warnings']);
 
-        $this->assertBadRequest(fn () => $d->planAlterDatabase(['pragmas' => ['journal_mode' => 'off']]), 'allowed');
-        $this->assertBadRequest(fn () => $d->planAlterDatabase(['pragmas' => ['journal_mode' => 'wal; ATTACH']]));
-        $this->assertBadRequest(fn () => $d->planAlterDatabase(['pragmas' => ['writable_schema' => 'on']]), 'not allowed');
-        $this->assertBadRequest(fn () => $d->planAlterDatabase(['pragmas' => ['user_version' => '1.5']]));
-        $this->assertBadRequest(fn () => $d->planAlterDatabase(['pragmas' => ['user_version' => '99999999999']]));
-        $this->assertBadRequest(fn () => $d->planAlterDatabase(['pragmas' => ['foreign_keys' => 'maybe']]));
-        $this->assertBadRequest(fn () => $d->planAlterDatabase(['pragmas' => 'journal_mode=wal']));
+        $this->assertBadRequest(fn() => $d->planAlterDatabase(['pragmas' => ['journal_mode' => 'off']]), 'allowed');
+        $this->assertBadRequest(fn() => $d->planAlterDatabase(['pragmas' => ['journal_mode' => 'wal; ATTACH']]));
+        $this->assertBadRequest(fn() => $d->planAlterDatabase(['pragmas' => ['writable_schema' => 'on']]), 'not allowed');
+        $this->assertBadRequest(fn() => $d->planAlterDatabase(['pragmas' => ['user_version' => '1.5']]));
+        $this->assertBadRequest(fn() => $d->planAlterDatabase(['pragmas' => ['user_version' => '99999999999']]));
+        $this->assertBadRequest(fn() => $d->planAlterDatabase(['pragmas' => ['foreign_keys' => 'maybe']]));
+        $this->assertBadRequest(fn() => $d->planAlterDatabase(['pragmas' => 'journal_mode=wal']));
     }
 
     public function testSqlSrvCollationAndRename(): void
@@ -182,8 +182,8 @@ final class DatabaseSettingsSqlTest extends TestCase
             'ALTER DATABASE [sales]]db] MODIFY NAME = [sales]]2]',
         ], $plan['sql']);
         $this->assertSame(['sqlsrv_exclusive'], $plan['warnings']);
-        $this->assertBadRequest(fn () => $d->planAlterDatabase('x', ['collation' => 'Nope_CI'], ['SQL_Latin1_General_CP1_CI_AS']), 'Unknown collation');
-        $this->assertBadRequest(fn () => $d->planAlterDatabase('x', ['collation' => 'a b'], ['a b']));
+        $this->assertBadRequest(fn() => $d->planAlterDatabase('x', ['collation' => 'Nope_CI'], ['SQL_Latin1_General_CP1_CI_AS']), 'Unknown collation');
+        $this->assertBadRequest(fn() => $d->planAlterDatabase('x', ['collation' => 'a b'], ['a b']));
     }
 
     public function testCapabilitiesFlags(): void

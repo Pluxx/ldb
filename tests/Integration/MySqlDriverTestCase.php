@@ -54,7 +54,7 @@ abstract class MySqlDriverTestCase extends TestCase
         $d->select(self::$db);
         foreach (array_merge(
             $d->buildCreateTable(self::authorsDefinition()),
-            $d->buildCreateTable(self::booksDefinition())
+            $d->buildCreateTable(self::booksDefinition()),
         ) as $sql) {
             $d->query($sql, 1);
         }
@@ -301,7 +301,7 @@ abstract class MySqlDriverTestCase extends TestCase
         $this->assertSame('a', $r['columns'][0]['name']);
         $this->assertCount(1, $r['more_results']);
         $this->assertSame('b', $r['more_results'][0]['columns'][0]['name']);
-        $this->assertSame([[2, 3]], array_map(fn ($row) => array_map('intval', $row), $r['more_results'][0]['rows']));
+        $this->assertSame([[2, 3]], array_map(fn($row) => array_map('intval', $row), $r['more_results'][0]['rows']));
         // connection must not be "out of sync"
         $this->assertSame(1, (int) $d->query('SELECT 1 AS one', 10)['rows'][0][0]);
         // plain statements have no more_results

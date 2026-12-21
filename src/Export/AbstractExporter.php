@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ldb\Export;
 
 use Ldb\Db\DriverInterface;
+use Ldb\Db\PdoAttr;
 use PDO;
 
 /**
@@ -146,11 +147,12 @@ abstract class AbstractExporter implements ExporterInterface
     {
         $pdo = $this->db->pdo();
         $restore = null;
-        if ($this->driverId === 'mysql' && defined('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY')) {
+        $buffered = $this->driverId === 'mysql' ? PdoAttr::mysql('ATTR_USE_BUFFERED_QUERY') : null;
+        if ($buffered !== null) {
             try {
-                $cur = $pdo->getAttribute(constant('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY'));
+                $cur = $pdo->getAttribute($buffered);
                 $restore = $cur === null ? true : (bool) $cur;
-                $pdo->setAttribute(constant('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY'), false);
+                $pdo->setAttribute($buffered, false);
             } catch (\Throwable $e) {
                 $restore = null;
             }
@@ -193,7 +195,7 @@ abstract class AbstractExporter implements ExporterInterface
         } finally {
             if ($restore !== null) {
                 try {
-                    $pdo->setAttribute(constant('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY'), $restore);
+                    $pdo->setAttribute($buffered, $restore);
                 } catch (\Throwable $e) {
                     // ignore
                 }

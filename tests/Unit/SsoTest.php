@@ -105,18 +105,18 @@ final class SsoTest extends TestCase
         foreach ([1, 5, 13, 20, strlen($raw) - 1] as $pos) {
             $t = $raw;
             $t[$pos] = chr(ord($t[$pos]) ^ 0x01);
-            $this->expectRejected(fn () => $this->verify(Sso::b64urlEncode($t)), 'authentication failed');
+            $this->expectRejected(fn() => $this->verify(Sso::b64urlEncode($t)), 'authentication failed');
         }
         // Truncated tag.
-        $this->expectRejected(fn () => $this->verify(Sso::b64urlEncode(substr($raw, 0, -1))), 'authentication failed');
+        $this->expectRejected(fn() => $this->verify(Sso::b64urlEncode(substr($raw, 0, -1))), 'authentication failed');
     }
 
     public function testWrongSecretRejected(): void
     {
         $token = Sso::createToken(self::claims(), self::SECRET);
         $this->expectRejected(
-            fn () => Sso::verify($token, self::SECRET . 'x', 60, $this->store()),
-            'authentication failed'
+            fn() => Sso::verify($token, self::SECRET . 'x', 60, $this->store()),
+            'authentication failed',
         );
     }
 
@@ -124,24 +124,24 @@ final class SsoTest extends TestCase
     {
         $raw = (string) base64_decode(strtr(Sso::createToken(self::claims(), self::SECRET), '-_', '+/'));
         $raw[0] = "\x02";
-        $this->expectRejected(fn () => $this->verify(Sso::b64urlEncode($raw)), 'unsupported token version 2');
+        $this->expectRejected(fn() => $this->verify(Sso::b64urlEncode($raw)), 'unsupported token version 2');
     }
 
     public function testMalformedEncodingRejected(): void
     {
         $token = Sso::createToken(self::claims(), self::SECRET);
-        $this->expectRejected(fn () => $this->verify($token . '='), 'malformed');
-        $this->expectRejected(fn () => $this->verify(strtr($token, '-_', '+/') . '+/'), 'malformed');
-        $this->expectRejected(fn () => $this->verify('a'), 'malformed');
-        $this->expectRejected(fn () => $this->verify(''), 'malformed');
-        $this->expectRejected(fn () => $this->verify(str_repeat('A', Sso::MAX_TOKEN_LENGTH + 1)), 'malformed');
+        $this->expectRejected(fn() => $this->verify($token . '='), 'malformed');
+        $this->expectRejected(fn() => $this->verify(strtr($token, '-_', '+/') . '+/'), 'malformed');
+        $this->expectRejected(fn() => $this->verify('a'), 'malformed');
+        $this->expectRejected(fn() => $this->verify(''), 'malformed');
+        $this->expectRejected(fn() => $this->verify(str_repeat('A', Sso::MAX_TOKEN_LENGTH + 1)), 'malformed');
     }
 
     public function testExpiredRejected(): void
     {
         $now = time();
         $token = Sso::createToken(self::claims(['iat' => $now - 70, 'exp' => $now - 10]), self::SECRET);
-        $this->expectRejected(fn () => $this->verify($token), 'expired');
+        $this->expectRejected(fn() => $this->verify($token), 'expired');
     }
 
     public function testFutureIatRejected(): void
@@ -150,38 +150,38 @@ final class SsoTest extends TestCase
         $ok = Sso::createToken(self::claims(['iat' => $now + 20, 'exp' => $now + 50]), self::SECRET);
         $this->assertSame('root', $this->verify($ok, 60, $now)['user']); // within clock skew
         $bad = Sso::createToken(self::claims(['iat' => $now + 31 + 1, 'exp' => $now + 60]), self::SECRET);
-        $this->expectRejected(fn () => $this->verify($bad, 60, $now), 'future');
+        $this->expectRejected(fn() => $this->verify($bad, 60, $now), 'future');
     }
 
     public function testTtlExceededRejected(): void
     {
         $now = time();
         $token = Sso::createToken(self::claims(['iat' => $now, 'exp' => $now + 61]), self::SECRET);
-        $this->expectRejected(fn () => $this->verify($token, 60), 'exceeds sso_ttl');
+        $this->expectRejected(fn() => $this->verify($token, 60), 'exceeds sso_ttl');
         // sso_ttl itself is capped at MAX_TTL.
         $long = Sso::createToken(self::claims(['iat' => $now, 'exp' => $now + 3600]), self::SECRET);
-        $this->expectRejected(fn () => $this->verify($long, 100000), 'exceeds sso_ttl');
+        $this->expectRejected(fn() => $this->verify($long, 100000), 'exceeds sso_ttl');
         $this->assertSame(300, Sso::ttl(new Config(['sso_ttl' => 100000])));
         $this->assertSame(60, Sso::ttl(new Config()));
         $inverted = Sso::createToken(self::claims(['iat' => $now, 'exp' => $now]), self::SECRET);
-        $this->expectRejected(fn () => $this->verify($inverted), 'not after iat');
+        $this->expectRejected(fn() => $this->verify($inverted), 'not after iat');
     }
 
     public function testReplayRejected(): void
     {
         $token = Sso::createToken(self::claims(), self::SECRET);
         $this->verify($token);
-        $this->expectRejected(fn () => $this->verify($token), 'replay');
+        $this->expectRejected(fn() => $this->verify($token), 'replay');
         // Re-encoding the same bytes differently does not help: the nonce is inside the ciphertext.
         $raw = (string) base64_decode(strtr($token, '-_', '+/'));
-        $this->expectRejected(fn () => $this->verify(Sso::b64urlEncode($raw)), 'replay');
+        $this->expectRejected(fn() => $this->verify(Sso::b64urlEncode($raw)), 'replay');
     }
 
     public function testRejectedTokenDoesNotBurnNonce(): void
     {
         $now = time();
         $token = Sso::createToken(self::claims(['iat' => $now, 'exp' => $now + 60]), self::SECRET);
-        $this->expectRejected(fn () => $this->verify($token, 30, $now), 'exceeds sso_ttl');
+        $this->expectRejected(fn() => $this->verify($token, 30, $now), 'exceeds sso_ttl');
         $this->assertSame('root', $this->verify($token, 60, $now)['user']);
     }
 
@@ -195,7 +195,7 @@ final class SsoTest extends TestCase
         $token = Sso::createToken(self::claims(), self::SECRET);
         $prev = ini_set('error_log', '/dev/null');
         try {
-            $this->expectRejected(fn () => $this->verify($token), 'unavailable');
+            $this->expectRejected(fn() => $this->verify($token), 'unavailable');
         } finally {
             ini_set('error_log', (string) $prev);
         }
@@ -220,11 +220,11 @@ final class SsoTest extends TestCase
             ['port' => '3306'], ['read_only' => 'yes'], ['user' => ['x']], ['nonce' => 'short'],
             ['iat' => (string) $now], ['redirect' => 5],
         ] as $bad) {
-            $this->expectRejected(fn () => Sso::createToken(self::claims($bad), self::SECRET), 'must');
+            $this->expectRejected(fn() => Sso::createToken(self::claims($bad), self::SECRET), 'must');
         }
         $this->expectRejected(
-            fn () => Sso::createToken(['user' => 'root'], self::SECRET),
-            'need "preset" or "driver"'
+            fn() => Sso::createToken(['user' => 'root'], self::SECRET),
+            'need "preset" or "driver"',
         );
     }
 
@@ -255,9 +255,9 @@ final class SsoTest extends TestCase
     /** @dataProvider badRedirects */
     public function testBadRedirectRejected(string $redirect): void
     {
-        $this->expectRejected(fn () => Sso::redirectFragment(['redirect' => $redirect], 'abc'), 'invalid redirect');
+        $this->expectRejected(fn() => Sso::redirectFragment(['redirect' => $redirect], 'abc'), 'invalid redirect');
         // …and already at token creation/verification, before the nonce is consumed.
-        $this->expectRejected(fn () => Sso::createToken(self::claims(['redirect' => $redirect]), self::SECRET), 'invalid redirect');
+        $this->expectRejected(fn() => Sso::createToken(self::claims(['redirect' => $redirect]), self::SECRET), 'invalid redirect');
     }
 
     public function testRedirectRoutes(): void
@@ -268,9 +268,9 @@ final class SsoTest extends TestCase
         $this->assertSame('#/c/abc/db/app@public', Sso::redirectFragment(['database' => 'app', 'schema' => 'public'], 'abc'));
         $this->assertSame(
             '#/c/abc/db/shop/t/order%2Fitems/browse',
-            Sso::redirectFragment(['database' => 'ignored', 'redirect' => ['db' => 'shop', 'table' => 'order/items']], 'abc')
+            Sso::redirectFragment(['database' => 'ignored', 'redirect' => ['db' => 'shop', 'table' => 'order/items']], 'abc'),
         );
-        $this->expectRejected(fn () => Sso::redirectFragment(['redirect' => ['db' => ['x']]], 'abc'), 'must be a string');
+        $this->expectRejected(fn() => Sso::redirectFragment(['redirect' => ['db' => ['x']]], 'abc'), 'must be a string');
     }
 
     // ------------------------------------------------------------------ policy
@@ -293,7 +293,7 @@ final class SsoTest extends TestCase
         $this->assertNull(Sso::secret(new Config(['sso_secret' => str_repeat('x', 31)])));
         $this->assertNull(Sso::secret(new Config(['sso_secret' => ['array']])));
         $this->assertSame(str_repeat('x', 32), Sso::secret(new Config(['sso_secret' => str_repeat('x', 32)])));
-        $this->expectRejected(fn () => Sso::verify('abc', str_repeat('x', 31), 60, $this->store()), 'too short');
+        $this->expectRejected(fn() => Sso::verify('abc', str_repeat('x', 31), 60, $this->store()), 'too short');
         $this->expectException(\InvalidArgumentException::class);
         Sso::createToken(self::claims(), str_repeat('x', 31));
     }
@@ -305,13 +305,13 @@ final class SsoTest extends TestCase
         $this->assertFalse($arb);
 
         $restricted = self::config(['sso_allowed_presets' => ['prod']]);
-        $this->expectRejected(fn () => Sso::loginInput(self::claims(), $restricted), 'not in sso_allowed_presets');
+        $this->expectRejected(fn() => Sso::loginInput(self::claims(), $restricted), 'not in sso_allowed_presets');
         [$input] = Sso::loginInput(self::claims(['preset' => 'prod']), $restricted);
         $this->assertSame('prod', $input['preset']);
 
         $this->expectRejected(
-            fn () => Sso::loginInput(self::claims(['host' => '10.0.0.1']), self::config()),
-            'combine "preset" with "host"'
+            fn() => Sso::loginInput(self::claims(['host' => '10.0.0.1']), self::config()),
+            'combine "preset" with "host"',
         );
     }
 
@@ -320,13 +320,13 @@ final class SsoTest extends TestCase
         $claims = ['driver' => 'mysql', 'host' => '10.0.0.1', 'port' => 3307, 'user' => 'u'];
         // allow_arbitrary_server (login page) does not open SSO to free hosts.
         $this->expectRejected(
-            fn () => Sso::loginInput($claims, self::config(['allow_arbitrary_server' => true])),
-            'sso_allow_arbitrary_server is off'
+            fn() => Sso::loginInput($claims, self::config(['allow_arbitrary_server' => true])),
+            'sso_allow_arbitrary_server is off',
         );
         // only_presets always wins.
         $this->expectRejected(
-            fn () => Sso::loginInput($claims, self::config(['sso_allow_arbitrary_server' => true, 'only_presets' => true])),
-            'sso_allow_arbitrary_server is off'
+            fn() => Sso::loginInput($claims, self::config(['sso_allow_arbitrary_server' => true, 'only_presets' => true])),
+            'sso_allow_arbitrary_server is off',
         );
         $config = self::config(['sso_allow_arbitrary_server' => true]);
         [$input, $arb] = Sso::loginInput($claims, $config);

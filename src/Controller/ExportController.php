@@ -78,7 +78,7 @@ final class ExportController extends AbstractController
                         self::exportGzip($exporter, $tables, $out);
                     },
                     "$name.$ext.gz",
-                    'application/gzip'
+                    'application/gzip',
                 );
             case 'zip':
                 return $this->zipDownload($exporter, $tables, "$name.$ext", "$name.zip");
@@ -88,7 +88,7 @@ final class ExportController extends AbstractController
                         self::runExport($exporter, $tables, $out);
                     },
                     "$name.$ext",
-                    $exporter->mimeType()
+                    $exporter->mimeType(),
                 );
         }
     }
@@ -206,7 +206,7 @@ final class ExportController extends AbstractController
                 @unlink($zipPath);
             },
             $zipName,
-            'application/zip'
+            'application/zip',
         )->withHeader('Content-Length', (string) filesize($zipPath));
     }
 

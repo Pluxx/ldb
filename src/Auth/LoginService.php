@@ -52,7 +52,7 @@ final class LoginService
         return new RateLimiter(
             $config->int('login_max_attempts', 5),
             $config->int('login_window', 300),
-            is_string($dir) && $dir !== '' ? $dir : null
+            is_string($dir) && $dir !== '' ? $dir : null,
         );
     }
 
@@ -169,7 +169,7 @@ final class LoginService
         return new RateLimiter(
             $config->int('twofa_max_failures', 10),
             $config->int('twofa_window', 900),
-            is_string($dir) && $dir !== '' ? $dir : null
+            is_string($dir) && $dir !== '' ? $dir : null,
         );
     }
 

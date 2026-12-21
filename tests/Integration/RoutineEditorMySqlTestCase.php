@@ -202,14 +202,14 @@ abstract class RoutineEditorMySqlTestCase extends TestCase
         $plan = $e->buildRoutineSave($renamed, ['name' => 'p_items', 'type' => 'PROCEDURE']);
         $this->assertContains('grants_lost', $plan['warnings']);
         $this->savePlan($e, 'routine', $plan, ['name' => 'p_items', 'type' => 'PROCEDURE']);
-        $this->assertNotFound(fn () => $e->routineInfo('p_items'));
+        $this->assertNotFound(fn() => $e->routineInfo('p_items'));
         $info = $e->routineInfo('p_items2', 'PROCEDURE');
         $res = $e->execute($info, [['value' => '3'], ['value' => '']], 100, false);
         $this->assertSame('renamed', $res['results'][0]['more_results'][0]['rows'][0][0]);
 
         // drop
         $this->savePlan($e, 'routine', $e->buildRoutineDrop('p_items2', 'PROCEDURE'), null);
-        $this->assertNotFound(fn () => $e->routineInfo('p_items2'));
+        $this->assertNotFound(fn() => $e->routineInfo('p_items2'));
     }
 
     public function testInoutParameterAndNullArgument(): void
@@ -269,7 +269,7 @@ abstract class RoutineEditorMySqlTestCase extends TestCase
         $this->assertEquals(6, $res['results'][0]['rows'][0][0]);
 
         $this->savePlan($e, 'routine', $e->buildRoutineDrop('fn_double', 'FUNCTION'), null);
-        $this->assertNotFound(fn () => $e->routineInfo('fn_double', 'FUNCTION'));
+        $this->assertNotFound(fn() => $e->routineInfo('fn_double', 'FUNCTION'));
     }
 
     public function testTriggerLifecycle(): void
@@ -316,7 +316,7 @@ abstract class RoutineEditorMySqlTestCase extends TestCase
         // rename + switch to AFTER UPDATE
         $def2 = ['name' => 'trg_items_au', 'table' => 'items', 'timing' => 'AFTER', 'events' => ['UPDATE'], 'body' => "SET @ldb_trg_seen = NEW.label;"];
         $this->savePlan($e, 'trigger', $e->buildTriggerSave($def2, ['name' => 'trg_items_bi', 'table' => 'items']), ['name' => 'trg_items_bi', 'table' => 'items']);
-        $this->assertNotFound(fn () => $e->triggerInfo('trg_items_bi'));
+        $this->assertNotFound(fn() => $e->triggerInfo('trg_items_bi'));
         $info = $e->triggerInfo('trg_items_au');
         $this->assertSame('AFTER', $info['timing']);
         $this->assertSame(['UPDATE'], $info['events']);
@@ -327,7 +327,7 @@ abstract class RoutineEditorMySqlTestCase extends TestCase
 
         // drop
         $this->savePlan($e, 'trigger', $e->buildTriggerDrop('trg_items_au'), null);
-        $this->assertNotFound(fn () => $e->triggerInfo('trg_items_au'));
+        $this->assertNotFound(fn() => $e->triggerInfo('trg_items_au'));
     }
 
     public function testEventLifecycle(): void
@@ -368,7 +368,7 @@ abstract class RoutineEditorMySqlTestCase extends TestCase
         $this->assertStringStartsWith('ALTER EVENT', $plan['sql'][0]);
         $this->assertStringContainsString('RENAME TO', $plan['sql'][0]);
         $this->savePlan($e, 'event', $plan, ['name' => 'ev_it']);
-        $this->assertNotFound(fn () => $e->eventInfo('ev_it'));
+        $this->assertNotFound(fn() => $e->eventInfo('ev_it'));
         $info = $e->eventInfo('ev_it2');
         $this->assertTrue($info['preserve']);
         $this->assertSame('ENABLE', $info['status']);
@@ -388,6 +388,6 @@ abstract class RoutineEditorMySqlTestCase extends TestCase
         $this->assertSame('2037-06-01 12:00:00', $info['schedule']['at']);
 
         $this->savePlan($e, 'event', $e->buildEventDrop('ev_it2'), null);
-        $this->assertNotFound(fn () => $e->eventInfo('ev_it2'));
+        $this->assertNotFound(fn() => $e->eventInfo('ev_it2'));
     }
 }

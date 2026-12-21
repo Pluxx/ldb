@@ -87,17 +87,19 @@ class MySqlDriver extends AbstractPdoDriver
     protected function pdoOptions(array $params): array
     {
         $o = [];
-        if (defined('PDO::MYSQL_ATTR_MULTI_STATEMENTS')) {
-            $o[PDO::MYSQL_ATTR_MULTI_STATEMENTS] = false;
+        $multi = PdoAttr::mysql('ATTR_MULTI_STATEMENTS');
+        if ($multi !== null) {
+            $o[$multi] = false;
         }
         // Never let a (possibly hostile) server read client files via LOAD DATA LOCAL INFILE.
-        $o[PDO::MYSQL_ATTR_LOCAL_INFILE] = false;
+        $o[(int) PdoAttr::mysql('ATTR_LOCAL_INFILE')] = false;
         $opts = $params['options'] ?? [];
         if (!empty($opts['ssl_ca'])) {
-            $o[PDO::MYSQL_ATTR_SSL_CA] = (string) $opts['ssl_ca'];
+            $o[(int) PdoAttr::mysql('ATTR_SSL_CA')] = (string) $opts['ssl_ca'];
         }
-        if (isset($opts['ssl_verify']) && defined('PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT')) {
-            $o[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = (bool) $opts['ssl_verify'];
+        $verify = PdoAttr::mysql('ATTR_SSL_VERIFY_SERVER_CERT');
+        if (isset($opts['ssl_verify']) && $verify !== null) {
+            $o[$verify] = (bool) $opts['ssl_verify'];
         }
         return $o;
     }
@@ -334,7 +336,7 @@ class MySqlDriver extends AbstractPdoDriver
     {
         $row = $this->fetchOne(
             'SELECT DEFAULT_CHARACTER_SET_NAME AS cs, DEFAULT_COLLATION_NAME AS coll FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?',
-            [$name]
+            [$name],
         );
         if ($row === null) {
             throw $this->notFound('Database ' . $name);
@@ -361,7 +363,7 @@ class MySqlDriver extends AbstractPdoDriver
         foreach ($this->fetchAll(
             'SELECT TABLE_NAME AS t, COUNT(*) AS n FROM information_schema.COLUMNS
              WHERE TABLE_SCHEMA = ? AND COLLATION_NAME IS NOT NULL AND COLLATION_NAME <> ? GROUP BY TABLE_NAME',
-            [$name, $defaults['collation']]
+            [$name, $defaults['collation']],
         ) as $r) {
             $differing[(string) $r['t']] = (int) $r['n'];
         }
@@ -374,7 +376,7 @@ class MySqlDriver extends AbstractPdoDriver
             'SELECT TABLE_NAME AS name, TABLE_TYPE AS type, ENGINE AS engine, TABLE_COLLATION AS collation,
                     COALESCE(DATA_LENGTH,0) + COALESCE(INDEX_LENGTH,0) AS size, TABLE_ROWS AS row_count
              FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME',
-            [$name]
+            [$name],
         ) as $r) {
             $type = strtoupper((string) $r['type']);
             $kind = in_array($type, self::BASE_TABLE_TYPES, true) ? 'table' : (strpos($type, 'VIEW') !== false ? 'view' : 'other');
@@ -448,7 +450,7 @@ class MySqlDriver extends AbstractPdoDriver
             self::changeString($changes, 'collation'),
             $current,
             $collations,
-            $charsets
+            $charsets,
         );
         $sql = [];
         $warnings = [];
@@ -586,7 +588,7 @@ class MySqlDriver extends AbstractPdoDriver
         $columns = [];
         foreach ($this->fetchAll(
             'SELECT TABLE_NAME AS t, COLUMN_NAME AS c, GENERATION_EXPRESSION AS g FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION',
-            [$source]
+            [$source],
         ) as $r) {
             if ($r['g'] === null || $r['g'] === '') {
                 $columns[(string) $r['t']][] = $this->quoteIdentifier((string) $r['c']);
@@ -812,7 +814,7 @@ class MySqlDriver extends AbstractPdoDriver
                     DATA_LENGTH AS data_size, INDEX_LENGTH AS index_size, TABLE_COLLATION AS collation,
                     TABLE_COMMENT AS comment, AUTO_INCREMENT AS ai, COALESCE(UPDATE_TIME, CREATE_TIME) AS updated
              FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME',
-            [$this->requireDb()]
+            [$this->requireDb()],
         );
         $out = [];
         foreach ($rows as $r) {
@@ -838,7 +840,7 @@ class MySqlDriver extends AbstractPdoDriver
         $rows = $this->fetchAll(
             'SELECT ROUTINE_NAME AS name, ROUTINE_TYPE AS type, DTD_IDENTIFIER AS returns, DEFINER AS definer
              FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ? ORDER BY ROUTINE_TYPE, ROUTINE_NAME',
-            [$this->requireDb()]
+            [$this->requireDb()],
         );
         foreach ($rows as &$r) {
             $r['type'] = strtoupper((string) $r['type']);
@@ -852,7 +854,7 @@ class MySqlDriver extends AbstractPdoDriver
             'SELECT TRIGGER_NAME AS name, EVENT_OBJECT_TABLE AS `table`, ACTION_TIMING AS timing,
                     EVENT_MANIPULATION AS event, ACTION_STATEMENT AS statement
              FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ? ORDER BY EVENT_OBJECT_TABLE, ACTION_ORDER, TRIGGER_NAME',
-            [$this->requireDb()]
+            [$this->requireDb()],
         );
     }
 
@@ -862,7 +864,7 @@ class MySqlDriver extends AbstractPdoDriver
             'SELECT EVENT_NAME AS name, EVENT_TYPE AS etype, EXECUTE_AT AS at, INTERVAL_VALUE AS iv,
                     INTERVAL_FIELD AS field, STARTS AS starts, ENDS AS ends, STATUS AS status
              FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ? ORDER BY EVENT_NAME',
-            [$this->requireDb()]
+            [$this->requireDb()],
         );
         $out = [];
         foreach ($rows as $r) {
@@ -921,7 +923,7 @@ class MySqlDriver extends AbstractPdoDriver
             'SELECT TABLE_NAME AS name, TABLE_TYPE AS type, ENGINE AS engine, TABLE_COLLATION AS collation,
                     TABLE_COMMENT AS comment, TABLE_ROWS AS row_count, AUTO_INCREMENT AS ai
              FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?',
-            [$db, $table]
+            [$db, $table],
         );
         if ($t === null) {
             throw $this->notFound('Table ' . $table);
@@ -936,7 +938,7 @@ class MySqlDriver extends AbstractPdoDriver
                     // No LEVEL filter: the column is missing before 10.5.10 / 10.4.19; column-level
                     // constraints are named after their column, which is checked below instead.
                     'SELECT CONSTRAINT_NAME AS name, CHECK_CLAUSE AS clause FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = ?',
-                    [$db, $table]
+                    [$db, $table],
                 ) as $ck) {
                     if (preg_match('/^json_valid\(`((?:[^`]|``)+)`\)$/i', trim((string) $ck['clause']), $m)
                         && str_replace('``', '`', $m[1]) === (string) $ck['name']) {
@@ -962,7 +964,7 @@ class MySqlDriver extends AbstractPdoDriver
         $indexes = [];
         foreach ($this->fetchAll(
             'SELECT * FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY INDEX_NAME = \'PRIMARY\' DESC, INDEX_NAME, SEQ_IN_INDEX',
-            [$db, $table]
+            [$db, $table],
         ) as $s) {
             $s = array_change_key_case($s, CASE_UPPER);
             $name = $s['INDEX_NAME'];
@@ -988,19 +990,19 @@ class MySqlDriver extends AbstractPdoDriver
 
         $fks = $this->foreignKeys(
             'k.TABLE_SCHEMA = ? AND k.TABLE_NAME = ? AND k.REFERENCED_TABLE_NAME IS NOT NULL',
-            [$db, $table]
+            [$db, $table],
         );
         $refBy = $this->foreignKeys(
             'k.REFERENCED_TABLE_SCHEMA = ? AND k.REFERENCED_TABLE_NAME = ?',
             [$db, $table],
-            true
+            true,
         );
 
         $triggers = [];
         foreach ($this->fetchAll(
             'SELECT TRIGGER_NAME AS name, ACTION_TIMING AS timing, EVENT_MANIPULATION AS event, ACTION_STATEMENT AS statement
              FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = ? AND EVENT_OBJECT_TABLE = ? ORDER BY ACTION_ORDER, TRIGGER_NAME',
-            [$db, $table]
+            [$db, $table],
         ) as $tr) {
             $triggers[] = $tr;
         }
@@ -1093,7 +1095,7 @@ class MySqlDriver extends AbstractPdoDriver
                ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME
              WHERE ' . $where . '
              ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION',
-            $params
+            $params,
         );
         $fks = [];
         foreach ($rows as $r) {
@@ -1215,7 +1217,7 @@ class MySqlDriver extends AbstractPdoDriver
     {
         $r = $this->fetchOne(
             'SELECT ENGINE AS engine, TABLE_ROWS AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?',
-            [$this->requireDb(), $table]
+            [$this->requireDb(), $table],
         );
         if ($r && strcasecmp((string) $r['engine'], 'InnoDB') === 0 && (int) $r['n'] > self::ESTIMATE_THRESHOLD) {
             return (int) $r['n'];
@@ -1266,14 +1268,14 @@ class MySqlDriver extends AbstractPdoDriver
     protected function beforeQuery(): void
     {
         // stream big result sets instead of buffering them in PHP memory
-        $this->pdo()->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false);
+        $this->pdo()->setAttribute((int) PdoAttr::mysql('ATTR_USE_BUFFERED_QUERY'), false);
         $this->unbuffered = true;
     }
 
     protected function afterQuery(): void
     {
         if ($this->unbuffered) {
-            $this->pdo()->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, true);
+            $this->pdo()->setAttribute((int) PdoAttr::mysql('ATTR_USE_BUFFERED_QUERY'), true);
             $this->unbuffered = false;
         }
     }

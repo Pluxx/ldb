@@ -89,7 +89,7 @@ final class DiffController extends AbstractController
         if ($conn === '') {
             throw ApiException::badRequest("Missing parameter: $name.conn");
         }
-        $str = static fn ($v): ?string => is_scalar($v) && trim((string) $v) !== '' ? (string) $v : null;
+        $str = static fn($v): ?string => is_scalar($v) && trim((string) $v) !== '' ? (string) $v : null;
         return ['conn' => $conn, 'db' => $str($p['db'] ?? null), 'schema' => $str($p['schema'] ?? null)];
     }
 
@@ -127,7 +127,7 @@ final class DiffController extends AbstractController
             throw ApiException::badRequest(sprintf(
                 'Source (%s) and target (%s) use different database engines. Schema comparison only works between connections of the same driver.',
                 (string) ($sp['driver'] ?? '?'),
-                (string) ($tp['driver'] ?? '?')
+                (string) ($tp['driver'] ?? '?'),
             ));
         }
         if (in_array((string) $tp['driver'], ['sqlsrv'], true)) {

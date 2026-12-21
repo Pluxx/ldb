@@ -30,7 +30,7 @@ final class ScriptRunner
     public function __construct(DriverInterface $db, ?callable $isCancelled = null)
     {
         $this->db = $db;
-        $this->isCancelled = $isCancelled ?? static fn (): bool => false;
+        $this->isCancelled = $isCancelled ?? static fn(): bool => false;
     }
 
     /**

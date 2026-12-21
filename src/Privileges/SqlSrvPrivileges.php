@@ -55,7 +55,7 @@ final class SqlSrvPrivileges extends PrivilegeManager
         $login = $this->rows(
             "SELECT principal_id, type_desc, is_disabled, default_database_name, CONVERT(varchar(19), create_date, 120) AS created
              FROM sys.server_principals WHERE name = ? AND type IN ('S','U','G','E','X')",
-            [$user]
+            [$user],
         );
         $login = $login[0] ?? null;
         $state = [
@@ -98,7 +98,7 @@ final class SqlSrvPrivileges extends PrivilegeManager
         foreach ($this->rows(
             'SELECT r.name FROM sys.server_role_members m JOIN sys.server_principals r ON r.principal_id = m.role_principal_id
              WHERE m.member_principal_id = ? ORDER BY r.name',
-            [$pid]
+            [$pid],
         ) as $r) {
             $state['roles']['granted'][] = ['name' => $r['name'], 'host' => null];
         }
@@ -111,7 +111,7 @@ final class SqlSrvPrivileges extends PrivilegeManager
 
         $dbUser = $this->rows(
             'SELECT dp.principal_id, dp.name FROM sys.database_principals dp JOIN sys.server_principals sp ON sp.sid = dp.sid WHERE sp.name = ?',
-            [$user]
+            [$user],
         );
         $dbUser = $dbUser[0] ?? null;
         $state['db_users'][$currentDb] = $dbUser !== null ? (string) $dbUser['name'] : null;
@@ -124,7 +124,7 @@ final class SqlSrvPrivileges extends PrivilegeManager
             foreach ($this->rows(
                 'SELECT r.name FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id
                  WHERE m.member_principal_id = ? ORDER BY r.name',
-                [$uid]
+                [$uid],
             ) as $r) {
                 $roles['granted'][] = ['name' => $r['name'], 'host' => null];
             }
@@ -133,7 +133,7 @@ final class SqlSrvPrivileges extends PrivilegeManager
                 "SELECT p.class, p.state, p.permission_name, SCHEMA_NAME(p.major_id) AS schema_name,
                         OBJECT_SCHEMA_NAME(p.major_id) AS obj_schema, OBJECT_NAME(p.major_id) AS obj, COL_NAME(p.major_id, p.minor_id) AS col
                  FROM sys.database_permissions p WHERE p.grantee_principal_id = ? AND p.class IN (0, 1, 3)",
-                [$uid]
+                [$uid],
             ) as $p) {
                 $class = (int) $p['class'];
                 $field = $p['state'] === 'D' ? 'denied' : 'privileges';
@@ -175,18 +175,18 @@ final class SqlSrvPrivileges extends PrivilegeManager
             $this->db->select($db);
         }
         $schemas = array_column($this->rows(
-            "SELECT name FROM sys.schemas WHERE schema_id < 16384 AND name NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest') ORDER BY name"
+            "SELECT name FROM sys.schemas WHERE schema_id < 16384 AND name NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest') ORDER BY name",
         ), 'name');
         $tables = [];
         foreach ($this->rows(
             "SELECT TOP 5000 o.object_id, SCHEMA_NAME(o.schema_id) AS sch, o.name, o.type FROM sys.objects o
-             WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0 ORDER BY 2, 3"
+             WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0 ORDER BY 2, 3",
         ) as $t) {
             $tables[(int) $t['object_id']] = ['schema' => $t['sch'], 'name' => $t['name'], 'kind' => trim((string) $t['type']) === 'V' ? 'view' : 'table', 'columns' => []];
         }
         foreach ($this->rows(
             "SELECT c.object_id, c.name FROM sys.columns c JOIN sys.objects o ON o.object_id = c.object_id
-             WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0 ORDER BY c.object_id, c.column_id"
+             WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0 ORDER BY c.object_id, c.column_id",
         ) as $c) {
             if (isset($tables[(int) $c['object_id']])) {
                 $tables[(int) $c['object_id']]['columns'][] = $c['name'];

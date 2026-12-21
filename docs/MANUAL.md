@@ -74,7 +74,7 @@ How LDB deals with versions:
 
 ### Requirements
 
-- PHP 7.4 or newer (8.x works) with `pdo`, `json`, `openssl` and `mbstring`.
+- PHP 7.4 to 8.5 with `pdo`, `json`, `openssl` and `mbstring`.
 - The PDO driver for each engine you want to use (table above).
 - Optional extensions: `zlib` (gzip import and export), `zip` (zip import and export),
   `bz2` (bzip2 import), `iconv` (CSV import in non-UTF-8 encodings).

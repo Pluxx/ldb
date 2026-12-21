@@ -24,7 +24,7 @@ final class MonitorController extends AbstractController
         return $this->monitor()->slowLog(
             $this->request->int('limit', 25),
             (string) ($this->request->optString('source') ?? 'auto'),
-            (string) ($this->request->optString('order') ?? 'total')
+            (string) ($this->request->optString('order') ?? 'total'),
         );
     }
 

@@ -462,7 +462,7 @@ abstract class RoutineEditor
     /** Statement list as one script (for "Copy as SQL"). */
     public function script(array $plan): string
     {
-        return implode("\n\n", array_map(static fn (string $s): string => rtrim($s, "; \n") . ';', $plan['sql']));
+        return implode("\n\n", array_map(static fn(string $s): string => rtrim($s, "; \n") . ';', $plan['sql']));
     }
 
     /**

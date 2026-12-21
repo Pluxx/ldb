@@ -124,7 +124,7 @@ final class PgSqlRoutineEditor extends RoutineEditor
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         if ($type !== null && $type !== '') {
             $want = self::choice($type, ['PROCEDURE', 'FUNCTION'], 'routine type') === 'PROCEDURE' ? 'p' : 'f';
-            $rows = array_values(array_filter($rows, static fn (array $r): bool => $r['kind'] === $want));
+            $rows = array_values(array_filter($rows, static fn(array $r): bool => $r['kind'] === $want));
         }
         if (!$rows) {
             throw ApiException::notFound('Routine "' . $name . ($signature !== null ? '(' . $signature . ')' : '') . '" not found');
@@ -492,7 +492,7 @@ final class PgSqlRoutineEditor extends RoutineEditor
                 }
             }
         }
-        $list = implode(', ', array_map(static fn (array $it): string => ($named ? self::qIfNeeded($it['name']) . ' => ' : '') . $it['expr'], $items));
+        $list = implode(', ', array_map(static fn(array $it): string => ($named ? self::qIfNeeded($it['name']) . ' => ' : '') . $it['expr'], $items));
         $fn = $this->qualified((string) $info['name']) . '(' . $list . ')';
         $sql = $isProc ? 'CALL ' . $fn : 'SELECT * FROM ' . $fn;
         $hasOut = false;
@@ -602,7 +602,7 @@ final class PgSqlRoutineEditor extends RoutineEditor
             }
             $part = $e;
             if ($e === 'UPDATE' && !empty($def['columns'])) {
-                $cols = array_map(static fn ($c): string => self::q(self::name($c, 'column', self::MAX_NAME)), (array) $def['columns']);
+                $cols = array_map(static fn($c): string => self::q(self::name($c, 'column', self::MAX_NAME)), (array) $def['columns']);
                 $part .= ' OF ' . implode(', ', $cols);
             }
             $parts[] = $part;

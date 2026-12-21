@@ -34,7 +34,7 @@ final class RoutineController extends AbstractController
         return $this->editor($db, 'routines')->routineInfo(
             $this->request->string('name'),
             $this->request->optString('type'),
-            $this->signature()
+            $this->signature(),
         );
     }
 

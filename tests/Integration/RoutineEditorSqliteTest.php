@@ -97,7 +97,7 @@ final class RoutineEditorSqliteTest extends TestCase
         $this->assertTrue($plan['transactional']);
         $this->assertSame('DROP TRIGGER "trg_items_bu"', $plan['sql'][0]);
         $e->executePlan($plan);
-        $this->assertApiError('not_found', fn () => $e->triggerInfo('trg_items_bu'));
+        $this->assertApiError('not_found', fn() => $e->triggerInfo('trg_items_bu'));
         $info = $e->triggerInfo('trg_items_bu2');
         $this->assertSame("INSERT INTO audit (msg) VALUES ('changed ' || NEW.label);", $info['body']);
         $this->sqlite('DELETE FROM audit');
@@ -111,12 +111,12 @@ final class RoutineEditorSqliteTest extends TestCase
         $bad['columns'] = [];
         $bad['timing'] = 'BEFORE';
         $bad['when'] = null;
-        $this->assertApiError('db_error', fn () => $e->executePlan($e->buildTriggerSave($bad, $info)));
+        $this->assertApiError('db_error', fn() => $e->executePlan($e->buildTriggerSave($bad, $info)));
         $this->assertSame('trg_items_bu2', $e->triggerInfo('trg_items_bu2')['name']);
 
         // drop
         $e->executePlan($e->buildTriggerDrop('trg_items_bu2'));
-        $this->assertApiError('not_found', fn () => $e->triggerInfo('trg_items_bu2'));
+        $this->assertApiError('not_found', fn() => $e->triggerInfo('trg_items_bu2'));
         $this->sqlite('DELETE FROM audit');
         $this->sqlite("UPDATE items SET label = 'd' WHERE id = 1");
         $this->assertSame([], $this->sqlite('SELECT msg FROM audit'));
@@ -171,11 +171,11 @@ final class RoutineEditorSqliteTest extends TestCase
     public function testTriggerNotFoundAndUnsupportedFeatures(): void
     {
         $e = $this->editor();
-        $this->assertApiError('not_found', fn () => $e->triggerInfo('nope'));
-        $this->assertApiError('unsupported', fn () => $e->routineInfo('x'));
-        $this->assertApiError('unsupported', fn () => $e->routineInfo('x', 'PROCEDURE'));
-        $this->assertApiError('unsupported', fn () => $e->buildRoutineSave([], null));
-        $this->assertApiError('unsupported', fn () => $e->eventInfo('x'));
-        $this->assertApiError('unsupported', fn () => $e->buildExecute([], []));
+        $this->assertApiError('not_found', fn() => $e->triggerInfo('nope'));
+        $this->assertApiError('unsupported', fn() => $e->routineInfo('x'));
+        $this->assertApiError('unsupported', fn() => $e->routineInfo('x', 'PROCEDURE'));
+        $this->assertApiError('unsupported', fn() => $e->buildRoutineSave([], null));
+        $this->assertApiError('unsupported', fn() => $e->eventInfo('x'));
+        $this->assertApiError('unsupported', fn() => $e->buildExecute([], []));
     }
 }

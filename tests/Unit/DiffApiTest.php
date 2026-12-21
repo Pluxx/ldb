@@ -93,7 +93,7 @@ final class DiffApiTest extends TestCase
         $this->assertSame(1, $body['data']['summary']['destructive']);
 
         [, $plan] = $this->call('diff.plan', $sides + ['selected' => ['column_added:t:added']]);
-        $this->assertSame(['ALTER TABLE "t" ADD COLUMN "added" TEXT DEFAULT NULL'], array_values(array_filter($plan['data']['sql'], static fn (string $s): bool => strpos($s, 'PRAGMA') !== 0)));
+        $this->assertSame(['ALTER TABLE "t" ADD COLUMN "added" TEXT DEFAULT NULL'], array_values(array_filter($plan['data']['sql'], static fn(string $s): bool => strpos($s, 'PRAGMA') !== 0)));
         $hash = $plan['data']['hash'];
 
         [$status, $stale] = $this->call('diff.apply', $sides + ['conn' => $dst, 'selected' => ['column_added:t:added'], 'hash' => str_repeat('0', 64)]);

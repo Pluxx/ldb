@@ -17,3 +17,4 @@
 /bin/check-i18n.py          export-ignore
 /bin/package                export-ignore
 /bin/bump-version           export-ignore
+/.php-cs-fixer.dist.php     export-ignore

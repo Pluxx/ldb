@@ -15,13 +15,13 @@ final class SqlSrvMonitor extends ServerMonitor
              FROM sys.dm_os_performance_counters
              WHERE counter_name IN ('Batch Requests/sec', 'SQL Compilations/sec', 'Transactions/sec',
                    'Lock Waits/sec', 'Number of Deadlocks/sec', 'User Connections', 'Processes blocked',
-                   'Page life expectancy', 'Buffer cache hit ratio', 'Buffer cache hit ratio base')"
+                   'Page life expectancy', 'Buffer cache hit ratio', 'Buffer cache hit ratio base')",
         )->fetchAll(PDO::FETCH_NUM);
         $extra = $this->row(
             'SELECT DATEDIFF(SECOND, (SELECT sqlserver_start_time FROM sys.dm_os_sys_info), SYSDATETIME()) AS uptime,
                     @@MAX_CONNECTIONS AS max_connections,
                     (SELECT COUNT(*) FROM sys.dm_exec_requests r JOIN sys.dm_exec_sessions s ON s.session_id = r.session_id
-                      WHERE s.is_user_process = 1 AND r.session_id <> @@SPID) AS running'
+                      WHERE s.is_user_process = 1 AND r.session_id <> @@SPID) AS running',
         );
         $long = $this->rows(
             'SELECT TOP 10 r.session_id AS id, s.login_name AS [user], DB_NAME(r.database_id) AS db,
@@ -31,7 +31,7 @@ final class SqlSrvMonitor extends ServerMonitor
              JOIN sys.dm_exec_sessions s ON s.session_id = r.session_id
              OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) t
              WHERE s.is_user_process = 1 AND r.session_id <> @@SPID AND r.total_elapsed_time >= ' . (MetricsNormalizer::LONG_SEC * 1000) . '
-             ORDER BY r.total_elapsed_time DESC'
+             ORDER BY r.total_elapsed_time DESC',
         );
         return MetricsNormalizer::sqlsrv($perf, $extra, $long, microtime(true));
     }
@@ -55,7 +55,7 @@ final class SqlSrvMonitor extends ServerMonitor
              FROM sys.dm_exec_query_stats qs
              CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) t
              WHERE t.text NOT LIKE '%dm_exec_query_stats%' AND t.text NOT LIKE '%dm_os_performance_counters%'
-             ORDER BY $orderBy DESC"
+             ORDER BY $orderBy DESC",
         );
         $rows = array_map(static function (array $r): array {
             if (!preg_match('/@\w/', (string) $r['text'])) {
@@ -63,6 +63,6 @@ final class SqlSrvMonitor extends ServerMonitor
             }
             return $r;
         }, $rows);
-        return ['source' => 'query_stats', 'sources' => ['query_stats'], 'hint' => null, 'rows' => array_map(static fn (array $r): array => self::stmtRow($r), $rows)];
+        return ['source' => 'query_stats', 'sources' => ['query_stats'], 'hint' => null, 'rows' => array_map(static fn(array $r): array => self::stmtRow($r), $rows)];
     }
 }

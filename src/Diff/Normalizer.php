@@ -169,7 +169,7 @@ final class Normalizer
             '/\s+DEFINER\s*=\s*(?:`(?:[^`]|``)*`|\'(?:[^\']|\'\')*\'|[^\s@]+)(?:\s*@\s*(?:`(?:[^`]|``)*`|\'(?:[^\']|\'\')*\'|[^\s]+))?/i',
             '',
             $sql,
-            1
+            1,
         );
     }
 
@@ -194,14 +194,14 @@ final class Normalizer
     public static function retarget(string $sql, string $driver, ?string $fromDb, ?string $fromSchema, ?string $toDb, ?string $toSchema): string
     {
         if ($driver === 'mysql' && $fromDb !== null && $fromDb !== '' && $toDb !== null && $toDb !== '' && $fromDb !== $toDb) {
-            $q = static fn (string $n): string => '`' . str_replace('`', '``', $n) . '`';
+            $q = static fn(string $n): string => '`' . str_replace('`', '``', $n) . '`';
             $sql = str_replace($q($fromDb) . '.', $q($toDb) . '.', $sql);
             if (preg_match('/^[A-Za-z0-9_$]+$/', $fromDb)) {
                 // unquoted qualifier as typed in a routine/trigger head
                 $sql = (string) preg_replace('/(?<![\w`$.])' . preg_quote($fromDb, '/') . '\.(?=[`A-Za-z_])/', $q($toDb) . '.', $sql);
             }
         } elseif ($driver === 'pgsql' && $fromSchema !== null && $fromSchema !== '' && $toSchema !== null && $toSchema !== '' && $fromSchema !== $toSchema) {
-            $q = static fn (string $n): string => '"' . str_replace('"', '""', $n) . '"';
+            $q = static fn(string $n): string => '"' . str_replace('"', '""', $n) . '"';
             $sql = str_replace($q($fromSchema) . '.', $q($toSchema) . '.', $sql);
             if (preg_match('/^[a-z_][a-z0-9_$]*$/', $fromSchema)) {
                 $sql = (string) preg_replace('/(?<![\w"$.])' . preg_quote($fromSchema, '/') . '\.(?=["a-z_])/i', $q($toSchema) . '.', $sql);

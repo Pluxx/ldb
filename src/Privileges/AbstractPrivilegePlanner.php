@@ -197,9 +197,9 @@ abstract class AbstractPrivilegePlanner
             return $ar;
         }
         $denied = $currentDenied ?? [];
-        $add = array_values(array_filter($ar['add'], static fn ($p) => !in_array($p, $current, true)));
-        $remove = array_values(array_filter($ar['remove'], static fn ($p) => in_array($p, $current, true) || in_array($p, $denied, true)));
-        $deny = array_values(array_filter($ar['deny'] ?? [], static fn ($p) => !in_array($p, $denied, true)));
+        $add = array_values(array_filter($ar['add'], static fn($p) => !in_array($p, $current, true)));
+        $remove = array_values(array_filter($ar['remove'], static fn($p) => in_array($p, $current, true) || in_array($p, $denied, true)));
+        $deny = array_values(array_filter($ar['deny'] ?? [], static fn($p) => !in_array($p, $denied, true)));
         return ['add' => $add, 'remove' => $remove, 'deny' => $deny];
     }
 

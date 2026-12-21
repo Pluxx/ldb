@@ -100,13 +100,13 @@ final class PgSqlPrivileges extends PrivilegeManager
 
         foreach ($this->rows(
             'SELECT g.rolname, m.admin_option FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid WHERE m.member = ? ORDER BY g.rolname',
-            [$oid]
+            [$oid],
         ) as $m) {
             $state['roles']['granted'][] = ['name' => $m['rolname'], 'host' => null, 'admin' => (bool) $m['admin_option']];
         }
         foreach ($this->rows(
             'SELECT u.rolname FROM pg_auth_members m JOIN pg_roles u ON u.oid = m.member WHERE m.roleid = ? ORDER BY u.rolname',
-            [$oid]
+            [$oid],
         ) as $m) {
             $state['roles']['members'][] = $m['rolname'];
         }
@@ -119,7 +119,7 @@ final class PgSqlPrivileges extends PrivilegeManager
         foreach ($this->rows(
             "SELECT d.datname, pg_get_userbyid(d.datdba) AS owner, d.datdba = ? AS is_owner FROM pg_database d
              WHERE NOT d.datistemplate AND d.datallowconn ORDER BY d.datname",
-            [$oid]
+            [$oid],
         ) as $d) {
             $dbs[$d['datname']] = ['db' => $d['datname'], 'owner' => $d['owner'], 'is_owner' => (bool) $d['is_owner'], 'privileges' => [], 'public' => []];
         }
@@ -127,7 +127,7 @@ final class PgSqlPrivileges extends PrivilegeManager
             "SELECT d.datname, a.privilege_type, a.grantee FROM pg_database d
              CROSS JOIN LATERAL aclexplode(COALESCE(d.datacl, acldefault('d', d.datdba))) a
              WHERE (a.grantee = ? OR a.grantee = 0) AND NOT d.datistemplate AND d.datallowconn",
-            [$oid]
+            [$oid],
         ) as $a) {
             if (isset($dbs[$a['datname']])) {
                 $dbs[$a['datname']][(int) $a['grantee'] === 0 ? 'public' : 'privileges'][] = $a['privilege_type'];
@@ -141,7 +141,7 @@ final class PgSqlPrivileges extends PrivilegeManager
             "SELECT n.nspname, n.nspowner = ? AS is_owner,
                     COALESCE((SELECT array_to_json(array_agg(a.privilege_type)) FROM aclexplode(COALESCE(n.nspacl, acldefault('n', n.nspowner))) a WHERE a.grantee = ?), '[]') AS privs
              FROM pg_namespace n WHERE $sysNs ORDER BY n.nspname",
-            [$oid, $oid]
+            [$oid, $oid],
         ) as $s) {
             $privs = json_decode((string) $s['privs'], true) ?: [];
             if ($privs) {
@@ -155,7 +155,7 @@ final class PgSqlPrivileges extends PrivilegeManager
              CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault((CASE WHEN c.relkind = 'S' THEN 's' ELSE 'r' END)::\"char\", c.relowner))) a
              WHERE a.grantee = ? AND c.relkind IN ('r','p','v','m','f','S') AND $sysNs
              ORDER BY 1, 2",
-            [$oid]
+            [$oid],
         ) as $t) {
             $k = $t['nspname'] . "\0" . $t['relname'];
             $tables[$k]['db'] = $currentDb;
@@ -171,7 +171,7 @@ final class PgSqlPrivileges extends PrivilegeManager
              CROSS JOIN LATERAL aclexplode(att.attacl) a
              WHERE att.attacl IS NOT NULL AND a.grantee = ? AND att.attnum > 0 AND NOT att.attisdropped AND $sysNs
              GROUP BY 1, 2, 3 ORDER BY 1, 2, 3",
-            [$oid]
+            [$oid],
         ) as $c) {
             $state['columns'][] = ['db' => $currentDb, 'schema' => $c['nspname'], 'table' => $c['relname'], 'column' => $c['attname'], 'privileges' => json_decode((string) $c['privs'], true) ?: []];
         }
@@ -179,7 +179,7 @@ final class PgSqlPrivileges extends PrivilegeManager
             "SELECT n.nspname, p.proname, pg_get_function_identity_arguments(p.oid) AS args, array_to_json(array_agg(a.privilege_type)) AS privs
              FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace CROSS JOIN LATERAL aclexplode(p.proacl) a
              WHERE p.proacl IS NOT NULL AND a.grantee = ? AND $sysNs GROUP BY 1, 2, 3 ORDER BY 1, 2",
-            [$oid]
+            [$oid],
         ) as $f) {
             $state['routines'][] = ['db' => $currentDb, 'schema' => $f['nspname'], 'name' => $f['proname'] . '(' . $f['args'] . ')', 'kind' => 'FUNCTION', 'privileges' => json_decode((string) $f['privs'], true) ?: []];
         }
@@ -188,7 +188,7 @@ final class PgSqlPrivileges extends PrivilegeManager
                 "SELECT pg_get_userbyid(d.defaclrole) AS owner, n.nspname, d.defaclobjtype, array_to_json(array_agg(a.privilege_type)) AS privs
                  FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace CROSS JOIN LATERAL aclexplode(d.defaclacl) a
                  WHERE a.grantee = ? GROUP BY 1, 2, 3 ORDER BY 1, 2, 3",
-                [$oid]
+                [$oid],
             ) as $d) {
                 $types = ['r' => 'TABLES', 'S' => 'SEQUENCES', 'f' => 'FUNCTIONS', 'T' => 'TYPES', 'n' => 'SCHEMAS'];
                 $state['default_privileges'][] = [
@@ -218,7 +218,7 @@ final class PgSqlPrivileges extends PrivilegeManager
                     (SELECT array_to_json(array_agg(a.attname ORDER BY a.attnum)) FROM pg_attribute a
                      WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS cols
              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-             WHERE c.relkind IN ('r','p','v','m','f','S') AND $sysNs ORDER BY 1, 2 LIMIT 5000"
+             WHERE c.relkind IN ('r','p','v','m','f','S') AND $sysNs ORDER BY 1, 2 LIMIT 5000",
         ) as $t) {
             $kind = $t['relkind'] === 'S' ? 'sequence' : (in_array($t['relkind'], ['v', 'm'], true) ? 'view' : 'table');
             $tables[] = ['schema' => $t['nspname'], 'name' => $t['relname'], 'kind' => $kind, 'columns' => $kind === 'sequence' ? [] : (json_decode((string) $t['cols'], true) ?: [])];

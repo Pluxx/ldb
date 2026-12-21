@@ -89,7 +89,7 @@ final class PgSqlPrivilegePlanner extends AbstractPrivilegePlanner
         $lockout = [];
         $warnings = [];
         $cat = $this->catalog();
-        $wl = static fn (string $lvl): array => array_column($cat[$lvl], 'name');
+        $wl = static fn(string $lvl): array => array_column($cat[$lvl], 'name');
 
         // attributes → one ALTER ROLE
         $attrs = $this->section($changes, 'attributes');
@@ -243,7 +243,7 @@ final class PgSqlPrivilegePlanner extends AbstractPrivilegePlanner
                 $list = [];
                 foreach (self::COLUMN as $p) {
                     if (!empty($t[$op][$p])) {
-                        $list[] = $p . ' (' . implode(', ', array_map(fn ($c) => $this->ident($c), array_values(array_unique($t[$op][$p])))) . ')';
+                        $list[] = $p . ' (' . implode(', ', array_map(fn($c) => $this->ident($c), array_values(array_unique($t[$op][$p])))) . ')';
                     }
                 }
                 $st[] = self::stmt($verb . ' ' . implode(', ', $list) . ' ON TABLE ' . $t['on'] . $prep . $role, $t['db']);

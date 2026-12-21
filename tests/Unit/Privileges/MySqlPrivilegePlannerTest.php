@@ -50,7 +50,7 @@ final class MySqlPrivilegePlannerTest extends TestCase
     {
         $this->assertSame(
             ['GRANT SELECT ON *.* TO `bob`@`%`'],
-            $this->sql($this->my(), 'bob', null, ['global' => ['add' => ['SELECT']]])
+            $this->sql($this->my(), 'bob', null, ['global' => ['add' => ['SELECT']]]),
         );
     }
 
@@ -59,15 +59,15 @@ final class MySqlPrivilegePlannerTest extends TestCase
         $p = $this->my();
         $this->assertSame(
             ['GRANT SELECT ON *.* TO `u`@`%` WITH GRANT OPTION'],
-            $this->sql($p, 'u', '%', ['global' => ['add' => ['SELECT', 'GRANT OPTION']]])
+            $this->sql($p, 'u', '%', ['global' => ['add' => ['SELECT', 'GRANT OPTION']]]),
         );
         $this->assertSame(
             ['GRANT USAGE ON *.* TO `u`@`%` WITH GRANT OPTION'],
-            $this->sql($p, 'u', '%', ['global' => ['add' => ['GRANT OPTION']]])
+            $this->sql($p, 'u', '%', ['global' => ['add' => ['GRANT OPTION']]]),
         );
         $this->assertSame(
             ['REVOKE GRANT OPTION ON *.* FROM `u`@`%`'],
-            $this->sql($p, 'u', '%', ['global' => ['remove' => ['GRANT OPTION']]])
+            $this->sql($p, 'u', '%', ['global' => ['remove' => ['GRANT OPTION']]]),
         );
     }
 
@@ -114,11 +114,11 @@ final class MySqlPrivilegePlannerTest extends TestCase
         $p = $this->my();
         $this->assertSame(
             ['SET DEFAULT ROLE `r1`@`%`, `r2`@`%` TO `u`@`%`'],
-            $this->sql($p, 'u', '%', ['roles' => ['default' => ['r1', 'r2']]])
+            $this->sql($p, 'u', '%', ['roles' => ['default' => ['r1', 'r2']]]),
         );
         $this->assertSame(
             ['SET DEFAULT ROLE NONE TO `u`@`%`'],
-            $this->sql($p, 'u', '%', ['roles' => ['default' => []]])
+            $this->sql($p, 'u', '%', ['roles' => ['default' => []]]),
         );
     }
 
@@ -132,7 +132,7 @@ final class MySqlPrivilegePlannerTest extends TestCase
             'GRANT `r2` TO `u`@`%`',
             'SET DEFAULT ROLE `r1` FOR `u`@`%`',
         ], $sql);
-        $this->assertBadRequest(fn () => $this->sql($p, 'u', '%', ['roles' => ['default' => ['a', 'b']]]));
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', ['roles' => ['default' => ['a', 'b']]]));
     }
 
     public function testRolesAfterGrantsDefaultRoleLast(): void
@@ -166,17 +166,17 @@ final class MySqlPrivilegePlannerTest extends TestCase
         $this->assertSame(['ALTER USER `u`@`%` PASSWORD EXPIRE DEFAULT'], $this->sql($p, 'u', '%', ['account' => ['password_expire' => 'default']]));
         $this->assertSame(['ALTER USER `u`@`%` PASSWORD EXPIRE INTERVAL 90 DAY'], $this->sql($p, 'u', '%', ['account' => ['password_expire' => 90]]));
         $this->assertSame(['ALTER USER `u`@`%` ACCOUNT UNLOCK'], $this->sql($p, 'u', '%', ['account' => ['unlock' => true]]));
-        $this->assertBadRequest(fn () => $this->sql($p, 'u', '%', ['account' => ['password_expire' => 'soon']]));
-        $this->assertBadRequest(fn () => $this->sql($p, 'u', '%', ['account' => ['require_ssl' => 'MAYBE']]));
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', ['account' => ['password_expire' => 'soon']]));
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', ['account' => ['require_ssl' => 'MAYBE']]));
     }
 
     public function testMariaDbMaxStatementTime(): void
     {
         $this->assertSame(
             ['ALTER USER `u`@`%` WITH MAX_STATEMENT_TIME 2.5'],
-            $this->sql($this->maria(), 'u', '%', ['limits' => ['max_statement_time' => 2.5]])
+            $this->sql($this->maria(), 'u', '%', ['limits' => ['max_statement_time' => 2.5]]),
         );
-        $this->assertBadRequest(fn () => $this->sql($this->my(), 'u', '%', ['limits' => ['max_statement_time' => 2]]));
+        $this->assertBadRequest(fn() => $this->sql($this->my(), 'u', '%', ['limits' => ['max_statement_time' => 2]]));
     }
 
     public function testRename(): void
@@ -203,15 +203,15 @@ final class MySqlPrivilegePlannerTest extends TestCase
         $this->assertSame(['GRANT SELECT ON *.* TO `ユーザー`@`%`'], $this->sql($p, 'ユーザー', '%', $g));
         $this->assertSame(
             ['GRANT SELECT ON `my``db`.* TO `u`@`%`'],
-            $this->sql($p, 'u', '%', ['databases' => [['db' => 'my`db', 'add' => ['SELECT']]]])
+            $this->sql($p, 'u', '%', ['databases' => [['db' => 'my`db', 'add' => ['SELECT']]]]),
         );
         $this->assertSame(
             ['GRANT SELECT ON *.* TO \'\'@`localhost`'],
-            $this->sql($p, '', 'localhost', $g)
+            $this->sql($p, '', 'localhost', $g),
         );
         $this->assertSame(
             ['GRANT SELECT (`c``x`) ON `d`.`t``q` TO `u`@`%`'],
-            $this->sql($p, 'u', '%', ['columns' => [['db' => 'd', 'table' => 't`q', 'column' => 'c`x', 'add' => ['SELECT']]]])
+            $this->sql($p, 'u', '%', ['columns' => [['db' => 'd', 'table' => 't`q', 'column' => 'c`x', 'add' => ['SELECT']]]]),
         );
     }
 
@@ -219,16 +219,16 @@ final class MySqlPrivilegePlannerTest extends TestCase
     {
         $p = $this->my();
         foreach (['DROP DATABASE', 'SELECT; DROP', 'ALL', 'ALL PRIVILEGES', 'SELECT, INSERT'] as $bad) {
-            $this->assertBadRequest(fn () => $this->sql($p, 'u', '%', ['global' => ['add' => [$bad]]]));
+            $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', ['global' => ['add' => [$bad]]]));
         }
     }
 
     public function testGlobalOnlyPrivilegeRejectedAtDbLevel(): void
     {
         $p = $this->my();
-        $this->assertBadRequest(fn () => $this->sql($p, 'u', '%', ['databases' => [['db' => 'd', 'add' => ['SUPER']]]]));
-        $this->assertBadRequest(fn () => $this->sql($p, 'u', '%', ['tables' => [['db' => 'd', 'table' => 't', 'add' => ['CREATE ROUTINE']]]]));
-        $this->assertBadRequest(fn () => $this->sql($p, 'u', '%', ['columns' => [['db' => 'd', 'table' => 't', 'column' => 'c', 'add' => ['DELETE']]]]));
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', ['databases' => [['db' => 'd', 'add' => ['SUPER']]]]));
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', ['tables' => [['db' => 'd', 'table' => 't', 'add' => ['CREATE ROUTINE']]]]));
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', ['columns' => [['db' => 'd', 'table' => 't', 'column' => 'c', 'add' => ['DELETE']]]]));
         // the same privilege is fine globally
         $this->assertSame(['GRANT SUPER ON *.* TO `u`@`%`'], $this->sql($p, 'u', '%', ['global' => ['add' => ['SUPER']]]));
     }
@@ -237,9 +237,9 @@ final class MySqlPrivilegePlannerTest extends TestCase
     {
         $this->assertSame(
             ['GRANT BACKUP_ADMIN ON *.* TO `u`@`%`'],
-            $this->sql($this->my(), 'u', '%', ['global' => ['add' => ['BACKUP_ADMIN']]])
+            $this->sql($this->my(), 'u', '%', ['global' => ['add' => ['BACKUP_ADMIN']]]),
         );
-        $this->assertBadRequest(fn () => $this->sql(new MySqlPrivilegePlanner(false, '5.7.44'), 'u', '%', ['global' => ['add' => ['BACKUP_ADMIN']]]));
+        $this->assertBadRequest(fn() => $this->sql(new MySqlPrivilegePlanner(false, '5.7.44'), 'u', '%', ['global' => ['add' => ['BACKUP_ADMIN']]]));
         $extra = new MySqlPrivilegePlanner(false, '8.0.36', ['MY_PLUGIN_ADMIN']);
         $this->assertSame(['GRANT MY_PLUGIN_ADMIN ON *.* TO `u`@`%`'], $this->sql($extra, 'u', '%', ['global' => ['add' => ['my_plugin_admin']]]));
     }
@@ -247,28 +247,28 @@ final class MySqlPrivilegePlannerTest extends TestCase
     public function testUnknownKeysAndOptionsRejected(): void
     {
         $p = $this->my();
-        $this->assertBadRequest(fn () => $this->sql($p, 'u', '%', ['bogus' => []]));
-        $this->assertBadRequest(fn () => $this->sql($p, 'u', '%', ['account' => ['drop' => true]]));
-        $this->assertBadRequest(fn () => $this->sql($p, 'u', '%', ['limits' => ['max_foo' => 1]]));
-        $this->assertBadRequest(fn () => $this->sql($p, 'u', '%', ['roles' => ['bogus' => []]]));
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', ['bogus' => []]));
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', ['account' => ['drop' => true]]));
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', ['limits' => ['max_foo' => 1]]));
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', ['roles' => ['bogus' => []]]));
     }
 
     public function testNulByteAndBadEncodingRejected(): void
     {
         $p = $this->my();
         $g = ['global' => ['add' => ['SELECT']]];
-        $this->assertBadRequest(fn () => $this->sql($p, "a\0b", '%', $g));
-        $this->assertBadRequest(fn () => $this->sql($p, 'u', "h\0", $g));
-        $this->assertBadRequest(fn () => $this->sql($p, 'u', '%', ['databases' => [['db' => "d\0", 'add' => ['SELECT']]]]));
-        $this->assertBadRequest(fn () => $this->sql($p, "\xC3\x28", '%', $g));
-        $this->assertBadRequest(fn () => $this->sql($p, str_repeat('a', 129), '%', $g));
-        $this->assertBadRequest(fn () => $this->sql($p, 'u', '%', ['databases' => [['db' => str_repeat('d', 65), 'add' => ['SELECT']]]]));
+        $this->assertBadRequest(fn() => $this->sql($p, "a\0b", '%', $g));
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', "h\0", $g));
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', ['databases' => [['db' => "d\0", 'add' => ['SELECT']]]]));
+        $this->assertBadRequest(fn() => $this->sql($p, "\xC3\x28", '%', $g));
+        $this->assertBadRequest(fn() => $this->sql($p, str_repeat('a', 129), '%', $g));
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', ['databases' => [['db' => str_repeat('d', 65), 'add' => ['SELECT']]]]));
     }
 
     public function testSamePrivilegeInAddAndRemoveRejected(): void
     {
-        $this->assertBadRequest(fn () => $this->sql($this->my(), 'u', '%', ['global' => ['add' => ['SELECT'], 'remove' => ['select']]]));
-        $this->assertBadRequest(fn () => $this->sql($this->my(), 'u', '%', ['databases' => [['db' => 'd', 'add' => ['SELECT'], 'remove' => ['SELECT']]]]));
+        $this->assertBadRequest(fn() => $this->sql($this->my(), 'u', '%', ['global' => ['add' => ['SELECT'], 'remove' => ['select']]]));
+        $this->assertBadRequest(fn() => $this->sql($this->my(), 'u', '%', ['databases' => [['db' => 'd', 'add' => ['SELECT'], 'remove' => ['SELECT']]]]));
     }
 
     public function testNoOpFilteringAgainstCurrentState(): void
@@ -345,7 +345,7 @@ final class MySqlPrivilegePlannerTest extends TestCase
         $cur = ['roles' => ['available' => [['name' => 'r1', 'host' => '%']], 'granted' => [], 'default' => []]];
         $p = $this->my();
         $this->assertSame(['GRANT `r1`@`%` TO `u`@`%`'], $this->sql($p, 'u', '%', ['roles' => ['add' => ['r1']]], $cur));
-        $this->assertBadRequest(fn () => $this->sql($p, 'u', '%', ['roles' => ['add' => ['ghost']]], $cur));
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', ['roles' => ['add' => ['ghost']]], $cur));
     }
 
     public function testGrantedRoleIsNoOp(): void
@@ -354,7 +354,7 @@ final class MySqlPrivilegePlannerTest extends TestCase
         $this->assertSame([], $this->sql($this->my(), 'u', '%', ['roles' => ['add' => ['r1']]], $cur));
         $this->assertSame(
             ['REVOKE `r1`@`%` FROM `u`@`%`'],
-            $this->sql($this->my(), 'u', '%', ['roles' => ['remove' => ['r1']]], $cur)
+            $this->sql($this->my(), 'u', '%', ['roles' => ['remove' => ['r1']]], $cur),
         );
     }
 
@@ -363,12 +363,12 @@ final class MySqlPrivilegePlannerTest extends TestCase
         $cur = ['account' => ['is_role' => true]];
         $this->assertSame(
             ['GRANT SELECT ON `d`.* TO `analyst`'],
-            $this->sql($this->maria(), 'analyst', null, ['databases' => [['db' => 'd', 'add' => ['SELECT']]]], $cur)
+            $this->sql($this->maria(), 'analyst', null, ['databases' => [['db' => 'd', 'add' => ['SELECT']]]], $cur),
         );
         // MySQL ignores the flag and keeps the host
         $this->assertSame(
             ['GRANT SELECT ON `d`.* TO `analyst`@`%`'],
-            $this->sql($this->my(), 'analyst', null, ['databases' => [['db' => 'd', 'add' => ['SELECT']]]], $cur)
+            $this->sql($this->my(), 'analyst', null, ['databases' => [['db' => 'd', 'add' => ['SELECT']]]], $cur),
         );
     }
 
@@ -410,7 +410,7 @@ final class MySqlPrivilegePlannerTest extends TestCase
         ], $sql);
         $this->assertSame(
             ['REVOKE SELECT ON `a\\%b\\\\c`.* FROM `u`@`h`'],
-            $this->sql($this->maria(), 'u', 'h', ['databases' => [['db' => 'a%b\\c', 'remove' => ['SELECT']]]])
+            $this->sql($this->maria(), 'u', 'h', ['databases' => [['db' => 'a%b\\c', 'remove' => ['SELECT']]]]),
         );
     }
 
@@ -422,12 +422,12 @@ final class MySqlPrivilegePlannerTest extends TestCase
         ]];
         $this->assertSame(
             ['REVOKE INSERT ON `app_%`.* FROM `u`@`h`'],
-            $this->sql($this->my(), 'u', 'h', ['databases' => [['db' => 'app_%', 'pattern' => true, 'remove' => ['INSERT']]]], $cur)
+            $this->sql($this->my(), 'u', 'h', ['databases' => [['db' => 'app_%', 'pattern' => true, 'remove' => ['INSERT']]]], $cur),
         );
         // the literal database of the same text is a different grant target
         $this->assertSame(
             ['REVOKE DELETE ON `app\\_\\%`.* FROM `u`@`h`'],
-            $this->sql($this->my(), 'u', 'h', ['databases' => [['db' => 'app_%', 'remove' => ['DELETE']]]], $cur)
+            $this->sql($this->my(), 'u', 'h', ['databases' => [['db' => 'app_%', 'remove' => ['DELETE']]]], $cur),
         );
     }
 }

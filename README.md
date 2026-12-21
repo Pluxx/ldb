@@ -11,7 +11,7 @@ you install it by unzipping it on any PHP server. The full user manual is availa
 ![LDB: browsing a table with multilingual data in the dark theme](docs/screenshots/browse-dark.png)
 
 > **Status: beta (0.1).** LDB is still young. It is tested with unit, integration and browser tests on
-> PHP 7.4 to 8.4 against real MariaDB, MySQL, PostgreSQL, SQLite and SQL Server. However, it has not yet
+> PHP 7.4 to 8.5 against real MariaDB, MySQL, PostgreSQL, SQLite and SQL Server. However, it has not yet
 > had an external security audit, and the translations have not yet been reviewed by native speakers. Please try it on
 > non-critical servers first, preferably with read-only connections, and please report any issues you find.
 
@@ -100,7 +100,7 @@ Run `docker compose down` to stop it. See [Docker development stack](#d-docker-d
 
 ## Requirements
 
-- PHP 7.4 or newer (it also runs on 8.x) with `pdo`, `json`, `openssl`, `mbstring`
+- PHP 7.4 to 8.5 with `pdo`, `json`, `openssl`, `mbstring`
 - The PDO driver for each engine you want to use: `pdo_mysql`, `pdo_pgsql`, `pdo_sqlite`,
   `pdo_sqlsrv` or `pdo_dblib` (SQL Server)
 - Optional extensions: `zlib` (gzip import/export), `zip` (zip import/export), `bz2` (bzip2 import), `iconv` (CSV import in non-UTF-8 encodings)
@@ -288,7 +288,7 @@ bin/              build-assets, test, check-i18n.py
 docs/             nginx.conf.example, sso.md (single sign-on links)
 ```
 
-- **Code rules:** the code must be PHP 7.4 compatible, `declare(strict_types=1)`, prepared statements, identifiers only through `quoteIdentifier()`; inline scripts and `innerHTML` with data are not allowed. The API, the data shapes and the i18n, RTL and mobile rules are specified in [ARCHITECTURE.md](ARCHITECTURE.md).
+- **Code rules:** the code must run on PHP 7.4 to 8.5 and follow the [PER Coding Style](https://www.php-fig.org/per/coding-style/) (check with `composer cs`, fix with `composer cs-fix`), `declare(strict_types=1)`, prepared statements, identifiers only through `quoteIdentifier()`; inline scripts and `innerHTML` with data are not allowed. The API, the data shapes and the i18n, RTL and mobile rules are specified in [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Frontend build** (Tailwind v4 + esbuild + Lucide; output goes to `public/assets/dist/`):
   - With Docker, no local Node: `bin/build-assets` (runs `npm ci && npm run build` in `node:22-alpine`)
   - With local Node: `npm ci && npm run build`, or `npm run dev` to watch

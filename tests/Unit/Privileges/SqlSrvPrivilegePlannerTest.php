@@ -30,11 +30,11 @@ final class SqlSrvPrivilegePlannerTest extends TestCase
     {
         $this->assertSame(
             ['ALTER SERVER ROLE [sysadmin] DROP MEMBER [x]', 'ALTER SERVER ROLE [dbcreator] ADD MEMBER [x]'],
-            $this->sql('x', ['server_roles' => ['add' => ['dbcreator'], 'remove' => ['sysadmin']]])
+            $this->sql('x', ['server_roles' => ['add' => ['dbcreator'], 'remove' => ['sysadmin']]]),
         );
         $this->assertSame(
             ['ALTER SERVER ROLE [sysadmin] ADD MEMBER [x]'],
-            $this->sql('x', ['server_roles' => ['add' => ['sysadmin']]])
+            $this->sql('x', ['server_roles' => ['add' => ['sysadmin']]]),
         );
     }
 
@@ -44,14 +44,14 @@ final class SqlSrvPrivilegePlannerTest extends TestCase
         $this->assertSame([], $this->sql('x', ['server_roles' => ['add' => ['dbcreator']]], $cur));
         $this->assertSame(['ALTER SERVER ROLE [dbcreator] DROP MEMBER [x]'], $this->sql('x', ['server_roles' => ['remove' => ['dbcreator']]], $cur));
         $this->assertSame([], $this->sql('x', ['server_roles' => ['remove' => ['sysadmin']]], $cur));
-        $this->assertBadRequest(fn () => $this->sql('x', ['server_roles' => ['add' => ['ghost']]], $cur));
+        $this->assertBadRequest(fn() => $this->sql('x', ['server_roles' => ['add' => ['ghost']]], $cur));
     }
 
     public function testLoginDisableEnable(): void
     {
         $this->assertSame(['ALTER LOGIN [x] DISABLE'], $this->sql('x', ['account' => ['lock' => true]]));
         $this->assertSame(['ALTER LOGIN [x] ENABLE'], $this->sql('x', ['account' => ['unlock' => true]]));
-        $this->assertBadRequest(fn () => $this->sql('x', ['account' => ['expire' => true]]));
+        $this->assertBadRequest(fn() => $this->sql('x', ['account' => ['expire' => true]]));
     }
 
     public function testCreateDbUser(): void
@@ -89,7 +89,7 @@ final class SqlSrvPrivilegePlannerTest extends TestCase
         // without state the login name is used
         $this->assertSame(
             ['ALTER ROLE [db_datareader] ADD MEMBER [x]'],
-            $this->sql('x', ['db_roles' => [['db' => 'shop', 'add' => ['db_datareader']]]])
+            $this->sql('x', ['db_roles' => [['db' => 'shop', 'add' => ['db_datareader']]]]),
         );
     }
 
@@ -133,28 +133,28 @@ final class SqlSrvPrivilegePlannerTest extends TestCase
         $this->assertSame(['ALTER LOGIN [a]]b] DISABLE'], $this->sql('a]b', ['account' => ['lock' => true]]));
         $this->assertSame(
             ['GRANT SELECT ON OBJECT::[s]]x].[t]]y] TO [u]'],
-            $this->sql('u', ['tables' => [['db' => 'd', 'schema' => 's]x', 'table' => 't]y', 'add' => ['SELECT']]]])
+            $this->sql('u', ['tables' => [['db' => 'd', 'schema' => 's]x', 'table' => 't]y', 'add' => ['SELECT']]]]),
         );
     }
 
     public function testWhitelistAndKeys(): void
     {
-        $this->assertBadRequest(fn () => $this->sql('u', ['databases' => [['db' => 'd', 'add' => ['DROP DATABASE']]]]));
-        $this->assertBadRequest(fn () => $this->sql('u', ['databases' => [['db' => 'd', 'add' => ['ALL']]]]));
-        $this->assertBadRequest(fn () => $this->sql('u', ['columns' => [['db' => 'd', 'table' => 't', 'column' => 'c', 'add' => ['DELETE']]]]));
-        $this->assertBadRequest(fn () => $this->sql('u', ['bogus' => []]));
-        $this->assertBadRequest(fn () => $this->sql('u', ['databases' => [['db' => 'd', 'add' => ['SELECT'], 'deny' => ['SELECT']]]]));
-        $this->assertBadRequest(fn () => $this->sql("a\0b", ['account' => ['lock' => true]]));
-        $this->assertBadRequest(fn () => $this->sql(str_repeat('a', 129), ['account' => ['lock' => true]]));
+        $this->assertBadRequest(fn() => $this->sql('u', ['databases' => [['db' => 'd', 'add' => ['DROP DATABASE']]]]));
+        $this->assertBadRequest(fn() => $this->sql('u', ['databases' => [['db' => 'd', 'add' => ['ALL']]]]));
+        $this->assertBadRequest(fn() => $this->sql('u', ['columns' => [['db' => 'd', 'table' => 't', 'column' => 'c', 'add' => ['DELETE']]]]));
+        $this->assertBadRequest(fn() => $this->sql('u', ['bogus' => []]));
+        $this->assertBadRequest(fn() => $this->sql('u', ['databases' => [['db' => 'd', 'add' => ['SELECT'], 'deny' => ['SELECT']]]]));
+        $this->assertBadRequest(fn() => $this->sql("a\0b", ['account' => ['lock' => true]]));
+        $this->assertBadRequest(fn() => $this->sql(str_repeat('a', 129), ['account' => ['lock' => true]]));
     }
 
     public function testNoDbUserInStateIsRejected(): void
     {
         $cur = ['db_users' => ['other' => 'x', 'shop' => null]];
-        $this->assertBadRequest(fn () => $this->sql('x', ['databases' => [['db' => 'shop', 'add' => ['SELECT']]]], $cur));
-        $this->assertBadRequest(fn () => $this->sql('x', ['db_roles' => [['db' => 'shop', 'add' => ['db_datareader']]]], $cur));
-        $this->assertBadRequest(fn () => $this->sql('x', ['tables' => [['db' => 'shop', 'table' => 't', 'add' => ['SELECT']]]], $cur));
-        $this->assertBadRequest(fn () => $this->sql('x', ['columns' => [['db' => 'shop', 'table' => 't', 'column' => 'c', 'add' => ['SELECT']]]], $cur));
+        $this->assertBadRequest(fn() => $this->sql('x', ['databases' => [['db' => 'shop', 'add' => ['SELECT']]]], $cur));
+        $this->assertBadRequest(fn() => $this->sql('x', ['db_roles' => [['db' => 'shop', 'add' => ['db_datareader']]]], $cur));
+        $this->assertBadRequest(fn() => $this->sql('x', ['tables' => [['db' => 'shop', 'table' => 't', 'add' => ['SELECT']]]], $cur));
+        $this->assertBadRequest(fn() => $this->sql('x', ['columns' => [['db' => 'shop', 'table' => 't', 'column' => 'c', 'add' => ['SELECT']]]], $cur));
         // a database the state does not know about falls back to the login name
         $this->assertSame(['GRANT SELECT TO [x]'], $this->sql('x', ['databases' => [['db' => 'unknown', 'add' => ['SELECT']]]], $cur));
     }
@@ -167,7 +167,7 @@ final class SqlSrvPrivilegePlannerTest extends TestCase
         // revoking a denied privilege is not a no-op
         $this->assertSame(
             ['REVOKE DELETE ON OBJECT::[dbo].[t] FROM [u]'],
-            $this->sql('u', ['tables' => [['db' => 'd', 'table' => 't', 'remove' => ['DELETE']]]], $cur)
+            $this->sql('u', ['tables' => [['db' => 'd', 'table' => 't', 'remove' => ['DELETE']]]], $cur),
         );
     }
 
@@ -177,15 +177,15 @@ final class SqlSrvPrivilegePlannerTest extends TestCase
         $cur = ['self' => true, 'db_users' => ['d' => 'sa']];
         $this->assertSame(
             ['revoke_admin'],
-            $p->plan('sa', null, ['server_roles' => ['remove' => ['sysadmin']]], $cur)['self_lockout']
+            $p->plan('sa', null, ['server_roles' => ['remove' => ['sysadmin']]], $cur)['self_lockout'],
         );
         $this->assertSame(
             ['revoke_connect'],
-            $p->plan('sa', null, ['databases' => [['db' => 'd', 'deny' => ['CONNECT']]]], $cur)['self_lockout']
+            $p->plan('sa', null, ['databases' => [['db' => 'd', 'deny' => ['CONNECT']]]], $cur)['self_lockout'],
         );
         $this->assertSame(
             ['revoke_connect'],
-            $p->plan('sa', null, ['databases' => [['db' => 'd', 'remove' => ['CONNECT']]]], $cur)['self_lockout']
+            $p->plan('sa', null, ['databases' => [['db' => 'd', 'remove' => ['CONNECT']]]], $cur)['self_lockout'],
         );
         $this->assertSame(['lock_self'], $p->plan('sa', null, ['account' => ['lock' => true]], $cur)['self_lockout']);
         $this->assertSame(['rename_self'], $p->plan('sa', null, ['rename' => ['user' => 'sb']], $cur)['self_lockout']);

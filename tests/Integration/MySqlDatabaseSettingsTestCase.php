@@ -114,11 +114,11 @@ abstract class MySqlDatabaseSettingsTestCase extends TestCase
         $this->assertSame('utf8mb4_general_ci', $this->value('SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?', [$this->db]));
         $this->assertSame('0', (string) $this->value(
             "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COLLATION <> 'utf8mb4_general_ci'",
-            [$this->db]
+            [$this->db],
         ));
         $this->assertSame('0', (string) $this->value(
             "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND COLLATION_NAME IS NOT NULL AND COLLATION_NAME <> 'utf8mb4_general_ci'",
-            [$this->db]
+            [$this->db],
         ));
         $this->assertSame('x', $this->value('SELECT note FROM `' . $this->db . '`.legacy WHERE id = 1'));
         $info = $this->d->databaseInfo($this->db);

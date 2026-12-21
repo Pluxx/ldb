@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **PHP 8.5:** supported and tested in CI; the driver-specific PDO constants that PHP 8.5 deprecates are no longer used.
+- **Coding style:** the PHP code follows PER-CS 2.0, enforced with PHP-CS-Fixer in CI (`composer cs`, `composer cs-fix`).
 - **Environment tags:** presets can set `'env' => 'production' | 'staging' | 'development' | 'test'`; LDB shows a coloured badge, a stripe at the top of the window and a tab-title prefix for such connections.
 
 ## [0.1.0] - 2026-10-25

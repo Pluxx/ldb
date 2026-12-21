@@ -87,7 +87,7 @@ final class RoutineSqlTest extends TestCase
         $this->assertSame(
             "CREATE PROCEDURE `shop`.`my``proc`(IN `a` INT UNSIGNED, OUT `b``x` VARCHAR(10), INOUT `c` ENUM('x','y'), IN `d` DECIMAL(12,2))\n"
             . "COMMENT 'it''s a\\\\b'\nDETERMINISTIC\nREADS SQL DATA\nSQL SECURITY INVOKER\nBEGIN SELECT a; END",
-            $sql
+            $sql,
         );
     }
 
@@ -102,28 +102,28 @@ final class RoutineSqlTest extends TestCase
         $def = ['type' => 'FUNCTION', 'name' => 'f', 'parameters' => [['name' => 'x', 'type' => 'INT']], 'returns' => 'DECIMAL(10,2)', 'body' => 'RETURN x * 2', 'deterministic' => true];
         $this->assertSame(
             "CREATE FUNCTION `shop`.`f`(`x` INT) RETURNS DECIMAL(10,2)\nDETERMINISTIC\nCONTAINS SQL\nSQL SECURITY DEFINER\nRETURN x * 2",
-            $this->my()->createRoutineSql($def)
+            $this->my()->createRoutineSql($def),
         );
         $def['parameters'][0]['mode'] = 'OUT';
-        $this->assertBadRequest(fn () => $this->my()->createRoutineSql($def), 'parameter mode');
+        $this->assertBadRequest(fn() => $this->my()->createRoutineSql($def), 'parameter mode');
         $def['parameters'][0]['mode'] = 'IN';
         $def['returns'] = '';
-        $this->assertBadRequest(fn () => $this->my()->createRoutineSql($def), 'return type');
+        $this->assertBadRequest(fn() => $this->my()->createRoutineSql($def), 'return type');
     }
 
     public function testMysqlRejectsInvalidTypesModesAndDuplicates(): void
     {
         $e = $this->my();
         foreach (['INT; DROP TABLE x', 'INT -- x', 'INT /* x */', "VARCHAR(10) DEFAULT 'a", 'INT)', ''] as $bad) {
-            $this->assertBadRequest(fn () => $e->createRoutineSql($this->proc(['parameters' => [['name' => 'a', 'type' => $bad]]])), 'type');
+            $this->assertBadRequest(fn() => $e->createRoutineSql($this->proc(['parameters' => [['name' => 'a', 'type' => $bad]]])), 'type');
         }
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->proc(['parameters' => [['mode' => 'SIDEWAYS', 'name' => 'a', 'type' => 'INT']]])), 'parameter mode');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->proc(['parameters' => [['name' => 'a', 'type' => 'INT'], ['name' => 'A', 'type' => 'INT']]])), 'Duplicate');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->proc(['type' => 'TRIGGER'])), 'routine type');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->proc(['name' => ''])), 'name');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->proc(['body' => " \n "])), 'body');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->proc(['data_access' => 'EVERYTHING'])), 'data access');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->proc(['security' => 'ROOT'])), 'security');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->proc(['parameters' => [['mode' => 'SIDEWAYS', 'name' => 'a', 'type' => 'INT']]])), 'parameter mode');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->proc(['parameters' => [['name' => 'a', 'type' => 'INT'], ['name' => 'A', 'type' => 'INT']]])), 'Duplicate');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->proc(['type' => 'TRIGGER'])), 'routine type');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->proc(['name' => ''])), 'name');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->proc(['body' => " \n "])), 'body');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->proc(['data_access' => 'EVERYTHING'])), 'data access');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->proc(['security' => 'ROOT'])), 'security');
     }
 
     public function testMysqlDefinerClause(): void
@@ -134,20 +134,20 @@ final class RoutineSqlTest extends TestCase
         }
         $this->assertStringStartsWith(
             "CREATE DEFINER = 'app'@'10.0.0.%' PROCEDURE",
-            $e->createRoutineSql($this->proc(['definer' => 'app@10.0.0.%']))
+            $e->createRoutineSql($this->proc(['definer' => 'app@10.0.0.%'])),
         );
     }
 
     public function testMysqlInvalidDefinerRefused(): void
     {
-        $this->assertBadRequest(fn () => $this->my()->createRoutineSql($this->proc(['definer' => 'nohost'])), 'definer');
-        $this->assertBadRequest(fn () => $this->my()->createRoutineSql($this->proc(['definer' => "x'; DROP@h"])), 'definer');
+        $this->assertBadRequest(fn() => $this->my()->createRoutineSql($this->proc(['definer' => 'nohost'])), 'definer');
+        $this->assertBadRequest(fn() => $this->my()->createRoutineSql($this->proc(['definer' => "x'; DROP@h"])), 'definer');
     }
 
     public function testMysqlNoDatabaseSelected(): void
     {
         $e = new MySqlRoutineEditor(null, ['version' => '8.0.36', 'mariadb' => false]);
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->proc()), 'database');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->proc()), 'database');
     }
 
     public function testMysqlCreateNewRoutineIsSingleStatement(): void
@@ -217,13 +217,13 @@ final class RoutineSqlTest extends TestCase
         $this->assertCount(2, $plan['sql']);
         $this->assertNotContains('sql_mode_restored', $plan['warnings']);
 
-        $this->assertBadRequest(fn () => $this->my()->buildRoutineSave($this->proc(['sql_mode' => "X'; DROP"]), null), 'sql_mode');
+        $this->assertBadRequest(fn() => $this->my()->buildRoutineSave($this->proc(['sql_mode' => "X'; DROP"]), null), 'sql_mode');
     }
 
     public function testMysqlDrop(): void
     {
         $this->assertSame(['DROP FUNCTION `shop`.`f`'], $this->my()->buildRoutineDrop('f', 'function')['sql']);
-        $this->assertBadRequest(fn () => $this->my()->buildRoutineDrop('f', 'view'));
+        $this->assertBadRequest(fn() => $this->my()->buildRoutineDrop('f', 'view'));
     }
 
     public function testMysqlBuildExecute(): void
@@ -247,7 +247,7 @@ final class RoutineSqlTest extends TestCase
         $fn = ['name' => 'f', 'type' => 'FUNCTION', 'parameters' => [['mode' => 'IN', 'name' => 'x', 'type' => 'int']]];
         $this->assertSame(
             [['sql' => 'SELECT `shop`.`f`(?) AS `f`', 'params' => [null], 'role' => 'call']],
-            $this->my()->buildExecute($fn, [['value' => 'x', 'null' => true]])['steps']
+            $this->my()->buildExecute($fn, [['value' => 'x', 'null' => true]])['steps'],
         );
     }
 
@@ -262,20 +262,20 @@ final class RoutineSqlTest extends TestCase
     {
         $this->assertSame(
             "CREATE TRIGGER `shop`.`trg` BEFORE INSERT ON `t`\nFOR EACH ROW\nSET NEW.a = 1;",
-            $this->my()->createTriggerSql($this->trigger())
+            $this->my()->createTriggerSql($this->trigger()),
         );
         $sql = $this->my()->createTriggerSql($this->trigger(['order' => ['kind' => 'follows', 'trigger' => 'other']]));
         $this->assertStringContainsString("FOR EACH ROW FOLLOWS `other`\n", $sql);
         $sql = $this->my()->createTriggerSql($this->trigger(['order' => ['kind' => 'PRECEDES', 'trigger' => 'o`x']]));
         $this->assertStringContainsString('PRECEDES `o``x`', $sql);
-        $this->assertBadRequest(fn () => $this->my()->createTriggerSql($this->trigger(['order' => ['kind' => 'AFTER', 'trigger' => 'o']])), 'order');
+        $this->assertBadRequest(fn() => $this->my()->createTriggerSql($this->trigger(['order' => ['kind' => 'AFTER', 'trigger' => 'o']])), 'order');
     }
 
     public function testMysqlTriggerRefusesMultipleEvents(): void
     {
-        $this->assertBadRequest(fn () => $this->my()->createTriggerSql($this->trigger(['events' => ['INSERT', 'UPDATE']])), 'exactly one');
-        $this->assertBadRequest(fn () => $this->my()->createTriggerSql($this->trigger(['events' => []])), 'exactly one');
-        $this->assertBadRequest(fn () => $this->my()->createTriggerSql($this->trigger(['timing' => 'INSTEAD OF'])), 'timing');
+        $this->assertBadRequest(fn() => $this->my()->createTriggerSql($this->trigger(['events' => ['INSERT', 'UPDATE']])), 'exactly one');
+        $this->assertBadRequest(fn() => $this->my()->createTriggerSql($this->trigger(['events' => []])), 'exactly one');
+        $this->assertBadRequest(fn() => $this->my()->createTriggerSql($this->trigger(['timing' => 'INSTEAD OF'])), 'timing');
     }
 
     public function testMysqlTriggerEditPlans(): void
@@ -316,7 +316,7 @@ final class RoutineSqlTest extends TestCase
         $this->assertSame("AT '2030-01-01'", $e->scheduleSql(['type' => 'at', 'at' => '2030-01-01']));
         $this->assertSame(
             "EVERY 5 MINUTE STARTS '2030-01-01 00:00:00' ENDS '2031-01-01 12:00:00'",
-            $e->scheduleSql(['type' => 'every', 'interval_value' => '5', 'interval_field' => 'minute', 'starts' => '2030-01-01T00:00', 'ends' => '2031-01-01T12:00'])
+            $e->scheduleSql(['type' => 'every', 'interval_value' => '5', 'interval_field' => 'minute', 'starts' => '2030-01-01T00:00', 'ends' => '2031-01-01T12:00']),
         );
         $this->assertSame("EVERY '1:30' HOUR_MINUTE", $e->scheduleSql(['type' => 'every', 'interval_value' => '1:30', 'interval_field' => 'HOUR_MINUTE']));
         $this->assertSame("EVERY '1 2:3:4' DAY_SECOND", $e->scheduleSql(['type' => 'every', 'interval_value' => '1 2:3:4', 'interval_field' => 'DAY_SECOND']));
@@ -326,26 +326,26 @@ final class RoutineSqlTest extends TestCase
     {
         $e = $this->my();
         foreach (['abc', '0', '-1', '1.5', '5 MINUTE; DROP', ''] as $bad) {
-            $this->assertBadRequest(fn () => $e->scheduleSql(['type' => 'every', 'interval_value' => $bad, 'interval_field' => 'DAY']), 'interval');
+            $this->assertBadRequest(fn() => $e->scheduleSql(['type' => 'every', 'interval_value' => $bad, 'interval_field' => 'DAY']), 'interval');
         }
-        $this->assertBadRequest(fn () => $e->scheduleSql(['type' => 'every', 'interval_value' => "1:30' x", 'interval_field' => 'HOUR_MINUTE']), 'interval');
-        $this->assertBadRequest(fn () => $e->scheduleSql(['type' => 'every', 'interval_value' => '1', 'interval_field' => 'FORTNIGHT']), 'interval unit');
-        $this->assertBadRequest(fn () => $e->scheduleSql(['type' => 'at', 'at' => "2030-01-01'; --"]), 'execution time');
-        $this->assertBadRequest(fn () => $e->scheduleSql(['type' => 'every', 'interval_value' => '1', 'interval_field' => 'DAY', 'starts' => 'tomorrow']), 'start time');
-        $this->assertBadRequest(fn () => $e->scheduleSql(['type' => 'sometimes']), 'schedule type');
-        $this->assertBadRequest(fn () => $e->scheduleSql(null), 'schedule');
+        $this->assertBadRequest(fn() => $e->scheduleSql(['type' => 'every', 'interval_value' => "1:30' x", 'interval_field' => 'HOUR_MINUTE']), 'interval');
+        $this->assertBadRequest(fn() => $e->scheduleSql(['type' => 'every', 'interval_value' => '1', 'interval_field' => 'FORTNIGHT']), 'interval unit');
+        $this->assertBadRequest(fn() => $e->scheduleSql(['type' => 'at', 'at' => "2030-01-01'; --"]), 'execution time');
+        $this->assertBadRequest(fn() => $e->scheduleSql(['type' => 'every', 'interval_value' => '1', 'interval_field' => 'DAY', 'starts' => 'tomorrow']), 'start time');
+        $this->assertBadRequest(fn() => $e->scheduleSql(['type' => 'sometimes']), 'schedule type');
+        $this->assertBadRequest(fn() => $e->scheduleSql(null), 'schedule');
     }
 
     public function testMysqlEventCreate(): void
     {
         $this->assertSame(
             "CREATE EVENT `shop`.`ev`\nON SCHEDULE EVERY 1 DAY\nON COMPLETION NOT PRESERVE\nENABLE\nDO DELETE FROM t",
-            $this->my()->createEventSql($this->event())
+            $this->my()->createEventSql($this->event()),
         );
         $sql = $this->my()->createEventSql($this->event(['preserve' => true, 'status' => 'disable', 'comment' => "it's"]));
         $this->assertSame(
             "CREATE EVENT `shop`.`ev`\nON SCHEDULE EVERY 1 DAY\nON COMPLETION PRESERVE\nDISABLE\nCOMMENT 'it''s'\nDO DELETE FROM t",
-            $sql
+            $sql,
         );
     }
 
@@ -357,7 +357,7 @@ final class RoutineSqlTest extends TestCase
         // MySQL before 8.0.22 only knows SLAVE
         $this->assertStringContainsString("\nDISABLE ON SLAVE\n", $this->my(['version' => '5.7.40'])->createEventSql($def) . "\n");
         $this->assertStringContainsString("\nDISABLE ON REPLICA\n", $this->my()->createEventSql($this->event(['status' => 'DISABLE ON REPLICA'])) . "\n");
-        $this->assertBadRequest(fn () => $this->my()->createEventSql($this->event(['status' => 'MAYBE'])), 'status');
+        $this->assertBadRequest(fn() => $this->my()->createEventSql($this->event(['status' => 'MAYBE'])), 'status');
     }
 
     public function testMysqlEventEditIsAlterWithRename(): void
@@ -366,7 +366,7 @@ final class RoutineSqlTest extends TestCase
         $this->assertCount(1, $plan['sql']);
         $this->assertSame(
             "ALTER EVENT `shop`.`ev`\nON SCHEDULE EVERY 1 DAY\nON COMPLETION NOT PRESERVE\nRENAME TO `shop`.`ev2`\nENABLE\nDO DELETE FROM t",
-            $plan['sql'][0]
+            $plan['sql'][0],
         );
         $this->assertSame([], $plan['warnings']);
         $plan = $this->my()->buildEventSave($this->event(), ['name' => 'ev']);
@@ -395,7 +395,7 @@ final class RoutineSqlTest extends TestCase
         $plan = $e->buildRoutineSave($this->proc(['body' => 'SELECT 1']), ['name' => 'p', 'type' => 'PROCEDURE']);
         $this->assertSame(
             "DROP PROCEDURE IF EXISTS `shop`.`p`;\n\nCREATE PROCEDURE `shop`.`p`(IN `a` INT)\nNOT DETERMINISTIC\nCONTAINS SQL\nSQL SECURITY DEFINER\nSELECT 1;",
-            $e->script($plan)
+            $e->script($plan),
         );
     }
 
@@ -436,7 +436,7 @@ final class RoutineSqlTest extends TestCase
             "CREATE FUNCTION \"public\".\"add_one\"(p_id integer, OUT \"Mixed\" text, INOUT \"order\" int, VARIADIC rest text[])\n"
             . " RETURNS SETOF record\n LANGUAGE sql\n IMMUTABLE\n STRICT\n PARALLEL SAFE\n COST 10\n ROWS 5\n SECURITY DEFINER\n SET search_path TO public, pg_temp\n"
             . "AS \$\$\nSELECT 1\n\$\$",
-            $r['sql']
+            $r['sql'],
         );
         $this->assertSame('FUNCTION', $r['type']);
         $this->assertSame('add_one', $r['name']);
@@ -455,10 +455,10 @@ final class RoutineSqlTest extends TestCase
         // OUT parameters imply the result type
         $r = $e->createRoutineSql($this->pgFn(['returns' => null, 'parameters' => [['mode' => 'OUT', 'name' => 'o', 'type' => 'int']]]));
         $this->assertStringNotContainsString('RETURNS', $r['sql']);
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->pgFn(['returns' => ''])), 'return type');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->pgFn(['returns' => 'TABLE(id integer; x int)'])), 'Invalid');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->pgFn(['returns' => 'TABLE()'])), 'RETURNS TABLE');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->pgFn(['returns' => 'int; DROP TABLE x'])), 'return type');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->pgFn(['returns' => ''])), 'return type');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->pgFn(['returns' => 'TABLE(id integer; x int)'])), 'Invalid');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->pgFn(['returns' => 'TABLE()'])), 'RETURNS TABLE');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->pgFn(['returns' => 'int; DROP TABLE x'])), 'return type');
     }
 
     public function testPgDollarQuoting(): void
@@ -483,14 +483,14 @@ final class RoutineSqlTest extends TestCase
         ]]))['sql'];
         $this->assertStringContainsString('(p_id int, "order" int, "Mixed" int, "has space" int, int)', $sql);
 
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->pgFn(['parameters' => [['mode' => 'OUT', 'name' => 'o', 'type' => 'int', 'default' => '1']]])), 'OUT parameters cannot have a default');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->pgFn(['parameters' => [['name' => 'a', 'type' => 'int'], ['name' => 'a', 'type' => 'int']]])), 'Duplicate');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->pgFn(['parameters' => [['mode' => 'BOTH', 'name' => 'a', 'type' => 'int']]])), 'mode');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->pgFn(['parameters' => [['name' => 'a', 'type' => 'int); DROP TABLE x; --']]])), 'type');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->pgFn(['language' => 'c'])), 'language');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->pgFn(['language' => 'sql; drop'])), 'language');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->pgFn(['volatility' => 'MOODY'])), 'volatility');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->pgFn(['cost' => -1])), 'cost');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->pgFn(['parameters' => [['mode' => 'OUT', 'name' => 'o', 'type' => 'int', 'default' => '1']]])), 'OUT parameters cannot have a default');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->pgFn(['parameters' => [['name' => 'a', 'type' => 'int'], ['name' => 'a', 'type' => 'int']]])), 'Duplicate');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->pgFn(['parameters' => [['mode' => 'BOTH', 'name' => 'a', 'type' => 'int']]])), 'mode');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->pgFn(['parameters' => [['name' => 'a', 'type' => 'int); DROP TABLE x; --']]])), 'type');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->pgFn(['language' => 'c'])), 'language');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->pgFn(['language' => 'sql; drop'])), 'language');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->pgFn(['volatility' => 'MOODY'])), 'volatility');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->pgFn(['cost' => -1])), 'cost');
     }
 
     public function testPgDefaultsMustBeSingleExpressions(): void
@@ -500,11 +500,11 @@ final class RoutineSqlTest extends TestCase
         $this->assertStringContainsString("(a text DEFAULT 'a;b'::text)", $sql);
         foreach (['1); DROP TABLE x; --', '1 -- c', '1; 2', '(1', '1) x', '/* c */ 1'] as $bad) {
             $this->assertBadRequest(
-                fn () => $e->createRoutineSql($this->pgFn(['parameters' => [['name' => 'a', 'type' => 'int', 'default' => $bad]]])),
-                'default'
+                fn() => $e->createRoutineSql($this->pgFn(['parameters' => [['name' => 'a', 'type' => 'int', 'default' => $bad]]])),
+                'default',
             );
         }
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->pgFn(['config' => ['search_path=public; DROP']])), 'configuration');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->pgFn(['config' => ['search_path=public; DROP']])), 'configuration');
     }
 
     public function testPgConfigValueQuoting(): void
@@ -525,10 +525,10 @@ final class RoutineSqlTest extends TestCase
         ]);
         $this->assertSame(
             "CREATE PROCEDURE \"public\".\"proc\"(INOUT x int, OUT y text)\n LANGUAGE plpgsql\n SECURITY DEFINER\nAS \$\$\nBEGIN y := x::text; END\n\$\$",
-            $r['sql']
+            $r['sql'],
         );
         // OUT in procedures needs PostgreSQL 14
-        $this->assertBadRequest(fn () => $this->pg(130000)->createRoutineSql([
+        $this->assertBadRequest(fn() => $this->pg(130000)->createRoutineSql([
             'type' => 'PROCEDURE', 'name' => 'p', 'parameters' => [['mode' => 'OUT', 'name' => 'y', 'type' => 'text']], 'body' => 'x',
         ]), 'OUT');
     }
@@ -595,8 +595,8 @@ final class RoutineSqlTest extends TestCase
     {
         $this->assertSame(['DROP FUNCTION "public"."f"(integer, text)'], $this->pg()->buildRoutineDrop('f', 'function', 'integer, text')['sql']);
         $this->assertSame(['DROP PROCEDURE "public"."f"()'], $this->pg()->buildRoutineDrop('f', 'PROCEDURE', '')['sql']);
-        $this->assertBadRequest(fn () => $this->pg()->buildRoutineDrop('f', 'function', 'integer); DROP TABLE x; --'), 'signature');
-        $this->assertBadRequest(fn () => $this->pg()->buildRoutineSave($this->pgFn(), $this->pgFn(['signature' => 'x); DROP TABLE y; --'])), 'signature');
+        $this->assertBadRequest(fn() => $this->pg()->buildRoutineDrop('f', 'function', 'integer); DROP TABLE x; --'), 'signature');
+        $this->assertBadRequest(fn() => $this->pg()->buildRoutineSave($this->pgFn(), $this->pgFn(['signature' => 'x); DROP TABLE y; --'])), 'signature');
     }
 
     public function testPgBuildExecute(): void
@@ -629,7 +629,7 @@ final class RoutineSqlTest extends TestCase
         $this->assertSame('SELECT * FROM "public"."f"(CAST(? AS integer))', $this->pg()->buildExecute($fnOut, [['value' => '1']])['steps'][0]['sql']);
 
         // trigger function cannot be called
-        $this->assertBadRequest(fn () => $this->pg()->buildExecute(['name' => 't', 'type' => 'FUNCTION', 'returns' => 'trigger', 'parameters' => []], []), 'Trigger');
+        $this->assertBadRequest(fn() => $this->pg()->buildExecute(['name' => 't', 'type' => 'FUNCTION', 'returns' => 'trigger', 'parameters' => []], []), 'Trigger');
     }
 
     public function testPgBuildExecuteSkippedDefaultUsesNamedNotation(): void
@@ -647,7 +647,7 @@ final class RoutineSqlTest extends TestCase
 
         // unnamed parameters cannot be skipped
         $info['parameters'][0]['name'] = '';
-        $this->assertBadRequest(fn () => $this->pg()->buildExecute($info, [['value' => '1'], ['default' => true]]), 'named');
+        $this->assertBadRequest(fn() => $this->pg()->buildExecute($info, [['value' => '1'], ['default' => true]]), 'named');
     }
 
     // ------------------------------------------------------------------ PostgreSQL triggers
@@ -667,11 +667,11 @@ final class RoutineSqlTest extends TestCase
         $this->assertSame(
             "CREATE TRIGGER \"trg\" BEFORE INSERT OR UPDATE OF \"a\", \"b\"\"c\" OR DELETE ON \"public\".\"t\"\n"
             . "FOR EACH STATEMENT\nWHEN (NEW.a > 1)\nEXECUTE FUNCTION \"public\".\"tf\"('a''b', 'c')",
-            $this->pg()->createTriggerSql($this->pgTrigger())
+            $this->pg()->createTriggerSql($this->pgTrigger()),
         );
         $this->assertSame(
             "CREATE TRIGGER \"trg\" INSTEAD OF DELETE ON \"public\".\"t\"\nFOR EACH ROW\nEXECUTE FUNCTION \"tf\"()",
-            $this->pg()->createTriggerSql(['name' => 'trg', 'table' => 't', 'timing' => 'INSTEAD OF', 'events' => ['delete'], 'function' => 'tf'])
+            $this->pg()->createTriggerSql(['name' => 'trg', 'table' => 't', 'timing' => 'INSTEAD OF', 'events' => ['delete'], 'function' => 'tf']),
         );
         $this->assertStringContainsString("\nEXECUTE PROCEDURE ", $this->pg(100000)->createTriggerSql($this->pgTrigger()));
         $this->assertStringContainsString("\nEXECUTE FUNCTION ", $this->pg(110000)->createTriggerSql($this->pgTrigger()));
@@ -680,12 +680,12 @@ final class RoutineSqlTest extends TestCase
     public function testPgTriggerValidation(): void
     {
         $e = $this->pg();
-        $this->assertBadRequest(fn () => $e->createTriggerSql($this->pgTrigger(['events' => []])), 'event');
-        $this->assertBadRequest(fn () => $e->createTriggerSql($this->pgTrigger(['events' => ['MERGE']])), 'event');
-        $this->assertBadRequest(fn () => $e->createTriggerSql($this->pgTrigger(['timing' => 'DURING'])), 'timing');
-        $this->assertBadRequest(fn () => $e->createTriggerSql($this->pgTrigger(['level' => 'TABLE'])), 'level');
+        $this->assertBadRequest(fn() => $e->createTriggerSql($this->pgTrigger(['events' => []])), 'event');
+        $this->assertBadRequest(fn() => $e->createTriggerSql($this->pgTrigger(['events' => ['MERGE']])), 'event');
+        $this->assertBadRequest(fn() => $e->createTriggerSql($this->pgTrigger(['timing' => 'DURING'])), 'timing');
+        $this->assertBadRequest(fn() => $e->createTriggerSql($this->pgTrigger(['level' => 'TABLE'])), 'level');
         foreach (['1); DROP TABLE x; --', 'NEW.a > 1 -- x', '(NEW.a > 1', 'NEW.a > 1) OR (1=1'] as $bad) {
-            $this->assertBadRequest(fn () => $e->createTriggerSql($this->pgTrigger(['when' => $bad])), 'WHEN');
+            $this->assertBadRequest(fn() => $e->createTriggerSql($this->pgTrigger(['when' => $bad])), 'WHEN');
         }
     }
 
@@ -713,9 +713,9 @@ final class RoutineSqlTest extends TestCase
         $this->assertSame('DROP TRIGGER "trg" ON "public"."t"', $plan['sql'][0]);
         $this->assertStringContainsString('ON "public"."u"', $plan['sql'][1]);
 
-        $this->assertBadRequest(fn () => $this->pg()->buildTriggerSave($this->pgTrigger(), $orig + ['constraint' => true]), 'Constraint');
+        $this->assertBadRequest(fn() => $this->pg()->buildTriggerSave($this->pgTrigger(), $orig + ['constraint' => true]), 'Constraint');
         $this->assertSame(['DROP TRIGGER "trg" ON "public"."t"'], $this->pg()->buildTriggerDrop('trg', 't')['sql']);
-        $this->assertBadRequest(fn () => $this->pg()->buildTriggerDrop('trg'), 'table');
+        $this->assertBadRequest(fn() => $this->pg()->buildTriggerDrop('trg'), 'table');
     }
 
     public function testPgDoesNotSupportEvents(): void
@@ -743,7 +743,7 @@ final class RoutineSqlTest extends TestCase
     {
         $this->assertSame(
             "CREATE PROCEDURE [dbo].[p]\n    @id int,\n    @name nvarchar(50) = N'x',\n    @res int OUTPUT\nWITH RECOMPILE, EXECUTE AS OWNER\nAS\nSELECT 1",
-            $this->mssql()->createRoutineSql($this->msProc())
+            $this->mssql()->createRoutineSql($this->msProc()),
         );
         $this->assertSame("CREATE PROCEDURE [dbo].[p]\nAS\nSELECT 1", $this->mssql()->createRoutineSql($this->msProc(['parameters' => [], 'execute_as' => 'CALLER', 'recompile' => false])));
         $this->assertStringContainsString("WITH EXECUTE AS N'app user'\n", $this->mssql()->createRoutineSql($this->msProc(['execute_as' => "'app user'", 'recompile' => false])));
@@ -761,22 +761,22 @@ final class RoutineSqlTest extends TestCase
         $multi = ['type' => 'FUNCTION', 'name' => 'mf', 'parameters' => [], 'returns' => '@t TABLE (id int, name nvarchar(10))', 'body' => 'BEGIN INSERT @t VALUES (1, N\'a\'); RETURN; END'];
         $this->assertSame(
             "CREATE FUNCTION [dbo].[mf]()\nRETURNS @t TABLE (id int, name nvarchar(10))\nAS\nBEGIN INSERT @t VALUES (1, N'a'); RETURN; END",
-            $e->createRoutineSql($multi)
+            $e->createRoutineSql($multi),
         );
 
         // functions take IN parameters only
         $scalar['parameters'][0]['mode'] = 'OUT';
-        $this->assertBadRequest(fn () => $e->createRoutineSql($scalar), 'mode');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($scalar), 'mode');
     }
 
     public function testSqlSrvValidation(): void
     {
         $e = $this->mssql();
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->msProc(['parameters' => [['name' => 'a b', 'type' => 'int']]])), 'parameter name');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->msProc(['parameters' => [['name' => 'a', 'type' => 'int'], ['name' => '@A', 'type' => 'int']]])), 'Duplicate');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->msProc(['parameters' => [['name' => 'a', 'type' => 'int; DROP TABLE x']]])), 'type');
-        $this->assertBadRequest(fn () => $e->createRoutineSql($this->msProc(['parameters' => [['name' => 'a', 'type' => 'int', 'default' => '1; DROP TABLE x']]])), 'default');
-        $this->assertBadRequest(fn () => $e->createRoutineSql(['type' => 'FUNCTION', 'name' => 'f', 'returns' => '@t TABLE (a int); DROP TABLE x --', 'body' => 'x']), 'return type');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->msProc(['parameters' => [['name' => 'a b', 'type' => 'int']]])), 'parameter name');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->msProc(['parameters' => [['name' => 'a', 'type' => 'int'], ['name' => '@A', 'type' => 'int']]])), 'Duplicate');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->msProc(['parameters' => [['name' => 'a', 'type' => 'int; DROP TABLE x']]])), 'type');
+        $this->assertBadRequest(fn() => $e->createRoutineSql($this->msProc(['parameters' => [['name' => 'a', 'type' => 'int', 'default' => '1; DROP TABLE x']]])), 'default');
+        $this->assertBadRequest(fn() => $e->createRoutineSql(['type' => 'FUNCTION', 'name' => 'f', 'returns' => '@t TABLE (a int); DROP TABLE x --', 'body' => 'x']), 'return type');
     }
 
     public function testSqlSrvEditUsesCreateOrAlterOrAlterByVersion(): void
@@ -896,7 +896,7 @@ AFTER INSERT, UPDATE', $p['params']);
             "SET NOCOUNT ON;\nDECLARE @ldb_rc int;\nDECLARE @ldb_p2 nvarchar(10) = ?;\n"
             . "EXEC @ldb_rc = [dbo].[p] @a = CAST(? AS int), @b = @ldb_p2 OUTPUT, @c = CAST(? AS int);\n"
             . 'SELECT @ldb_rc AS [RETURN_VALUE], @ldb_p2 AS [@b];',
-            $step['sql']
+            $step['sql'],
         );
         // placeholders occur in text order: DECLARE first, then the EXEC arguments
         $this->assertSame(['x', '5', null], $step['params']);
@@ -924,14 +924,14 @@ AFTER INSERT, UPDATE', $p['params']);
         $def = ['name' => 'trg', 'table' => 't', 'timing' => 'for', 'events' => ['update', 'insert'], 'body' => 'SET NOCOUNT ON;'];
         $this->assertSame(
             "CREATE TRIGGER [dbo].[trg] ON [dbo].[t]\nAFTER INSERT, UPDATE\nAS\nSET NOCOUNT ON;",
-            $this->mssql()->createTriggerSql($def)
+            $this->mssql()->createTriggerSql($def),
         );
         $this->assertStringStartsWith('CREATE OR ALTER TRIGGER', $this->mssql()->buildTriggerSave($def, ['name' => 'trg', 'table' => 't'])['sql'][0]);
         $this->assertStringStartsWith('ALTER TRIGGER', $this->mssql('12.0.2000.8')->buildTriggerSave($def, ['name' => 'trg', 'table' => 't'])['sql'][0]);
         $plan = $this->mssql()->buildTriggerSave($def, ['name' => 'old', 'table' => 't']);
         $this->assertSame('DROP TRIGGER [dbo].[old]', $plan['sql'][0]);
         $this->assertTrue($plan['transactional']);
-        $this->assertBadRequest(fn () => $this->mssql()->createTriggerSql(array_merge($def, ['events' => []])), 'event');
+        $this->assertBadRequest(fn() => $this->mssql()->createTriggerSql(array_merge($def, ['events' => []])), 'event');
     }
 
     // ------------------------------------------------------------------ SQLite
@@ -953,7 +953,7 @@ AFTER INSERT, UPDATE', $p['params']);
     {
         $this->assertSame(
             "CREATE TRIGGER \"trg\" BEFORE UPDATE OF \"a\" ON \"t\"\nFOR EACH ROW\nWHEN NEW.a > 1\nBEGIN\nUPDATE t SET b = 1;\nEND",
-            $this->lite()->createTriggerSql($this->liteTrigger())
+            $this->lite()->createTriggerSql($this->liteTrigger()),
         );
         // semicolon already present: not doubled
         $this->assertStringContainsString("BEGIN\nSELECT 1;\nEND", $this->lite()->createTriggerSql($this->liteTrigger(['body' => "SELECT 1;\n"])));
@@ -965,9 +965,9 @@ AFTER INSERT, UPDATE', $p['params']);
         $this->assertSame(['DROP TRIGGER "trg"'], $this->lite()->buildTriggerDrop('trg')['sql']);
         $this->assertCount(1, $this->lite()->buildTriggerSave($this->liteTrigger(), null)['sql']);
 
-        $this->assertBadRequest(fn () => $this->lite()->createTriggerSql($this->liteTrigger(['events' => ['INSERT', 'DELETE']])), 'exactly one');
-        $this->assertBadRequest(fn () => $this->lite()->createTriggerSql($this->liteTrigger(['when' => '1 BEGIN SELECT 1; END; DROP TABLE x; --'])), 'WHEN');
-        $this->assertBadRequest(fn () => $this->lite()->createTriggerSql($this->liteTrigger(['when' => "1) OR (1=1"])), 'WHEN');
+        $this->assertBadRequest(fn() => $this->lite()->createTriggerSql($this->liteTrigger(['events' => ['INSERT', 'DELETE']])), 'exactly one');
+        $this->assertBadRequest(fn() => $this->lite()->createTriggerSql($this->liteTrigger(['when' => '1 BEGIN SELECT 1; END; DROP TABLE x; --'])), 'WHEN');
+        $this->assertBadRequest(fn() => $this->lite()->createTriggerSql($this->liteTrigger(['when' => "1) OR (1=1"])), 'WHEN');
     }
 
     public function testSqliteParseTriggerRoundTrips(): void
@@ -1018,9 +1018,9 @@ AFTER INSERT, UPDATE', $p['params']);
     public function testSqliteRoutinesAndEventsUnsupported(): void
     {
         foreach ([
-            fn () => $this->lite()->routineInfo('x'),
-            fn () => $this->lite()->buildRoutineSave([], null),
-            fn () => $this->lite()->buildEventDrop('x'),
+            fn() => $this->lite()->routineInfo('x'),
+            fn() => $this->lite()->buildRoutineSave([], null),
+            fn() => $this->lite()->buildEventDrop('x'),
         ] as $fn) {
             try {
                 $fn();
@@ -1066,7 +1066,7 @@ AFTER INSERT, UPDATE', $p['params']);
             ['value' => '1'], ['value' => null], ['value' => 'x', 'null' => true], ['value' => true], ['value' => false],
             ['default' => true], 5,
         ]));
-        $this->assertBadRequest(fn () => RoutineEditor::normalizeArgs([['value' => ['a']]]), 'parameter value');
+        $this->assertBadRequest(fn() => RoutineEditor::normalizeArgs([['value' => ['a']]]), 'parameter value');
     }
 
     public function testScanTokens(): void
@@ -1074,9 +1074,9 @@ AFTER INSERT, UPDATE', $p['params']);
         $tok = RoutineEditor::scan("CREATE /* c */ TRIGGER \"a b\" -- x\n (1) 'str' [br]");
         $this->assertSame(
             [['w', 'CREATE'], ['w', 'TRIGGER'], ['q', '"a b"'], ['p', '('], ['w', '1'], ['p', ')'], ['s', "'str'"], ['q', '[br]']],
-            array_map(static fn (array $t): array => [$t[0], $t[1]], $tok)
+            array_map(static fn(array $t): array => [$t[0], $t[1]], $tok),
         );
-        $this->assertSame([0, 0, 0, 0, 1, 0, 0, 0], array_map(static fn (array $t): int => $t[4], $tok));
+        $this->assertSame([0, 0, 0, 0, 1, 0, 0, 0], array_map(static fn(array $t): int => $t[4], $tok));
         $this->assertSame(['p', '['], array_slice(RoutineEditor::scan('[ident', false)[0], 0, 2));
         $this->assertSame('ab]c', RoutineEditor::unquoteIdent('[ab]]c]'));
         $this->assertSame('a"b', RoutineEditor::unquoteIdent('"a""b"'));
@@ -1085,6 +1085,6 @@ AFTER INSERT, UPDATE', $p['params']);
 
     public function testMysqlEventWithoutScheduleIsRefused(): void
     {
-        $this->assertBadRequest(fn () => $this->my()->buildEventSave($this->event(['schedule' => null]), null), 'schedule');
+        $this->assertBadRequest(fn() => $this->my()->buildEventSave($this->event(['schedule' => null]), null), 'schedule');
     }
 }

@@ -85,7 +85,7 @@ final class SchemaReader
         }
 
         if ($inc['routines'] && !empty($caps['routines'])) {
-            foreach ($this->optional(fn () => $db->listRoutines()) as $r) {
+            foreach ($this->optional(fn() => $db->listRoutines()) as $r) {
                 $type = strtoupper((string) ($r['type'] ?? 'FUNCTION'));
                 if ($driver === 'pgsql') {
                     $sig = (string) ($r['signature'] ?? $r['name'] . '(' . ($r['arguments'] ?? '') . ')');
@@ -101,13 +101,13 @@ final class SchemaReader
             }
         }
         if ($inc['triggers'] && !empty($caps['triggers'])) {
-            foreach ($this->optional(fn () => $db->listTriggers()) as $tr) {
+            foreach ($this->optional(fn() => $db->listTriggers()) as $tr) {
                 $ddl = $driver === 'pgsql' ? (string) $tr['statement'] : $this->ddl((string) $tr['name'], 'trigger');
                 $data['triggers'][$tr['table'] . '.' . $tr['name']] = ['name' => $tr['name'], 'table' => $tr['table'], 'ddl' => $ddl];
             }
         }
         if ($inc['events'] && !empty($caps['events'])) {
-            foreach ($this->optional(fn () => $db->listEvents()) as $e) {
+            foreach ($this->optional(fn() => $db->listEvents()) as $e) {
                 $data['events'][$e['name']] = ['name' => $e['name'], 'ddl' => $this->ddl((string) $e['name'], 'event')];
             }
         }
@@ -198,7 +198,7 @@ final class SchemaReader
     {
         return $this->fetch(
             "SELECT 1 AS x FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = 'information_schema' AND TABLE_NAME = ? AND COLUMN_NAME = ?",
-            [$table, $column]
+            [$table, $column],
         ) !== [];
     }
 

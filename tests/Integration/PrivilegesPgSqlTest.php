@@ -212,7 +212,7 @@ final class PrivilegesPgSqlTest extends TestCase
         $this->assertFalse((bool) $this->scalar('SELECT has_column_privilege(?, ?, ?, ?)', [self::$user, 'public.customers', 'name', 'UPDATE']));
         $state = self::$m->read(self::$user, null, self::$db);
         $this->assertSame(['CONNECT'], self::find($state['databases'], ['db' => self::$db])['privileges']);
-        $this->assertSame([], array_values(array_filter($state['columns'], fn ($c) => $c['table'] === 'customers')));
+        $this->assertSame([], array_values(array_filter($state['columns'], fn($c) => $c['table'] === 'customers')));
         $this->applyOk(['tables' => [['db' => self::$db, 'table' => 'customers', 'remove' => ['SELECT']]]]);
         $this->assertFalse($this->hasTable('SELECT'));
     }

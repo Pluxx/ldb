@@ -26,11 +26,11 @@ final class PlanExecutor
     {
         $sqliteAtomic = $db::id() === 'sqlite' && $tx === TransactionPolicy::ATOMIC;
         if ($sqliteAtomic) {
-            $statements = array_values(array_filter($statements, static fn (array $s): bool => empty($s['tx_control'])));
+            $statements = array_values(array_filter($statements, static fn(array $s): bool => empty($s['tx_control'])));
             $db->query('PRAGMA foreign_keys = OFF', 0);
         }
         try {
-            $result = (new ScriptRunner($db))->run(array_map(static fn (array $s): string => (string) $s['sql'], $statements), [
+            $result = (new ScriptRunner($db))->run(array_map(static fn(array $s): string => (string) $s['sql'], $statements), [
                 'limit' => 1,
                 'stop_on_error' => true,
                 'tx' => $tx,

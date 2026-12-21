@@ -16,7 +16,7 @@ $config = require $root . '/src/bootstrap.php';
 $theme = (string) $config->get('theme_default', 'system');
 $theme = in_array($theme, ['light', 'dark'], true) ? $theme : 'light';
 $version = rawurlencode(\Ldb\Version::get());
-$e = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
 header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-cache');

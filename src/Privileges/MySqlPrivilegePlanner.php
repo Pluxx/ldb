@@ -155,7 +155,7 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
             $static = array_keys(self::GLOBAL_MYSQL + ($this->mariaDb ? self::GLOBAL_MARIADB : ($this->atLeast('8.0.0') ? self::GLOBAL_MYSQL8 : [])));
             $names = array_values(array_intersect($names, $static));
         }
-        return array_values(array_filter($names, static fn ($n) => $n !== 'GRANT OPTION'));
+        return array_values(array_filter($names, static fn($n) => $n !== 'GRANT OPTION'));
     }
 
     protected function allowedKeys(): array
@@ -216,7 +216,7 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
         $warnings = [];
         $lockout = [];
         $cat = $this->catalog();
-        $wl = static fn (string $lvl): array => array_column($cat[$lvl], 'name');
+        $wl = static fn(string $lvl): array => array_column($cat[$lvl], 'name');
 
         // account options: one ALTER USER (REQUIRE, WITH limits, lock, password expiry)
         $parts = [];
@@ -422,7 +422,7 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
                 $list = [];
                 foreach (self::COLUMN as $p) {
                     if (!empty($t[$op][$p])) {
-                        $list[] = $p . ' (' . implode(', ', array_map(fn ($c) => $this->ident($c), array_values(array_unique($t[$op][$p])))) . ')';
+                        $list[] = $p . ' (' . implode(', ', array_map(fn($c) => $this->ident($c), array_values(array_unique($t[$op][$p])))) . ')';
                     }
                 }
                 $st[] = self::stmt($verb . ' ' . implode(', ', $list) . ' ON ' . $t['on'] . $prep . $acct);
@@ -434,7 +434,7 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
             if (!is_array($roles['default'])) {
                 throw ApiException::badRequest('roles.default must be a list');
             }
-            $defs = array_map(fn ($r) => $this->roleRef($r, $this->rolesHaveHost()), $roles['default']);
+            $defs = array_map(fn($r) => $this->roleRef($r, $this->rolesHaveHost()), $roles['default']);
             if ($this->mariaDb && count($defs) > 1) {
                 throw ApiException::badRequest('MariaDB supports only one default role');
             }

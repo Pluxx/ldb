@@ -67,7 +67,7 @@ final class TableController extends AbstractController
     public function delete(): array
     {
         $db = $this->dbWithDatabase();
-        $keys = array_values(array_filter($this->request->arr('keys', true), static fn ($k): bool => is_array($k) && $k !== []));
+        $keys = array_values(array_filter($this->request->arr('keys', true), static fn($k): bool => is_array($k) && $k !== []));
         if ($keys === []) {
             throw ApiException::badRequest('No rows given');
         }
@@ -182,7 +182,7 @@ final class TableController extends AbstractController
             $this->table(),
             $this->request->string('new_name'),
             $this->request->bool('with_data', true),
-            $this->request->optString('target_db')
+            $this->request->optString('target_db'),
         );
         return true;
     }

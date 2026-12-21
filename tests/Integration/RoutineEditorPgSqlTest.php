@@ -126,8 +126,8 @@ final class RoutineEditorPgSqlTest extends TestCase
         $this->assertSame('VOLATILE', $int['volatility']);
         $this->assertSame([['mode' => 'IN', 'name' => 'a', 'type' => 'integer']], $int['parameters']);
         $this->assertNotNull($int['sql']);
-        $this->assertNotFound(fn () => $e->routineInfo('ov', 'FUNCTION', 'a bigint'));
-        $this->assertNotFound(fn () => $e->routineInfo('ov', 'PROCEDURE'));
+        $this->assertNotFound(fn() => $e->routineInfo('ov', 'FUNCTION', 'a bigint'));
+        $this->assertNotFound(fn() => $e->routineInfo('ov', 'PROCEDURE'));
 
         $res = $e->execute($int, [['value' => '21']], 10, false);
         $this->assertEquals(42, $res['results'][0]['rows'][0][0]);
@@ -168,7 +168,7 @@ final class RoutineEditorPgSqlTest extends TestCase
         $this->assertStringStartsWith('CREATE OR REPLACE FUNCTION "public"."ov"(', $plan['sql'][0]);
         $this->assertSame('ALTER FUNCTION "public"."ov"(a integer) RENAME TO "ov_renamed"', $plan['sql'][1]);
         $this->save($e, $plan);
-        $this->assertNotFound(fn () => $e->routineInfo('ov', 'FUNCTION', 'a integer'));
+        $this->assertNotFound(fn() => $e->routineInfo('ov', 'FUNCTION', 'a integer'));
         $renamed = $e->routineInfo('ov_renamed');
         $this->assertEquals(12, $e->execute($renamed, [['value' => '4']], 10, false)['results'][0]['rows'][0][0]);
         $this->assertSame(1, $e->routineInfo('ov')['overloads']); // only text is left
@@ -183,7 +183,7 @@ final class RoutineEditorPgSqlTest extends TestCase
         $this->assertSame(['grants_lost'], $plan['warnings']);
         $this->assertTrue($plan['transactional']);
         $this->save($e, $plan);
-        $this->assertNotFound(fn () => $e->routineInfo('ov_renamed', 'FUNCTION', 'a integer'));
+        $this->assertNotFound(fn() => $e->routineInfo('ov_renamed', 'FUNCTION', 'a integer'));
         $big = $e->routineInfo('ov_renamed', 'FUNCTION', 'a bigint');
         $this->assertSame('bigint', $big['returns']);
 
@@ -204,8 +204,8 @@ final class RoutineEditorPgSqlTest extends TestCase
         // drops by signature
         $this->save($e, $e->buildRoutineDrop('ov', 'FUNCTION', 'a text'));
         $this->save($e, $e->buildRoutineDrop('ov_renamed', 'FUNCTION', 'a bigint'));
-        $this->assertNotFound(fn () => $e->routineInfo('ov'));
-        $this->assertNotFound(fn () => $e->routineInfo('ov_renamed'));
+        $this->assertNotFound(fn() => $e->routineInfo('ov'));
+        $this->assertNotFound(fn() => $e->routineInfo('ov_renamed'));
     }
 
     public function testProcedureWithInoutParameter(): void
@@ -252,7 +252,7 @@ final class RoutineEditorPgSqlTest extends TestCase
         $this->assertEquals(15, $res['out'][0]['value']);
 
         $this->save($e, $e->buildRoutineDrop('p_inout', 'PROCEDURE', $info['signature']));
-        $this->assertNotFound(fn () => $e->routineInfo('p_inout'));
+        $this->assertNotFound(fn() => $e->routineInfo('p_inout'));
     }
 
     public function testSetReturningFunctions(): void
@@ -378,7 +378,7 @@ final class RoutineEditorPgSqlTest extends TestCase
         $plan = $e->buildTriggerSave($edit, $info);
         $this->assertTrue($plan['transactional']);
         $this->save($e, $plan);
-        $this->assertNotFound(fn () => $e->triggerInfo('trg_items_bi', 'items'));
+        $this->assertNotFound(fn() => $e->triggerInfo('trg_items_bi', 'items'));
         $info = $e->triggerInfo('trg_items_bu');
         $this->assertSame(['INSERT', 'UPDATE'], $info['events']);
         $this->assertSame(['label'], $info['columns']);
@@ -401,7 +401,7 @@ final class RoutineEditorPgSqlTest extends TestCase
         // drops
         $this->save($e, $e->buildTriggerDrop('trg_items_bu', 'items'));
         $this->save($e, $e->buildTriggerDrop('trg_items_ai', 'items'));
-        $this->assertNotFound(fn () => $e->triggerInfo('trg_items_bu'));
+        $this->assertNotFound(fn() => $e->triggerInfo('trg_items_bu'));
         $pdo->exec("INSERT INTO items (label) VALUES ('lower')");
         $this->assertSame('lower', $pdo->query('SELECT label FROM items ORDER BY id DESC LIMIT 1')->fetchColumn());
 

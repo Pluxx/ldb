@@ -43,7 +43,7 @@ final class TwoFactor
     {
         $this->config = $config;
         $this->store = $store ?? TwoFactorStore::fromConfig($config);
-        $this->clock = $clock ?? static fn (): int => time();
+        $this->clock = $clock ?? static fn(): int => time();
     }
 
     public function available(): bool

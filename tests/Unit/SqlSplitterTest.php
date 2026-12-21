@@ -385,8 +385,10 @@ final class SqlSplitterTest extends TestCase
         $trg = "CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW\nBEGIN\n  IF NEW.a IS NULL THEN SET NEW.a = 0; END IF;\n  SET NEW.b = CASE WHEN NEW.a > 0 THEN 'x;' END;\nEND";
         $this->assertBlocks([$trg, 'INSERT INTO t VALUES (1)'], "$trg;\nINSERT INTO t VALUES (1);");
         // single-statement trigger body: ends at the first ";"
-        $this->assertBlocks(['CREATE TRIGGER t2 AFTER DELETE ON t FOR EACH ROW DELETE FROM u WHERE id = OLD.id', 'SELECT 1'],
-            'CREATE TRIGGER t2 AFTER DELETE ON t FOR EACH ROW DELETE FROM u WHERE id = OLD.id; SELECT 1');
+        $this->assertBlocks(
+            ['CREATE TRIGGER t2 AFTER DELETE ON t FOR EACH ROW DELETE FROM u WHERE id = OLD.id', 'SELECT 1'],
+            'CREATE TRIGGER t2 AFTER DELETE ON t FOR EACH ROW DELETE FROM u WHERE id = OLD.id; SELECT 1',
+        );
         $ev = "CREATE EVENT IF NOT EXISTS ev ON SCHEDULE EVERY 1 DAY DO BEGIN DELETE FROM log WHERE d < NOW() - INTERVAL 7 DAY; OPTIMIZE TABLE log; END";
         $this->assertBlocks([$ev, 'SHOW EVENTS'], "$ev;\nSHOW EVENTS;");
         $ev2 = 'CREATE DEFINER=`u`@`%` EVENT e2 ON SCHEDULE AT CURRENT_TIMESTAMP DO UPDATE t SET a = 1';
@@ -416,12 +418,17 @@ final class SqlSplitterTest extends TestCase
         $this->assertBlocks(['SELECT CASE WHEN a THEN 1 END FROM t', 'SELECT 2'], 'SELECT CASE WHEN a THEN 1 END FROM t; SELECT 2');
         $this->assertBlocks(['SELECT CASE WHEN a THEN 1 END', 'SELECT 2'], 'SELECT CASE WHEN a THEN 1 END; SELECT 2', 'pgsql');
         $this->assertBlocks(['UPDATE t SET `begin` = 1, a = IF(b, 1, 2)', 'SELECT 2'], 'UPDATE t SET `begin` = 1, a = IF(b, 1, 2); SELECT 2');
-        $this->assertBlocks(['CREATE TABLE trigger_log (a INT)', 'CREATE VIEW v AS SELECT 1', 'SELECT 2'],
-            'CREATE TABLE trigger_log (a INT); CREATE VIEW v AS SELECT 1; SELECT 2');
+        $this->assertBlocks(
+            ['CREATE TABLE trigger_log (a INT)', 'CREATE VIEW v AS SELECT 1', 'SELECT 2'],
+            'CREATE TABLE trigger_log (a INT); CREATE VIEW v AS SELECT 1; SELECT 2',
+        );
         $this->assertBlocks(['BEGIN', 'SELECT 1', 'END'], 'BEGIN; SELECT 1; END;', 'pgsql');
         $this->assertBlocks(['BEGIN TRANSACTION', 'SELECT 1', 'END'], 'BEGIN TRANSACTION; SELECT 1; END;', 'sqlite');
-        $this->assertBlocks(['CREATE FUNCTION f() RETURNS int AS \'SELECT 1; SELECT 2\' LANGUAGE sql', 'SELECT 1'],
-            "CREATE FUNCTION f() RETURNS int AS 'SELECT 1; SELECT 2' LANGUAGE sql; SELECT 1", 'pgsql');
+        $this->assertBlocks(
+            ['CREATE FUNCTION f() RETURNS int AS \'SELECT 1; SELECT 2\' LANGUAGE sql', 'SELECT 1'],
+            "CREATE FUNCTION f() RETURNS int AS 'SELECT 1; SELECT 2' LANGUAGE sql; SELECT 1",
+            'pgsql',
+        );
     }
 
     public function testDelimiterScriptsUnchanged(): void
@@ -511,8 +518,10 @@ final class SqlSplitterTest extends TestCase
         $imp = self::IMPORT;
         $imp['go'] = true;
         $imp['wholeBatches'] = false;
-        $this->assertSame(['CREATE TABLE t (a INT)', 'INSERT INTO t VALUES (1)', "CREATE PROCEDURE p AS\nSET NOCOUNT ON", 'SELECT a FROM t', "-- c\nEXEC p", 'SELECT 2'],
-            SqlSplitter::splitSql($sql, 'sqlsrv', $imp));
+        $this->assertSame(
+            ['CREATE TABLE t (a INT)', 'INSERT INTO t VALUES (1)', "CREATE PROCEDURE p AS\nSET NOCOUNT ON", 'SELECT a FROM t', "-- c\nEXEC p", 'SELECT 2'],
+            SqlSplitter::splitSql($sql, 'sqlsrv', $imp),
+        );
         // ... but keeps module bodies with BEGIN … END together
         $seed = "CREATE PROCEDURE sp AS\nBEGIN\n  UPDATE o SET n = 1;\n  SELECT 1;\nEND;\nGO\nSELECT 2;\n";
         $this->assertSame(["CREATE PROCEDURE sp AS\nBEGIN\n  UPDATE o SET n = 1;\n  SELECT 1;\nEND", 'SELECT 2'], SqlSplitter::splitSql($seed, 'sqlsrv', $imp));

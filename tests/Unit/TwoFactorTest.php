@@ -61,7 +61,7 @@ final class TwoFactorTest extends TestCase
     private function tf(array $extra = []): TwoFactor
     {
         $config = $this->config($extra);
-        return new TwoFactor($config, TwoFactorStore::fromConfig($config), fn (): int => $this->now);
+        return new TwoFactor($config, TwoFactorStore::fromConfig($config), fn(): int => $this->now);
     }
 
     private const PARAMS = ['driver' => 'mysql', 'preset' => 'mariadb', 'user' => 'root', 'host' => 'mariadb', 'port' => 3306];
@@ -97,7 +97,7 @@ final class TwoFactorTest extends TestCase
         // Host case does not matter; the password is not part of the identity.
         $this->assertSame(
             TwoFactor::identity(['preset' => null, 'host' => 'DB.example'] + self::PARAMS),
-            TwoFactor::identity(['preset' => null, 'host' => 'db.example', 'password' => 'x'] + self::PARAMS)
+            TwoFactor::identity(['preset' => null, 'host' => 'db.example', 'password' => 'x'] + self::PARAMS),
         );
         // A preset and free host entry to the same server are the same login (no 2FA bypass).
         $this->assertSame(TwoFactor::identity(self::PARAMS), TwoFactor::identity(['preset' => null] + self::PARAMS));

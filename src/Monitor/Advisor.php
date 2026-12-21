@@ -211,11 +211,11 @@ final class Advisor
 
     private static function longRunning(array $long): ?array
     {
-        $over = array_values(array_filter($long, static fn ($r): bool => is_array($r) && (float) ($r['time'] ?? 0) >= 60));
+        $over = array_values(array_filter($long, static fn($r): bool => is_array($r) && (float) ($r['time'] ?? 0) >= 60));
         if ($over === []) {
             return null;
         }
-        $maxSec = max(array_map(static fn (array $r): float => (float) $r['time'], $over));
+        $maxSec = max(array_map(static fn(array $r): float => (float) $r['time'], $over));
         return self::hint('long_running', $maxSec >= 600 ? 'critical' : 'warning', 'processlist', count($over), [
             'count' => count($over), 'seconds' => round($maxSec),
         ]);

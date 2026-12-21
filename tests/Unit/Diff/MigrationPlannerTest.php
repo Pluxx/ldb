@@ -186,11 +186,17 @@ final class MigrationPlannerTest extends TestCase
     {
         $s = self::snap([
             self::table('authors', [self::col('id', 'integer')], [self::pk(['id'], 'authors_pkey')], [], ['engine' => null, 'collation' => null]),
-            self::table('books', [self::col('id', 'integer'), self::col('author_id', 'integer'), self::col('title', 'text')], [
-                self::pk(['id'], 'books_pkey'),
-                ['name' => 'ix_lower', 'columns' => ['lower(title)'], 'unique' => false, 'primary' => false, 'type' => 'BTREE', 'ddl' => 'CREATE INDEX ix_lower ON public.books USING btree (lower(title))'],
-            ], [['name' => 'books_author_id_fkey', 'columns' => ['author_id'], 'ref_schema' => 'public', 'ref_table' => 'authors', 'ref_columns' => ['id'], 'on_delete' => 'CASCADE', 'on_update' => 'NO ACTION']],
-            ['engine' => null, 'collation' => null, 'comment' => 'Books'], [['name' => 'books_title_check', 'definition' => 'CHECK (length(title) > 0)']]),
+            self::table(
+                'books',
+                [self::col('id', 'integer'), self::col('author_id', 'integer'), self::col('title', 'text')],
+                [
+                    self::pk(['id'], 'books_pkey'),
+                    ['name' => 'ix_lower', 'columns' => ['lower(title)'], 'unique' => false, 'primary' => false, 'type' => 'BTREE', 'ddl' => 'CREATE INDEX ix_lower ON public.books USING btree (lower(title))'],
+                ],
+                [['name' => 'books_author_id_fkey', 'columns' => ['author_id'], 'ref_schema' => 'public', 'ref_table' => 'authors', 'ref_columns' => ['id'], 'on_delete' => 'CASCADE', 'on_update' => 'NO ACTION']],
+                ['engine' => null, 'collation' => null, 'comment' => 'Books'],
+                [['name' => 'books_title_check', 'definition' => 'CHECK (length(title) > 0)']],
+            ),
         ], [], 'pgsql', 'src');
         $t = self::snap([], [], 'pgsql', 'dst');
         $plan = self::plan($s, $t, [], null, new PgSqlDriver());
@@ -205,9 +211,9 @@ final class MigrationPlannerTest extends TestCase
 
     public function testPostgresViewsDependingOnChangedColumnsAreRecreated(): void
     {
-        $base = static fn (string $type): array => self::table('t', [self::col('id', 'integer'), self::col('v', $type)], [], [], ['engine' => null, 'collation' => null]);
+        $base = static fn(string $type): array => self::table('t', [self::col('id', 'integer'), self::col('v', $type)], [], [], ['engine' => null, 'collation' => null]);
         $view = ['v_t' => ['name' => 'v_t', 'ddl' => "CREATE OR REPLACE VIEW \"public\".\"v_t\" AS\n SELECT id, v FROM t;"],
-                 'v_top' => ['name' => 'v_top', 'ddl' => "CREATE OR REPLACE VIEW \"public\".\"v_top\" AS\n SELECT id FROM v_t;"]];
+            'v_top' => ['name' => 'v_top', 'ddl' => "CREATE OR REPLACE VIEW \"public\".\"v_top\" AS\n SELECT id FROM v_t;"]];
         $s = self::snap([$base('bigint')], ['views' => $view], 'pgsql');
         $t = self::snap([$base('integer')], ['views' => $view], 'pgsql');
         $changes = (new SchemaComparer())->compare($s, $t);

@@ -94,8 +94,8 @@ abstract class AbstractController
     protected function stringList(string $name, bool $required = true): array
     {
         $list = array_values(array_filter(
-            array_map(static fn ($v): string => is_scalar($v) ? (string) $v : '', $this->request->arr($name)),
-            static fn (string $v): bool => $v !== ''
+            array_map(static fn($v): string => is_scalar($v) ? (string) $v : '', $this->request->arr($name)),
+            static fn(string $v): bool => $v !== '',
         ));
         if ($required && $list === []) {
             throw ApiException::badRequest("Missing parameter: $name");

@@ -249,7 +249,7 @@ final class SchemaComparerTest extends TestCase
         $this->assertSame('e:current_timestamp', Normalizer::defaultValue(['default_kind' => 'expression', 'default' => '(now())', 'nullable' => false]));
         $this->assertSame(
             'CREATE SQL SECURITY DEFINER VIEW `v` AS select `t`.`a` from `t`',
-            Normalizer::ddl("CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`%` SQL SECURITY DEFINER VIEW `app`.`v` AS select `app`.`t`.`a`\n from `app`.`t`;", 'mysql', 'app', null, true)
+            Normalizer::ddl("CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`%` SQL SECURITY DEFINER VIEW `app`.`v` AS select `app`.`t`.`a`\n from `app`.`t`;", 'mysql', 'app', null, true),
         );
         $this->assertSame('CREATE VIEW v AS SELECT x FROM t', Normalizer::ddl('CREATE VIEW "public".v AS SELECT x FROM public.t', 'pgsql', null, 'public', true));
         $this->assertSame('SELECT * FROM `prod`.`t`', Normalizer::retarget('SELECT * FROM `app`.`t`', 'mysql', 'app', null, 'prod', null));

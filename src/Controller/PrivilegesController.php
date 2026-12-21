@@ -69,7 +69,7 @@ final class PrivilegesController extends AbstractController
             $this->host(),
             $this->changes(),
             $this->request->bool('confirm_self'),
-            $this->request->bool('stop_on_error')
+            $this->request->bool('stop_on_error'),
         );
     }
 

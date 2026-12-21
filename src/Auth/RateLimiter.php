@@ -95,7 +95,7 @@ final class RateLimiter
     private function prune(array $times): array
     {
         $cutoff = time() - $this->window;
-        return array_values(array_filter(array_map('intval', $times), static fn (int $t): bool => $t > $cutoff));
+        return array_values(array_filter(array_map('intval', $times), static fn(int $t): bool => $t > $cutoff));
     }
 
     /** Unsafe (shared/foreign) directory → limiter disabled (logged), see PrivateDir. */

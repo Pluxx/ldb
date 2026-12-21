@@ -13,7 +13,7 @@ final class AdvisorTest extends TestCase
     /** @return string[] */
     private static function ids(array $hints): array
     {
-        return array_map(static fn (array $h): string => $h['id'], $hints);
+        return array_map(static fn(array $h): string => $h['id'], $hints);
     }
 
     private static function find(array $hints, string $id): ?array
@@ -61,9 +61,9 @@ final class AdvisorTest extends TestCase
         $this->assertNotContains('mysql.max_used', $ids); // covered by conn.near_max
         $this->assertNotContains('uptime_short', $ids);   // 25 h uptime
         // Sorted: critical, warning…, info…
-        $sev = array_map(static fn (array $h): string => $h['severity'], $hints);
+        $sev = array_map(static fn(array $h): string => $h['severity'], $hints);
         $sorted = $sev;
-        usort($sorted, static fn ($a, $b) => ['critical' => 0, 'warning' => 1, 'info' => 2][$a] <=> ['critical' => 0, 'warning' => 1, 'info' => 2][$b]);
+        usort($sorted, static fn($a, $b) => ['critical' => 0, 'warning' => 1, 'info' => 2][$a] <=> ['critical' => 0, 'warning' => 1, 'info' => 2][$b]);
         $this->assertSame($sorted, $sev);
     }
 

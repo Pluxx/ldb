@@ -383,7 +383,7 @@ final class SqlSrvRoutineEditor extends RoutineEditor
         }
         $sql = array_merge(
             ['DROP ' . $otype . ' ' . $this->qualified($oname), $this->createRoutineSql($def)],
-            $this->commentSql($type, $name, $comment, false)
+            $this->commentSql($type, $name, $comment, false),
         );
         return self::plan($sql, [self::WARN_GRANTS_LOST], true);
     }
@@ -503,7 +503,7 @@ final class SqlSrvRoutineEditor extends RoutineEditor
         if (!$events) {
             throw ApiException::badRequest('Choose at least one trigger event');
         }
-        $list = array_values(array_filter(['INSERT', 'UPDATE', 'DELETE'], static fn (string $e): bool => isset($events[$e])));
+        $list = array_values(array_filter(['INSERT', 'UPDATE', 'DELETE'], static fn(string $e): bool => isset($events[$e])));
         return $verb . ' TRIGGER ' . $this->qualified($name) . ' ON ' . $this->qualified($table)
             . "\n" . ($timing === 'FOR' ? 'AFTER' : $timing) . ' ' . implode(', ', $list) . "\nAS\n" . self::body($def['body'] ?? '');
     }

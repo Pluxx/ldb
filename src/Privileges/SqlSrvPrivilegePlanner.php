@@ -86,7 +86,7 @@ final class SqlSrvPrivilegePlanner extends AbstractPrivilegePlanner
         $st = [];
         $lockout = [];
         $cat = $this->catalog();
-        $wl = static fn (string $lvl): array => array_column($cat[$lvl], 'name');
+        $wl = static fn(string $lvl): array => array_column($cat[$lvl], 'name');
 
         $account = $this->section($changes, 'account');
         foreach (array_keys($account) as $k) {
@@ -165,9 +165,9 @@ final class SqlSrvPrivilegePlanner extends AbstractPrivilegePlanner
 
         // permissions
         $levels = [
-            'databases' => ['database', fn (array $e) => '', ['db']],
-            'schemas' => ['schema', fn (array $e) => ' ON SCHEMA::' . $this->ident($this->nameField($e, 'schema'), 'schema name'), ['db', 'schema']],
-            'tables' => ['table', fn (array $e) => ' ON OBJECT::' . $this->objName($e), ['db', 'schema', 'table']],
+            'databases' => ['database', fn(array $e) => '', ['db']],
+            'schemas' => ['schema', fn(array $e) => ' ON SCHEMA::' . $this->ident($this->nameField($e, 'schema'), 'schema name'), ['db', 'schema']],
+            'tables' => ['table', fn(array $e) => ' ON OBJECT::' . $this->objName($e), ['db', 'schema', 'table']],
         ];
         foreach ($levels as $key => [$lvl, $on, $keys]) {
             foreach ($this->entries($changes, $key) as $e) {
@@ -215,7 +215,7 @@ final class SqlSrvPrivilegePlanner extends AbstractPrivilegePlanner
             foreach (['remove' => ['REVOKE', ' FROM '], 'deny' => ['DENY', ' TO '], 'add' => ['GRANT', ' TO ']] as $op => [$verb, $prep]) {
                 foreach (self::COLUMN as $p) {
                     if (!empty($t[$op][$p])) {
-                        $cols = implode(', ', array_map(fn ($c) => $this->ident($c), array_values(array_unique($t[$op][$p]))));
+                        $cols = implode(', ', array_map(fn($c) => $this->ident($c), array_values(array_unique($t[$op][$p]))));
                         $st[] = self::stmt($verb . ' ' . $p . ' (' . $cols . ') ON OBJECT::' . $t['on'] . $prep . $t['user'], $t['db']);
                     }
                 }

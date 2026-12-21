@@ -107,7 +107,7 @@ final class DatabaseController extends AbstractController
         if ($this->isLoginDatabase($name)) {
             throw ApiException::badRequest(
                 'This connection logs in to database "' . $name . '", so it cannot be renamed from this connection. '
-                . 'Log in without a database (or to another one) to rename it.'
+                . 'Log in without a database (or to another one) to rename it.',
             );
         }
     }
@@ -137,9 +137,9 @@ final class DatabaseController extends AbstractController
         return [
             'tables' => $tables,
             'views' => $views,
-            'routines' => !empty($caps['routines']) ? $this->optional(fn () => $db->listRoutines()) : [],
-            'triggers' => !empty($caps['triggers']) ? $this->optional(fn () => $db->listTriggers()) : [],
-            'events' => !empty($caps['events']) ? $this->optional(fn () => $db->listEvents()) : [],
+            'routines' => !empty($caps['routines']) ? $this->optional(fn() => $db->listRoutines()) : [],
+            'triggers' => !empty($caps['triggers']) ? $this->optional(fn() => $db->listTriggers()) : [],
+            'events' => !empty($caps['events']) ? $this->optional(fn() => $db->listEvents()) : [],
         ];
     }
 

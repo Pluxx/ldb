@@ -107,7 +107,7 @@ final class ImportController extends AbstractController
                 $limits[] = $bytes;
             }
         }
-        $positive = array_filter($limits, static fn (int $v): bool => $v > 0);
+        $positive = array_filter($limits, static fn(int $v): bool => $v > 0);
         return $positive ? min($positive) : 0;
     }
 
@@ -123,9 +123,11 @@ final class ImportController extends AbstractController
             case 'G':
                 $n *= 1024;
                 // fall through
+                // no break
             case 'M':
                 $n *= 1024;
                 // fall through
+                // no break
             case 'K':
                 $n *= 1024;
         }

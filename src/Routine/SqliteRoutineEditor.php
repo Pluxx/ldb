@@ -133,13 +133,13 @@ final class SqliteRoutineEditor extends RoutineEditor
         $name = self::name($def['name'] ?? '', 'trigger name', 1000);
         $table = self::name($def['table'] ?? '', 'table', 1000);
         $timing = self::choice($def['timing'] ?? '', ['BEFORE', 'AFTER', 'INSTEAD OF'], 'trigger timing');
-        $events = array_values(array_unique(array_map(static fn ($e): string => self::choice($e, ['INSERT', 'UPDATE', 'DELETE'], 'trigger event'), (array) ($def['events'] ?? []))));
+        $events = array_values(array_unique(array_map(static fn($e): string => self::choice($e, ['INSERT', 'UPDATE', 'DELETE'], 'trigger event'), (array) ($def['events'] ?? []))));
         if (count($events) !== 1) {
             throw ApiException::badRequest('SQLite triggers fire on exactly one event (INSERT, UPDATE or DELETE)');
         }
         $ev = $events[0];
         if ($ev === 'UPDATE' && !empty($def['columns'])) {
-            $ev .= ' OF ' . implode(', ', array_map(static fn ($c): string => self::q(self::name($c, 'column', 1000)), (array) $def['columns']));
+            $ev .= ' OF ' . implode(', ', array_map(static fn($c): string => self::q(self::name($c, 'column', 1000)), (array) $def['columns']));
         }
         $sql = 'CREATE TRIGGER ' . self::q($name) . ' ' . $timing . ' ' . $ev . ' ON ' . self::q($table) . "\nFOR EACH ROW";
         $when = self::optStr($def['when'] ?? null);

@@ -103,7 +103,7 @@ final class SqlSrvDriverTest extends TestCase
             'columns' => [
                 ['name' => 'id', 'type' => 'int', 'auto_increment' => true, 'nullable' => false, 'default_kind' => 'none'],
                 ['name' => 'name', 'type' => 'nvarchar', 'length' => '100', 'nullable' => false,
-                 'default_kind' => 'value', 'default' => "O'Brien", 'comment' => 'Author name'],
+                    'default_kind' => 'value', 'default' => "O'Brien", 'comment' => 'Author name'],
                 ['name' => 'bio', 'type' => 'nvarchar', 'length' => 'max', 'nullable' => true, 'default_kind' => 'none'],
                 ['name' => 'born', 'type' => 'date', 'nullable' => true, 'default_kind' => 'none'],
             ],
@@ -129,7 +129,7 @@ final class SqlSrvDriverTest extends TestCase
             'primary_key' => ['id'],
             'indexes' => [],
             'foreign_keys' => [['name' => 'books_author_fk', 'columns' => ['author_id'], 'ref_table' => 'authors',
-                                'ref_columns' => ['id'], 'on_delete' => 'SET NULL', 'on_update' => null]],
+                'ref_columns' => ['id'], 'on_delete' => 'SET NULL', 'on_update' => null]],
             'options' => [],
         ];
     }
@@ -254,7 +254,7 @@ final class SqlSrvDriverTest extends TestCase
         $sqls = $d->buildAlterTable('books', [
             'add' => [['name' => 'pages', 'type' => 'int', 'nullable' => false, 'default_kind' => 'value', 'default' => '0']],
             'modify' => [['column' => 'title', 'definition' => ['name' => 'book_title', 'type' => 'nvarchar',
-                          'length' => '300', 'nullable' => true, 'default_kind' => 'none', 'comment' => 'Title']]],
+                'length' => '300', 'nullable' => true, 'default_kind' => 'none', 'comment' => 'Title']]],
             'add_index' => [['name' => 'books_pages_idx', 'columns' => ['pages'], 'unique' => false]],
             'options' => ['comment' => 'Books'],
         ]);
@@ -285,7 +285,7 @@ final class SqlSrvDriverTest extends TestCase
         $this->assertSame([], $info['foreign_keys']);
         foreach ($d->buildAlterTable('books', [
             'add_fk' => [['name' => 'books_author_fk2', 'columns' => ['author_id'], 'ref_table' => 'authors',
-                          'ref_columns' => ['id'], 'on_delete' => 'CASCADE', 'on_update' => null]],
+                'ref_columns' => ['id'], 'on_delete' => 'CASCADE', 'on_update' => null]],
         ]) as $s) {
             $d->pdo()->exec($s);
         }

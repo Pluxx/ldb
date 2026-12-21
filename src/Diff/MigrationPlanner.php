@@ -117,9 +117,9 @@ final class MigrationPlanner
 
         return [
             'statements' => $this->out,
-            'sql' => array_map(static fn (array $s): string => $s['sql'], $this->out),
+            'sql' => array_map(static fn(array $s): string => $s['sql'], $this->out),
             'warnings' => $this->warnings,
-            'included' => array_map(static fn (array $c): string => (string) $c['id'], $included),
+            'included' => array_map(static fn(array $c): string => (string) $c['id'], $included),
             'excluded' => $excluded,
         ];
     }
@@ -371,7 +371,7 @@ final class MigrationPlanner
         if ($this->opts['ignore']['column_order'] || !in_array($this->driver, ['mysql', 'sqlite'], true)) {
             return [];
         }
-        $order = array_map(static fn (array $c): string => (string) $c['name'], $this->src->table($table)['columns'] ?? []);
+        $order = array_map(static fn(array $c): string => (string) $c['name'], $this->src->table($table)['columns'] ?? []);
         $isNew = array_flip($added);
         $lastOld = -1;
         foreach ($order as $i => $name) {
@@ -789,7 +789,7 @@ final class MigrationPlanner
             foreach ($collect('column_removed') as $c) {
                 $spec['drop'][] = (string) $c['object'];
             }
-            $added = array_map(static fn (array $c): string => (string) $c['object'], $collect('column_added'));
+            $added = array_map(static fn(array $c): string => (string) $c['object'], $collect('column_added'));
             $moved = [];
             $changed = $collect('column_changed');
             foreach ($changed as $c) {
@@ -823,7 +823,7 @@ final class MigrationPlanner
             }
             if ($modifyMoving) {
                 // in source column order, so every AFTER refers to a column already in place
-                $order = array_map(static fn (array $c): string => (string) $c['name'], $this->src->table($table)['columns']);
+                $order = array_map(static fn(array $c): string => (string) $c['name'], $this->src->table($table)['columns']);
                 $sorted = [];
                 foreach ($order as $n) {
                     if (isset($modifyMoving[$n])) {
@@ -836,7 +836,7 @@ final class MigrationPlanner
                 $spec['modify'] = $modifyFirst;
             }
             if ($added) {
-                $order = array_map(static fn (array $c): string => (string) $c['name'], $this->src->table($table)['columns']);
+                $order = array_map(static fn(array $c): string => (string) $c['name'], $this->src->table($table)['columns']);
                 foreach ($order as $n) {
                     if (in_array($n, $added, true)) {
                         $col = $this->src->column($table, $n);

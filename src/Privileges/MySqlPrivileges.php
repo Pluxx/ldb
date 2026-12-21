@@ -31,7 +31,7 @@ final class MySqlPrivileges extends PrivilegeManager
         $st = $this->db->pdo()->prepare($sql);
         $st->execute($params);
         $rows = $st->fetchAll(PDO::FETCH_ASSOC);
-        return array_map(static fn ($r) => array_change_key_case($r, CASE_LOWER), $rows);
+        return array_map(static fn($r) => array_change_key_case($r, CASE_LOWER), $rows);
     }
 
     public function planner(): AbstractPrivilegePlanner
@@ -110,7 +110,7 @@ final class MySqlPrivileges extends PrivilegeManager
                         "SELECT JSON_VALUE(Priv, '$.account_locked') AS l, JSON_VALUE(Priv, '$.password_lifetime') AS pl,
                                 JSON_VALUE(Priv, '$.password_last_changed') AS plc
                          FROM mysql.global_priv WHERE User = ? AND Host = ?",
-                        [$user, $host]
+                        [$user, $host],
                     );
                     if ($gp) {
                         $account['locked'] = in_array((string) $gp[0]['l'], ['true', '1'], true);
@@ -226,7 +226,7 @@ final class MySqlPrivileges extends PrivilegeManager
                     $tables[$k]['privileges'][] = 'GRANT OPTION';
                 }
             } elseif ($level === 'routine') {
-                $routineNames = array_values(array_filter(array_map(fn ($x) => AbstractPrivilegePlanner::canon($x['name']), $g['privileges']), fn ($x) => $x !== 'USAGE'));
+                $routineNames = array_values(array_filter(array_map(fn($x) => AbstractPrivilegePlanner::canon($x['name']), $g['privileges']), fn($x) => $x !== 'USAGE'));
                 $state['routines'][] = ['db' => $on['db'], 'name' => $on['name'], 'kind' => $on['routine_type'], 'privileges' => $routineNames];
             }
         }
@@ -302,7 +302,7 @@ final class MySqlPrivileges extends PrivilegeManager
                     "SELECT DISTINCT User AS u, Host AS h FROM mysql.user u
                      WHERE (account_locked = 'Y' AND authentication_string = '')
                         OR EXISTS (SELECT 1 FROM mysql.role_edges e WHERE e.FROM_USER = u.User AND e.FROM_HOST = u.Host)
-                     ORDER BY User, Host"
+                     ORDER BY User, Host",
                 ) as $r) {
                     if (!($r['u'] === $user && $r['h'] === $host)) {
                         $out[] = ['name' => $r['u'], 'host' => $r['h']];
@@ -327,7 +327,7 @@ final class MySqlPrivileges extends PrivilegeManager
             $out = [];
             foreach ($this->rows(
                 'SELECT DEFAULT_ROLE_USER AS u, DEFAULT_ROLE_HOST AS h FROM mysql.default_roles WHERE USER = ? AND HOST = ? ORDER BY 1, 2',
-                [$user, $host]
+                [$user, $host],
             ) as $r) {
                 $out[] = ['name' => $r['u'], 'host' => $r['h']];
             }
@@ -342,13 +342,13 @@ final class MySqlPrivileges extends PrivilegeManager
         $tables = [];
         foreach ($this->rows(
             'SELECT TABLE_NAME AS name, TABLE_TYPE AS type FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME',
-            [$db]
+            [$db],
         ) as $r) {
             $tables[$r['name']] = ['name' => $r['name'], 'schema' => null, 'kind' => stripos((string) $r['type'], 'VIEW') !== false ? 'view' : 'table', 'columns' => []];
         }
         foreach ($this->rows(
             'SELECT TABLE_NAME AS t, COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION',
-            [$db]
+            [$db],
         ) as $r) {
             if (isset($tables[$r['t']])) {
                 $tables[$r['t']]['columns'][] = $r['c'];

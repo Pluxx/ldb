@@ -107,7 +107,7 @@ final class TwoFactorLoginTest extends TestCase
     private function enroll(Config $config): array
     {
         $secret = Totp::generateSecret();
-        $tf = new TwoFactor($config, null, static fn (): int => time() - 30);
+        $tf = new TwoFactor($config, null, static fn(): int => time() - 30);
         $codes = $tf->enroll($this->identity(), $secret, Totp::code($secret, time() - 30), 'test');
         $this->assertIsArray($codes);
         return [$secret, $codes];

@@ -166,7 +166,7 @@ class PgSqlDriver extends AbstractPdoDriver
         $row = $this->fetchOne(
             'SELECT c.oid, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
              WHERE n.nspname = ? AND c.relname = ?',
-            [$this->schemaName(), $table]
+            [$this->schemaName(), $table],
         );
         if ($row === null) {
             throw ApiException::notFound('Table "' . $table . '" not found in schema "' . $this->schemaName() . '"');
@@ -233,7 +233,7 @@ class PgSqlDriver extends AbstractPdoDriver
         $row = $this->fetchOne(
             "SELECT current_setting('server_version') AS version, version() AS full_version, current_user AS usr,
                     current_setting('server_encoding') AS enc,
-                    EXTRACT(EPOCH FROM (now() - pg_postmaster_start_time()))::bigint AS uptime"
+                    EXTRACT(EPOCH FROM (now() - pg_postmaster_start_time()))::bigint AS uptime",
         ) ?? [];
         $host = isset($this->params['host']) && $this->params['host'] !== '' ? (string) $this->params['host'] : 'localhost';
         return [
@@ -255,13 +255,13 @@ class PgSqlDriver extends AbstractPdoDriver
                     CASE WHEN has_database_privilege(d.datname, 'CONNECT') THEN pg_database_size(d.oid) END AS size
              FROM pg_database d
              WHERE NOT d.datistemplate
-             ORDER BY d.datname"
+             ORDER BY d.datname",
         );
         // Table counts are only visible for the database we are connected to.
         $current = (int) $this->fetchValue(
             "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
              WHERE c.relkind IN ('r','p','v','m','f') AND NOT c.relispartition
-               AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'"
+               AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'",
         );
         $out = [];
         foreach ($rows as $r) {
@@ -282,7 +282,7 @@ class PgSqlDriver extends AbstractPdoDriver
             // Accept either an OS locale ("en_US.utf8") or a libc collation name from pg_collation.
             $locale = $this->fetchValue(
                 "SELECT collcollate FROM pg_collation WHERE collname = ? AND collprovider = 'c' LIMIT 1",
-                [$collation]
+                [$collation],
             );
             $locale = $locale !== null && $locale !== '' ? (string) $locale : $collation;
             $sql .= ' LC_COLLATE ' . $this->quoteLiteral($locale) . ' LC_CTYPE ' . $this->quoteLiteral($locale);
@@ -313,7 +313,7 @@ class PgSqlDriver extends AbstractPdoDriver
                     CASE WHEN has_database_privilege(d.datname, 'CONNECT') THEN pg_database_size(d.oid) END AS size
              FROM pg_database d LEFT JOIN pg_tablespace t ON t.oid = d.dattablespace
              WHERE d.datname = ?",
-            [$name]
+            [$name],
         );
         if ($row === null) {
             throw $this->notFound('Database ' . $name);
@@ -335,7 +335,7 @@ class PgSqlDriver extends AbstractPdoDriver
             $tables = (int) $this->fetchValue(
                 "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                  WHERE c.relkind IN ('r','p') AND NOT c.relispartition
-                   AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'"
+                   AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'",
             );
         }
         return [
@@ -480,7 +480,7 @@ class PgSqlDriver extends AbstractPdoDriver
                 'in_use',
                 409,
                 $e->getSql(),
-                $prev
+                $prev,
             );
         }
         return $e;
@@ -491,7 +491,7 @@ class PgSqlDriver extends AbstractPdoDriver
         $rows = $this->fetchAll(
             "SELECT nspname FROM pg_namespace
              WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema'
-             ORDER BY nspname = 'public' DESC, nspname"
+             ORDER BY nspname = 'public' DESC, nspname",
         );
         return array_map(static function (array $r): string {
             return (string) $r['nspname'];
@@ -514,7 +514,7 @@ class PgSqlDriver extends AbstractPdoDriver
              LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
              WHERE n.nspname = ? AND c.relkind IN ('r','p','v','m','f') AND NOT c.relispartition
              ORDER BY c.relname",
-            [$this->schemaName()]
+            [$this->schemaName()],
         );
         $kinds = ['p' => 'partitioned', 'm' => 'materialized view', 'f' => 'foreign table'];
         $out = [];
@@ -554,7 +554,7 @@ class PgSqlDriver extends AbstractPdoDriver
                AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
                                AND d.objid = p.oid AND d.deptype = 'e')
              ORDER BY p.proname, 3",
-            [$this->schemaName()]
+            [$this->schemaName()],
         );
         $out = [];
         foreach ($rows as $r) {
@@ -583,7 +583,7 @@ class PgSqlDriver extends AbstractPdoDriver
              JOIN pg_namespace n ON n.oid = c.relnamespace
              WHERE n.nspname = ? AND NOT t.tgisinternal
              ORDER BY c.relname, t.tgname',
-            [$this->schemaName()]
+            [$this->schemaName()],
         );
         $out = [];
         foreach ($rows as $r) {
@@ -648,7 +648,7 @@ class PgSqlDriver extends AbstractPdoDriver
              LEFT JOIN pg_collation co ON co.oid = a.attcollation
              WHERE a.attrelid = ? AND a.attnum > 0 AND NOT a.attisdropped
              ORDER BY a.attnum",
-            [$oid]
+            [$oid],
         );
     }
 
@@ -707,7 +707,7 @@ class PgSqlDriver extends AbstractPdoDriver
              JOIN pg_am am ON am.oid = i.relam
              WHERE ix.indrelid = ?
              ORDER BY ix.indisprimary DESC, i.relname",
-            [$oid]
+            [$oid],
         );
         $indexes = [];
         $pkCols = [];
@@ -818,7 +818,7 @@ class PgSqlDriver extends AbstractPdoDriver
         foreach ($this->fetchAll(
             'SELECT tgname, tgtype, pg_get_triggerdef(oid, true) AS def FROM pg_trigger
              WHERE tgrelid = ? AND NOT tgisinternal ORDER BY tgname',
-            [$oid]
+            [$oid],
         ) as $r) {
             $t = $this->pgDecodeTrigger((int) $r['tgtype']);
             $triggers[] = ['name' => $r['tgname'], 'timing' => $t['timing'], 'event' => $t['event'], 'statement' => $r['def']];
@@ -828,7 +828,7 @@ class PgSqlDriver extends AbstractPdoDriver
             "SELECT obj_description(c.oid, 'pg_class') AS comment,
                     CASE WHEN c.reltuples >= 0 THEN c.reltuples::bigint END AS rows
              FROM pg_class c WHERE c.oid = ?",
-            [$oid]
+            [$oid],
         ) ?? [];
         $autoValue = null;
         if ($autoInc !== null) {
@@ -940,7 +940,7 @@ class PgSqlDriver extends AbstractPdoDriver
             "SELECT conname, pg_get_constraintdef(oid, true) AS def FROM pg_constraint
              WHERE conrelid = ? AND contype IN ('p','u','c','x','f')
              ORDER BY CASE contype WHEN 'p' THEN 0 WHEN 'u' THEN 1 WHEN 'c' THEN 2 WHEN 'x' THEN 3 ELSE 4 END, conname",
-            [$oid]
+            [$oid],
         ) as $con) {
             $lines[] = '    CONSTRAINT ' . $this->quoteIdentifier($con['conname']) . ' ' . $con['def'];
         }
@@ -956,7 +956,7 @@ class PgSqlDriver extends AbstractPdoDriver
             'SELECT pg_get_indexdef(ix.indexrelid) AS def FROM pg_index ix
              WHERE ix.indrelid = ? AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = ix.indexrelid AND c.conrelid = ix.indrelid)
              ORDER BY ix.indexrelid',
-            [$oid]
+            [$oid],
         ) as $ix) {
             $out[] = $ix['def'] . ';';
         }
@@ -1003,7 +1003,7 @@ class PgSqlDriver extends AbstractPdoDriver
                 return (int) $r['oid'];
             }, $this->fetchAll(
                 'SELECT p.oid FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = ? AND p.proname = ? ORDER BY p.oid',
-                [$this->schemaName(), $name]
+                [$this->schemaName(), $name],
             ));
         }
         if (!$oids) {
@@ -1033,7 +1033,7 @@ class PgSqlDriver extends AbstractPdoDriver
             'SELECT pg_get_triggerdef(t.oid, true) AS def FROM pg_trigger t
              JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
              WHERE n.nspname = ? AND t.tgname = ? AND NOT t.tgisinternal ORDER BY c.relname',
-            [$this->schemaName(), $name]
+            [$this->schemaName(), $name],
         );
         if (!$rows) {
             throw ApiException::notFound('Trigger "' . $name . '" not found');
@@ -1060,7 +1060,7 @@ class PgSqlDriver extends AbstractPdoDriver
         $lower = strtolower(preg_replace('/\s+/', ' ', $type));
         if ($forAlter) {
             $map = ['serial' => 'integer', 'serial4' => 'integer', 'bigserial' => 'bigint', 'serial8' => 'bigint',
-                    'smallserial' => 'smallint', 'serial2' => 'smallint'];
+                'smallserial' => 'smallint', 'serial2' => 'smallint'];
             if (isset($map[$lower])) {
                 $type = $map[$lower];
                 $lower = $type;
@@ -1244,7 +1244,7 @@ class PgSqlDriver extends AbstractPdoDriver
             $name = (string) $name;
             $isConstraint = $this->fetchValue(
                 'SELECT 1 FROM pg_constraint WHERE conrelid = ? AND conname = ?',
-                [$this->pgRelation($table)['oid'], $name]
+                [$this->pgRelation($table)['oid'], $name],
             );
             if ($name === 'PRIMARY' && !$isConstraint) {
                 foreach ($info['indexes'] as $ix) {
@@ -1454,7 +1454,7 @@ class PgSqlDriver extends AbstractPdoDriver
                         $qc = $this->quoteIdentifier($c['name']);
                         $this->fetchValue(
                             'SELECT setval(pg_get_serial_sequence(?, ?), COALESCE(MAX(' . $qc . '), 0) + 1, false) FROM ' . $dst,
-                            [$dst, $c['name']]
+                            [$dst, $c['name']],
                         );
                     }
                 }
@@ -1562,7 +1562,7 @@ class PgSqlDriver extends AbstractPdoDriver
         $est = $this->fetchValue(
             "SELECT c.reltuples::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
              WHERE n.nspname = ? AND c.relname = ? AND c.relkind IN ('r','p','m')",
-            [$this->schemaName(), $table]
+            [$this->schemaName(), $table],
         );
         return ($est !== null && (int) $est > 500000) ? (int) $est : null;
     }
@@ -1652,7 +1652,7 @@ class PgSqlDriver extends AbstractPdoDriver
                     current_setting('max_connections') AS max_connections,
                     pg_database_size(current_database()) AS database_size,
                     (SELECT sum(xact_commit) FROM pg_stat_database) AS total_commits,
-                    (SELECT sum(xact_rollback) FROM pg_stat_database) AS total_rollbacks"
+                    (SELECT sum(xact_rollback) FROM pg_stat_database) AS total_rollbacks",
         ) ?? [];
         foreach ($srv as $k => $v) {
             $out[] = ['name' => $k, 'value' => $v === null ? null : (string) $v];
@@ -1681,7 +1681,7 @@ class PgSqlDriver extends AbstractPdoDriver
                     $backend, state, wait_event_type, wait_event,
                     date_trunc('second', now() - query_start)::text AS duration,
                     backend_start::text AS started, query
-             FROM pg_stat_activity ORDER BY pid"
+             FROM pg_stat_activity ORDER BY pid",
         );
         $columns = [];
         for ($i = 0; $i < $st->columnCount(); $i++) {
@@ -1735,7 +1735,7 @@ class PgSqlDriver extends AbstractPdoDriver
                      WHERE m.member = r.oid) AS member_of
              FROM pg_roles r
              WHERE r.rolname NOT LIKE 'pg\\_%'
-             ORDER BY r.rolname"
+             ORDER BY r.rolname",
         );
         $out = [];
         foreach ($rows as $r) {
@@ -1783,7 +1783,7 @@ class PgSqlDriver extends AbstractPdoDriver
         foreach ($this->fetchAll(
             'SELECT g.rolname, m.admin_option FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
              JOIN pg_roles u ON u.oid = m.member WHERE u.rolname = ? ORDER BY g.rolname',
-            [$user]
+            [$user],
         ) as $m) {
             $out[] = 'GRANT ' . $this->quoteIdentifier($m['rolname']) . ' TO ' . $qu . ($m['admin_option'] ? ' WITH ADMIN OPTION' : '') . ';';
         }
@@ -1808,28 +1808,28 @@ class PgSqlDriver extends AbstractPdoDriver
             'SELECT quote_ident(d.datname) AS obj, a.privilege_type, a.is_grantable
              FROM pg_database d, aclexplode(d.datacl) a, pg_roles r
              WHERE r.rolname = ? AND a.grantee = r.oid AND d.datacl IS NOT NULL ORDER BY d.datname',
-            [$user]
+            [$user],
         ), 'DATABASE '));
         $out = array_merge($out, $grouped($this->fetchAll(
             "SELECT quote_ident(n.nspname) AS obj, a.privilege_type, a.is_grantable
              FROM pg_namespace n, aclexplode(n.nspacl) a, pg_roles r
              WHERE r.rolname = ? AND a.grantee = r.oid AND n.nspacl IS NOT NULL
                AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema' ORDER BY n.nspname",
-            [$user]
+            [$user],
         ), 'SCHEMA '));
         $out = array_merge($out, $grouped($this->fetchAll(
             "SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname) AS obj, a.privilege_type, a.is_grantable
              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a, pg_roles r
              WHERE r.rolname = ? AND a.grantee = r.oid AND c.relacl IS NOT NULL AND c.relkind IN ('r','p','v','m','f')
                AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema' ORDER BY 1",
-            [$user]
+            [$user],
         ), 'TABLE '));
         $out = array_merge($out, $grouped($this->fetchAll(
             "SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname) AS obj, a.privilege_type, a.is_grantable
              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a, pg_roles r
              WHERE r.rolname = ? AND a.grantee = r.oid AND c.relacl IS NOT NULL AND c.relkind = 'S'
                AND n.nspname NOT LIKE 'pg\\_%' ORDER BY 1",
-            [$user]
+            [$user],
         ), 'SEQUENCE '));
         return $out;
     }
@@ -1879,7 +1879,7 @@ class PgSqlDriver extends AbstractPdoDriver
             "SELECT collname AS name, pg_encoding_to_char(collencoding) AS charset, collcollate
              FROM pg_collation
              WHERE collencoding = -1 OR collencoding = pg_char_to_encoding(current_setting('server_encoding'))
-             ORDER BY collname"
+             ORDER BY collname",
         );
         $out = [];
         foreach ($rows as $r) {
@@ -1897,7 +1897,7 @@ class PgSqlDriver extends AbstractPdoDriver
         $server = (string) $this->fetchValue("SELECT current_setting('server_encoding')");
         $rows = $this->fetchAll(
             "SELECT DISTINCT pg_encoding_to_char(i) AS name FROM generate_series(0, 64) AS s(i)
-             WHERE pg_encoding_to_char(i) <> '' ORDER BY 1"
+             WHERE pg_encoding_to_char(i) <> '' ORDER BY 1",
         );
         $out = [];
         foreach ($rows as $r) {
@@ -1919,10 +1919,10 @@ class PgSqlDriver extends AbstractPdoDriver
     {
         $types = [
             'Numeric' => ['smallint', 'integer', 'bigint', 'numeric', 'real', 'double precision',
-                          'smallserial', 'serial', 'bigserial', 'money'],
+                'smallserial', 'serial', 'bigserial', 'money'],
             'String' => ['character varying', 'character', 'text', 'citext'],
             'Date/Time' => ['date', 'time without time zone', 'time with time zone', 'timestamp without time zone',
-                            'timestamp with time zone', 'interval'],
+                'timestamp with time zone', 'interval'],
             'Boolean' => ['boolean'],
             'Binary' => ['bytea', 'bit', 'bit varying'],
             'JSON' => ['json', 'jsonb', 'jsonpath'],
@@ -1932,7 +1932,7 @@ class PgSqlDriver extends AbstractPdoDriver
             'Range' => ['int4range', 'int8range', 'numrange', 'tsrange', 'tstzrange', 'daterange'],
             'Text search' => ['tsvector', 'tsquery'],
             'Array' => ['integer[]', 'bigint[]', 'text[]', 'character varying[]', 'numeric[]', 'boolean[]',
-                        'uuid[]', 'jsonb[]', 'timestamp with time zone[]'],
+                'uuid[]', 'jsonb[]', 'timestamp with time zone[]'],
             'Other' => ['xml', 'oid', 'pg_lsn', 'txid_snapshot'],
         ];
         try {
@@ -1943,7 +1943,7 @@ class PgSqlDriver extends AbstractPdoDriver
                    AND (t.typtype IN ('e', 'd', 'r') OR (t.typtype = 'c' AND c.relkind = 'c'))
                    AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_type'::regclass
                                    AND d.objid = t.oid AND d.deptype = 'e')
-                 ORDER BY 1"
+                 ORDER BY 1",
             );
             $names = array_values(array_unique(array_map(static function (array $r): string {
                 return (string) $r['name'];

@@ -32,7 +32,7 @@ trait SchemaDiffAssertions
         $s = (new SchemaReader($src))->read();
         $t = (new SchemaReader($tgt))->read();
         $changes = (new SchemaComparer())->compare($s, $t, $options);
-        $ids = array_map(static fn (array $c): string => $c['id'], $changes);
+        $ids = array_map(static fn(array $c): string => $c['id'], $changes);
         foreach ($expectIds as $id) {
             $this->assertContains($id, $ids, "expected change $id; got:\n" . implode("\n", $ids));
         }
@@ -49,7 +49,7 @@ trait SchemaDiffAssertions
         }
 
         $after = $this->diff($src, $tgt, $options);
-        $left = array_map(static fn (array $c): string => $c['id'], $after);
+        $left = array_map(static fn(array $c): string => $c['id'], $after);
         sort($left);
         $want = array_values($exclude);
         sort($want);

@@ -43,30 +43,30 @@ final class PgSqlPrivilegePlannerTest extends TestCase
     {
         $this->assertSame(
             ["ALTER ROLE \"x\" WITH VALID UNTIL 'infinity'"],
-            $this->sql($this->pg(), 'x', ['attributes' => ['valid_until' => null]])
+            $this->sql($this->pg(), 'x', ['attributes' => ['valid_until' => null]]),
         );
         $this->assertSame(
             ["ALTER ROLE \"x\" WITH VALID UNTIL '2030-05-06 07:08:09+02'"],
-            $this->sql($this->pg(), 'x', ['attributes' => ['valid_until' => '2030-05-06 07:08:09+02']])
+            $this->sql($this->pg(), 'x', ['attributes' => ['valid_until' => '2030-05-06 07:08:09+02']]),
         );
     }
 
     public function testInvalidValidUntilRejected(): void
     {
         foreach (["2030'; DROP", 'tomorrow', '2030-01-01; --', "2030-01-01'"] as $bad) {
-            $this->assertBadRequest(fn () => $this->sql($this->pg(), 'x', ['attributes' => ['valid_until' => $bad]]));
+            $this->assertBadRequest(fn() => $this->sql($this->pg(), 'x', ['attributes' => ['valid_until' => $bad]]));
         }
     }
 
     public function testAttributeValidation(): void
     {
-        $this->assertBadRequest(fn () => $this->sql($this->pg(), 'x', ['attributes' => ['superuser' => 'yes']]));
-        $this->assertBadRequest(fn () => $this->sql($this->pg(), 'x', ['attributes' => ['password' => 'x']]));
-        $this->assertBadRequest(fn () => $this->sql($this->pg(), 'x', ['attributes' => ['connection_limit' => -5]]));
-        $this->assertBadRequest(fn () => $this->sql($this->pg(), 'x', ['nope' => 1]));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(), 'x', ['attributes' => ['superuser' => 'yes']]));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(), 'x', ['attributes' => ['password' => 'x']]));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(), 'x', ['attributes' => ['connection_limit' => -5]]));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(), 'x', ['nope' => 1]));
         $this->assertSame(
             ['ALTER ROLE "x" WITH CONNECTION LIMIT -1'],
-            $this->sql($this->pg(), 'x', ['attributes' => ['connection_limit' => '-1']])
+            $this->sql($this->pg(), 'x', ['attributes' => ['connection_limit' => '-1']]),
         );
     }
 
@@ -75,7 +75,7 @@ final class PgSqlPrivilegePlannerTest extends TestCase
         $cur = ['account' => ['attributes' => ['superuser' => false, 'createdb' => false, 'connection_limit' => -1]]];
         $this->assertSame(
             ['ALTER ROLE "x" WITH CREATEDB'],
-            $this->sql($this->pg(), 'x', ['attributes' => ['superuser' => false, 'createdb' => true, 'connection_limit' => -1]], $cur)
+            $this->sql($this->pg(), 'x', ['attributes' => ['superuser' => false, 'createdb' => true, 'connection_limit' => -1]], $cur),
         );
     }
 
@@ -89,11 +89,11 @@ final class PgSqlPrivilegePlannerTest extends TestCase
     {
         $this->assertSame(
             ['REVOKE "old" FROM "x"', 'GRANT "a", "b" TO "x"'],
-            $this->sql($this->pg(), 'x', ['roles' => ['add' => ['a', 'b'], 'remove' => ['old']]])
+            $this->sql($this->pg(), 'x', ['roles' => ['add' => ['a', 'b'], 'remove' => ['old']]]),
         );
-        $this->assertBadRequest(fn () => $this->sql($this->pg(), 'x', ['roles' => ['add' => ['x']]]));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(), 'x', ['roles' => ['add' => ['x']]]));
         $cur = ['roles' => ['available' => [['name' => 'a']], 'granted' => []]];
-        $this->assertBadRequest(fn () => $this->sql($this->pg(), 'x', ['roles' => ['add' => ['ghost']]], $cur));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(), 'x', ['roles' => ['add' => ['ghost']]], $cur));
         $this->assertSame(['GRANT "a" TO "x"'], $this->sql($this->pg(), 'x', ['roles' => ['add' => ['a']]], $cur));
     }
 
@@ -101,13 +101,13 @@ final class PgSqlPrivilegePlannerTest extends TestCase
     {
         $this->assertSame(
             ['GRANT CONNECT, TEMPORARY ON DATABASE "d" TO "x"'],
-            $this->sql($this->pg(), 'x', ['databases' => [['db' => 'd', 'add' => ['CONNECT', 'TEMP']]]])
+            $this->sql($this->pg(), 'x', ['databases' => [['db' => 'd', 'add' => ['CONNECT', 'TEMP']]]]),
         );
         $this->assertSame(
             ['REVOKE CREATE ON DATABASE "d" FROM "x"'],
-            $this->sql($this->pg(), 'x', ['databases' => [['db' => 'd', 'remove' => ['create']]]])
+            $this->sql($this->pg(), 'x', ['databases' => [['db' => 'd', 'remove' => ['create']]]]),
         );
-        $this->assertBadRequest(fn () => $this->sql($this->pg(), 'x', ['databases' => [['db' => 'd', 'add' => ['SELECT']]]]));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(), 'x', ['databases' => [['db' => 'd', 'add' => ['SELECT']]]]));
     }
 
     public function testDatabaseStatementsHaveNoDbContext(): void
@@ -144,33 +144,33 @@ final class PgSqlPrivilegePlannerTest extends TestCase
 
     public function testSequenceRejectsTablePrivileges(): void
     {
-        $this->assertBadRequest(fn () => $this->sql($this->pg(), 'x', ['tables' => [['db' => 'd', 'table' => 's', 'kind' => 'sequence', 'add' => ['DELETE']]]]));
-        $this->assertBadRequest(fn () => $this->sql($this->pg(), 'x', ['tables' => [['db' => 'd', 'table' => 't', 'add' => ['USAGE']]]]));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(), 'x', ['tables' => [['db' => 'd', 'table' => 's', 'kind' => 'sequence', 'add' => ['DELETE']]]]));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(), 'x', ['tables' => [['db' => 'd', 'table' => 't', 'add' => ['USAGE']]]]));
     }
 
     public function testMaintainOnlyOnPg17(): void
     {
         $changes = ['tables' => [['db' => 'd', 'table' => 't', 'add' => ['MAINTAIN']]]];
         $this->assertSame(['GRANT MAINTAIN ON TABLE "public"."t" TO "x"'], $this->sql($this->pg(170000), 'x', $changes));
-        $this->assertBadRequest(fn () => $this->sql($this->pg(160004), 'x', $changes));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(160004), 'x', $changes));
     }
 
     public function testIdentifierQuotingAndLimits(): void
     {
         $this->assertSame(
             ['GRANT "a" TO "we""ird"'],
-            $this->sql($this->pg(), 'we"ird', ['roles' => ['add' => ['a']]])
+            $this->sql($this->pg(), 'we"ird', ['roles' => ['add' => ['a']]]),
         );
         $this->assertSame(
             ['GRANT SELECT ON TABLE "public"."t""q" TO "x"'],
-            $this->sql($this->pg(), 'x', ['tables' => [['db' => 'd', 'table' => 't"q', 'add' => ['SELECT']]]])
+            $this->sql($this->pg(), 'x', ['tables' => [['db' => 'd', 'table' => 't"q', 'add' => ['SELECT']]]]),
         );
         // exactly 63 bytes is fine, 64 is not; the limit counts bytes, not characters
         $this->assertCount(1, $this->sql($this->pg(), str_repeat('a', 63), ['account' => ['lock' => true]]));
-        $this->assertBadRequest(fn () => $this->sql($this->pg(), str_repeat('a', 64), ['account' => ['lock' => true]]));
-        $this->assertBadRequest(fn () => $this->sql($this->pg(), str_repeat('é', 32), ['account' => ['lock' => true]]));
-        $this->assertBadRequest(fn () => $this->sql($this->pg(), "a\0b", ['account' => ['lock' => true]]));
-        $this->assertBadRequest(fn () => $this->sql($this->pg(), 'x', ['databases' => [['db' => str_repeat('d', 64), 'add' => ['CONNECT']]]]));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(), str_repeat('a', 64), ['account' => ['lock' => true]]));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(), str_repeat('é', 32), ['account' => ['lock' => true]]));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(), "a\0b", ['account' => ['lock' => true]]));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(), 'x', ['databases' => [['db' => str_repeat('d', 64), 'add' => ['CONNECT']]]]));
     }
 
     public function testUnicodeRoleName(): void
@@ -180,7 +180,7 @@ final class PgSqlPrivilegePlannerTest extends TestCase
 
     public function testSamePrivInAddAndRemoveRejected(): void
     {
-        $this->assertBadRequest(fn () => $this->sql($this->pg(), 'x', ['tables' => [['db' => 'd', 'table' => 't', 'add' => ['SELECT'], 'remove' => ['SELECT']]]]));
+        $this->assertBadRequest(fn() => $this->sql($this->pg(), 'x', ['tables' => [['db' => 'd', 'table' => 't', 'add' => ['SELECT'], 'remove' => ['SELECT']]]]));
     }
 
     public function testNoOpFiltering(): void
@@ -217,7 +217,7 @@ final class PgSqlPrivilegePlannerTest extends TestCase
         $cur = ['self' => true];
         $this->assertSame(
             ['revoke_connect'],
-            $p->plan('me', null, ['databases' => [['db' => 'd', 'remove' => ['CONNECT']]]], $cur)['self_lockout']
+            $p->plan('me', null, ['databases' => [['db' => 'd', 'remove' => ['CONNECT']]]], $cur)['self_lockout'],
         );
         $plan = $p->plan('me', null, ['rename' => ['user' => 'you']], $cur);
         $this->assertSame(['rename_self'], $plan['self_lockout']);

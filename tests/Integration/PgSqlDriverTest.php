@@ -84,7 +84,7 @@ final class PgSqlDriverTest extends TestCase
             'columns' => [
                 ['name' => 'id', 'type' => 'integer', 'auto_increment' => true, 'nullable' => false, 'default_kind' => 'none'],
                 ['name' => 'name', 'type' => 'character varying', 'length' => '100', 'nullable' => false,
-                 'default_kind' => 'value', 'default' => "O'Brien", 'comment' => 'Author name'],
+                    'default_kind' => 'value', 'default' => "O'Brien", 'comment' => 'Author name'],
                 ['name' => 'tags', 'type' => 'text[]', 'nullable' => true, 'default_kind' => 'none'],
                 ['name' => 'meta', 'type' => 'jsonb', 'nullable' => true, 'default_kind' => 'none'],
             ],
@@ -110,7 +110,7 @@ final class PgSqlDriverTest extends TestCase
             'primary_key' => ['id'],
             'indexes' => [],
             'foreign_keys' => [['name' => 'books_author_fk', 'columns' => ['author_id'], 'ref_table' => 'authors',
-                                'ref_columns' => ['id'], 'on_delete' => 'SET NULL', 'on_update' => null]],
+                'ref_columns' => ['id'], 'on_delete' => 'SET NULL', 'on_update' => null]],
             'options' => [],
         ];
     }
@@ -220,7 +220,7 @@ final class PgSqlDriverTest extends TestCase
         $sqls = $d->buildAlterTable('books', [
             'add' => [['name' => 'pages', 'type' => 'integer', 'nullable' => false, 'default_kind' => 'value', 'default' => '0']],
             'modify' => [['column' => 'title', 'definition' => ['name' => 'book_title', 'type' => 'character varying',
-                          'length' => '200', 'nullable' => true, 'default_kind' => 'none', 'comment' => 'Title']]],
+                'length' => '200', 'nullable' => true, 'default_kind' => 'none', 'comment' => 'Title']]],
             'add_index' => [['name' => 'books_pages_idx', 'columns' => ['pages'], 'unique' => false]],
             'options' => ['comment' => 'Books'],
         ]);

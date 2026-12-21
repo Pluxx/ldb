@@ -109,15 +109,16 @@ class SqlSrvDriver extends AbstractPdoDriver
             }
         } else {
             $options[PDO::ATTR_TIMEOUT] = $this->connectTimeout();
-            if (defined('PDO::DBLIB_ATTR_STRINGIFY_UNIQUEIDENTIFIER')) {
-                $options[constant('PDO::DBLIB_ATTR_STRINGIFY_UNIQUEIDENTIFIER')] = true;
+            $stringify = PdoAttr::get('Dblib', 'ATTR_STRINGIFY_UNIQUEIDENTIFIER');
+            if ($stringify !== null) {
+                $options[$stringify] = true;
             }
         }
         $this->pdo = new PDO(
             $this->buildDsn($params),
             isset($params['user']) ? (string) $params['user'] : null,
             isset($params['password']) ? (string) $params['password'] : null,
-            $options
+            $options,
         );
         $this->afterConnect($params);
     }
@@ -258,7 +259,7 @@ class SqlSrvDriver extends AbstractPdoDriver
             "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)) AS version,
                     CAST(SERVERPROPERTY('Edition') AS nvarchar(128)) AS edition,
                     @@VERSION AS full_version, SUSER_SNAME() AS usr,
-                    CAST(SERVERPROPERTY('Collation') AS nvarchar(128)) AS collation"
+                    CAST(SERVERPROPERTY('Collation') AS nvarchar(128)) AS collation",
         ) ?? [];
         $uptime = null;
         try {
@@ -284,7 +285,7 @@ class SqlSrvDriver extends AbstractPdoDriver
     {
         $rows = $this->fetchAll(
             'SELECT d.name, d.collation_name AS collation, d.database_id
-             FROM sys.databases d WHERE HAS_DBACCESS(d.name) = 1 ORDER BY d.name'
+             FROM sys.databases d WHERE HAS_DBACCESS(d.name) = 1 ORDER BY d.name',
         );
         $sizes = [];
         try {
@@ -333,7 +334,7 @@ class SqlSrvDriver extends AbstractPdoDriver
                     d.compatibility_level, d.state_desc AS state, d.user_access_desc AS user_access,
                     d.is_read_only, CONVERT(varchar(19), d.create_date, 126) AS created, d.database_id
              FROM sys.databases d WHERE d.name = ?',
-            [$name]
+            [$name],
         );
         if ($row === null) {
             throw $this->notFound('Database ' . $name);
@@ -432,7 +433,7 @@ class SqlSrvDriver extends AbstractPdoDriver
                 'Database "' . $name . '" is used by ' . $others . ' other session(s). Changing its collation or name needs exclusive access: '
                 . 'close those connections (Server → Processes) and try again.',
                 'in_use',
-                409
+                409,
             );
         }
         $this->runDatabaseStatements($plan['sql']);
@@ -445,7 +446,7 @@ class SqlSrvDriver extends AbstractPdoDriver
         $rows = $this->fetchAll(
             "SELECT name FROM sys.schemas
              WHERE schema_id < 16384 AND name NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest')
-             ORDER BY CASE WHEN name = 'dbo' THEN 0 ELSE 1 END, name"
+             ORDER BY CASE WHEN name = 'dbo' THEN 0 ELSE 1 END, name",
         );
         return array_map(static function (array $r): string {
             return (string) $r['name'];
@@ -473,7 +474,7 @@ class SqlSrvDriver extends AbstractPdoDriver
                   AND ep.name = 'MS_Description'
              WHERE s.name = ? AND o.type IN ('U', 'V') AND o.is_ms_shipped = 0
              ORDER BY o.name",
-            [$this->schemaName()]
+            [$this->schemaName()],
         );
         $out = [];
         foreach ($rows as $r) {
@@ -503,7 +504,7 @@ class SqlSrvDriver extends AbstractPdoDriver
              FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id
              WHERE s.name = ? AND o.type IN ('P', 'FN', 'IF', 'TF') AND o.is_ms_shipped = 0
              ORDER BY o.name",
-            [$this->schemaName()]
+            [$this->schemaName()],
         );
         $out = [];
         foreach ($rows as $r) {
@@ -639,7 +640,7 @@ class SqlSrvDriver extends AbstractPdoDriver
                   AND ep.minor_id = c.column_id AND ep.name = 'MS_Description'
              WHERE c.object_id = ?
              ORDER BY c.column_id",
-            [$oid]
+            [$oid],
         );
     }
 
@@ -649,14 +650,14 @@ class SqlSrvDriver extends AbstractPdoDriver
             'SELECT index_id, name, is_unique, is_primary_key, is_unique_constraint, type_desc, filter_definition
              FROM sys.indexes WHERE object_id = ? AND index_id > 0 AND is_hypothetical = 0
              ORDER BY is_primary_key DESC, name',
-            [$oid]
+            [$oid],
         );
         $cols = [];
         foreach ($this->fetchAll(
             'SELECT ic.index_id, c.name, ic.is_descending_key, ic.is_included_column
              FROM sys.index_columns ic JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
              WHERE ic.object_id = ? ORDER BY ic.index_id, ic.is_included_column, ic.key_ordinal, ic.index_column_id',
-            [$oid]
+            [$oid],
         ) as $c) {
             $key = $c['is_included_column'] ? 'include' : 'keys';
             $cols[(int) $c['index_id']][$key][] = ['name' => $c['name'], 'desc' => (bool) $c['is_descending_key']];
@@ -683,7 +684,7 @@ class SqlSrvDriver extends AbstractPdoDriver
              JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
              WHERE ' . ($incoming ? 'fk.referenced_object_id' : 'fk.parent_object_id') . ' = ?
              ORDER BY fk.name, fkc.constraint_column_id',
-            [$oid]
+            [$oid],
         );
         $out = [];
         foreach ($rows as $r) {
@@ -765,7 +766,7 @@ class SqlSrvDriver extends AbstractPdoDriver
                          THEN CAST(IDENT_CURRENT(?) AS bigint) + CAST(IDENT_INCR(?) AS bigint) END AS ai
              FROM (SELECT 1 AS x) d
              LEFT JOIN sys.extended_properties ep ON ep.class = 1 AND ep.major_id = ? AND ep.minor_id = 0 AND ep.name = 'MS_Description'",
-            [$oid, $oid, $this->quoteTable($table), $this->quoteTable($table), $oid]
+            [$oid, $oid, $this->quoteTable($table), $this->quoteTable($table), $oid],
         ) ?? [];
         $triggers = [];
         foreach ($this->triggerRows($oid) as $t) {
@@ -873,7 +874,7 @@ class SqlSrvDriver extends AbstractPdoDriver
         $out = array_merge($out, $indexSql);
         $tc = $this->fetchValue(
             "SELECT CAST(value AS nvarchar(max)) FROM sys.extended_properties WHERE class = 1 AND major_id = ? AND minor_id = 0 AND name = 'MS_Description'",
-            [$oid]
+            [$oid],
         );
         if ($tc !== null) {
             $out[] = $this->extendedPropertySql('add', (string) $tc, $table, null) . ';';
@@ -1105,7 +1106,7 @@ class SqlSrvDriver extends AbstractPdoDriver
         if (array_key_exists('comment', $opts)) {
             $cur = $this->fetchValue(
                 "SELECT CAST(value AS nvarchar(max)) FROM sys.extended_properties WHERE class = 1 AND major_id = ? AND minor_id = 0 AND name = 'MS_Description'",
-                [$oid]
+                [$oid],
             );
             $new = $opts['comment'] === null || $opts['comment'] === '' ? null : (string) $opts['comment'];
             if ($new === null && $cur !== null) {
@@ -1240,7 +1241,7 @@ class SqlSrvDriver extends AbstractPdoDriver
     {
         $n = $this->fetchValue(
             'SELECT SUM(rows) FROM sys.partitions WHERE object_id = OBJECT_ID(?) AND index_id IN (0, 1)',
-            [$this->quoteTable($table)]
+            [$this->quoteTable($table)],
         );
         return ($n !== null && (int) $n > 500000) ? (int) $n : null;
     }
@@ -1370,7 +1371,7 @@ class SqlSrvDriver extends AbstractPdoDriver
             'SELECT @@CONNECTIONS AS connections, @@CPU_BUSY AS cpu_busy, @@IO_BUSY AS io_busy, @@IDLE AS idle,
                     @@PACK_RECEIVED AS packets_received, @@PACK_SENT AS packets_sent, @@PACKET_ERRORS AS packet_errors,
                     @@TOTAL_READ AS total_read, @@TOTAL_WRITE AS total_write, @@TOTAL_ERRORS AS total_errors,
-                    @@MAX_CONNECTIONS AS max_connections, @@SPID AS current_spid'
+                    @@MAX_CONNECTIONS AS max_connections, @@SPID AS current_spid',
         ) ?? [];
         $out = [];
         foreach ($r as $k => $v) {
@@ -1381,7 +1382,7 @@ class SqlSrvDriver extends AbstractPdoDriver
                 "SELECT RTRIM(counter_name) AS name, cntr_value AS value FROM sys.dm_os_performance_counters
                  WHERE counter_name IN ('User Connections', 'Batch Requests/sec', 'SQL Compilations/sec',
                        'Page life expectancy', 'Buffer cache hit ratio', 'Lock Waits/sec', 'Processes blocked',
-                       'Transactions/sec', 'Number of Deadlocks/sec') AND (instance_name = '' OR instance_name = '_Total')"
+                       'Transactions/sec', 'Number of Deadlocks/sec') AND (instance_name = '' OR instance_name = '_Total')",
             ) as $c) {
                 $out[] = ['name' => $c['name'], 'value' => (string) $c['value']];
             }
@@ -1401,7 +1402,7 @@ class SqlSrvDriver extends AbstractPdoDriver
              LEFT JOIN sys.dm_exec_requests r ON r.session_id = s.session_id
              OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) t
              WHERE s.is_user_process = 1
-             ORDER BY s.session_id'
+             ORDER BY s.session_id',
         );
         $columns = [];
         for ($i = 0, $n = $stmt->columnCount(); $i < $n; $i++) {
@@ -1456,7 +1457,7 @@ class SqlSrvDriver extends AbstractPdoDriver
              FROM sys.server_principals p
              LEFT JOIN sys.database_principals dp ON dp.sid = p.sid
              WHERE p.type IN ('S', 'U', 'G') AND p.name NOT LIKE '##%'
-             ORDER BY p.name"
+             ORDER BY p.name",
         );
         $out = [];
         foreach ($rows as $r) {
@@ -1487,28 +1488,28 @@ class SqlSrvDriver extends AbstractPdoDriver
         foreach ($this->fetchAll(
             'SELECT r.name FROM sys.server_role_members m JOIN sys.server_principals r ON r.principal_id = m.role_principal_id
              WHERE m.member_principal_id = ? ORDER BY r.name',
-            [(int) $login['principal_id']]
+            [(int) $login['principal_id']],
         ) as $r) {
             $out[] = 'ALTER SERVER ROLE ' . $this->quoteIdentifier((string) $r['name']) . ' ADD MEMBER ' . $ql . ';';
         }
         foreach ($this->fetchAll(
             "SELECT state_desc, permission_name FROM sys.server_permissions WHERE grantee_principal_id = ?
              AND permission_name <> 'CONNECT SQL' ORDER BY permission_name",
-            [(int) $login['principal_id']]
+            [(int) $login['principal_id']],
         ) as $p) {
             $out[] = $this->permissionSql((string) $p['state_desc'], (string) $p['permission_name'], '', $ql);
         }
         // database user mapped to this login in the current database
         $dbUser = $this->fetchOne(
             'SELECT dp.principal_id, dp.name FROM sys.database_principals dp JOIN sys.server_principals sp ON sp.sid = dp.sid WHERE sp.name = ?',
-            [$user]
+            [$user],
         );
         if ($dbUser !== null) {
             $qu = $this->quoteIdentifier((string) $dbUser['name']);
             foreach ($this->fetchAll(
                 'SELECT r.name FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id
                  WHERE m.member_principal_id = ? ORDER BY r.name',
-                [(int) $dbUser['principal_id']]
+                [(int) $dbUser['principal_id']],
             ) as $r) {
                 $out[] = 'ALTER ROLE ' . $this->quoteIdentifier((string) $r['name']) . ' ADD MEMBER ' . $qu . ';';
             }
@@ -1518,7 +1519,7 @@ class SqlSrvDriver extends AbstractPdoDriver
                  FROM sys.database_permissions p
                  WHERE p.grantee_principal_id = ? AND NOT (p.class = 0 AND p.permission_name = 'CONNECT')
                  ORDER BY p.class, sch, obj, p.permission_name",
-                [(int) $dbUser['principal_id']]
+                [(int) $dbUser['principal_id']],
             ) as $p) {
                 $on = '';
                 if ((int) $p['class'] === 1 && $p['obj'] !== null) {
@@ -1567,7 +1568,7 @@ class SqlSrvDriver extends AbstractPdoDriver
     {
         $dbUser = $this->fetchValue(
             'SELECT dp.name FROM sys.database_principals dp JOIN sys.server_principals sp ON sp.sid = dp.sid WHERE sp.name = ?',
-            [$user]
+            [$user],
         );
         if ($dbUser !== null && $dbUser !== 'dbo') {
             $this->exec('DROP USER ' . $this->quoteIdentifier((string) $dbUser));

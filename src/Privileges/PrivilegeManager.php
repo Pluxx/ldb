@@ -122,7 +122,7 @@ abstract class PrivilegeManager
             throw (new ApiException(
                 'These changes could lock your own login out of the server. Confirm to apply them anyway.',
                 'self_lockout',
-                409
+                409,
             ))->withDetails(['reasons' => $plan['self_lockout']]);
         }
         $out = $this->run($plan['statements'], $stopOnError);

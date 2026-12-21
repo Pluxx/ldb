@@ -31,7 +31,7 @@ final class SqlFormatterTest extends TestCase
         $out = SqlFormatter::formatSql('select * from a left join b on a.id = b.a_id and b.x between 1 and 5 where a.y = 1 or a.z = 2');
         $this->assertSame(
             "SELECT *\nFROM a\nLEFT JOIN b\n    ON a.id = b.a_id\n    AND b.x BETWEEN 1 AND 5\nWHERE a.y = 1\n    OR a.z = 2",
-            $out
+            $out,
         );
     }
 
