@@ -477,6 +477,11 @@
 @keyframes o-toast { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .animate-toast { animation: o-toast .18s ease-out; }
 
+/* Toolbars that do not fit (long translations): labels collapse to icons in two steps (table-browse.js
+   fitToolbar). Unlayered so it wins over the md:inline utilities of the labels. */
+.toolbar-compact-1 .tb-label-low,
+.toolbar-compact-2 .tb-label { display: none; }
+
 /* Content width: views are capped and centered; canvas-like views (ER diagram) use the full area. */
 .view { width: 100%; max-width: 1600px; margin-inline: auto; }
 .view[data-view="erd"],
