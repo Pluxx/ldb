@@ -118,6 +118,16 @@ export default {
   'sidebar.menu.refresh': 'רענון',
   'sidebar.menu.dropTable': 'מחיקת טבלה',
   'sidebar.menu.dropView': 'מחיקת תצוגה',
+  'sidebar.menu.pin': 'הצמד',
+  'sidebar.menu.unpin': 'בטל הצמדה',
+  'sidebar.pinned': 'מוצמדות',
+  'palette.group.recent': 'אחרונות',
+  'palette.group.pinned': 'מוצמדות',
+  'palette.action.pinTable': 'הצמד את {name}',
+  'palette.action.unpinTable': 'בטל הצמדה של {name}',
+  'palette.pinnedToast': '{name} הוצמדה',
+  'palette.unpinnedToast': 'ההצמדה של {name} בוטלה',
+  'palette.pinToggle': 'הצמד / בטל הצמדה',
 
   // ---- command palette
   'palette.open': 'חיפוש או מעבר אל…',
@@ -421,7 +431,6 @@ export default {
   'sql.resultSetsCount.one': '{n} קבוצת תוצאות',
   'sql.resultSetsCount.two': 'שתי קבוצות תוצאות',
   'sql.resultSetsCount.other': '{n} קבוצות תוצאות',
-  'sql.exportFirstSet': 'ייצוא והעתקה חלים על קבוצת התוצאות הראשונה בלבד',
   'sql.resultError': 'שגיאה {n}',
   'sql.failed': 'נכשל',
   'sql.rows.one': '{n} שורה',
@@ -470,6 +479,8 @@ export default {
   'sql.rolledBackAtomic': 'משפט נכשל או שהשאילתה בוטלה: כל השינויים בוטלו',
   'sql.committed': 'אושר (Commit)',
   'sql.committedHint': 'כל המשפטים הצליחו ואושרו יחד',
+  'sql.exportSet': 'ייצוא קבוצת התוצאות {n}',
+  'sql.historyStats': '{n}× · ממוצע {avg} · p95 {p95}',
 
   // ---- ER diagram
   'erd.tables.one': '{n} טבלה',

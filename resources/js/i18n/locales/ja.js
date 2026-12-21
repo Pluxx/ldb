@@ -115,6 +115,16 @@ export default {
   'sidebar.menu.refresh': '更新',
   'sidebar.menu.dropTable': 'テーブルを削除',
   'sidebar.menu.dropView': 'ビューを削除',
+  'sidebar.menu.pin': 'ピン留め',
+  'sidebar.menu.unpin': 'ピン留め解除',
+  'sidebar.pinned': 'ピン留め済み',
+  'palette.group.recent': '最近',
+  'palette.group.pinned': 'ピン留め済み',
+  'palette.action.pinTable': '{name} をピン留め',
+  'palette.action.unpinTable': '{name} のピン留めを解除',
+  'palette.pinnedToast': '{name} をピン留めしました',
+  'palette.unpinnedToast': '{name} のピン留めを解除しました',
+  'palette.pinToggle': 'ピン留め / 解除',
 
   // ---- command palette
   'palette.open': '検索またはジャンプ…',
@@ -404,7 +414,6 @@ export default {
   'sql.resultSetN': '結果セット {n}',
   'sql.resultSetsCount.one': '{n} 件の結果セット',
   'sql.resultSetsCount.other': '{n} 件の結果セット',
-  'sql.exportFirstSet': 'エクスポートとコピーは最初の結果セットのみが対象です',
   'sql.resultError': 'エラー {n}',
   'sql.failed': '失敗',
   'sql.rows.one': '{n} 行',
@@ -451,6 +460,8 @@ export default {
   'sql.rolledBackAtomic': 'ステートメントが失敗したか、クエリがキャンセルされたため、すべての変更をロールバックしました',
   'sql.committed': 'コミットしました',
   'sql.committedHint': 'すべてのステートメントが成功し、まとめてコミットされました',
+  'sql.exportSet': '結果セット {n} をエクスポート',
+  'sql.historyStats': '{n}回 · 平均 {avg} · p95 {p95}',
 
   // ---- ER diagram (views/erd.js)
   'erd.tables.one': '{n} 件のテーブル',

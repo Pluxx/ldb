@@ -4,11 +4,33 @@
  * for further result sets (`more_results`, e.g. CALL with several SELECTs).
  * @module ui/resultview
  */
-import { h } from './dom.js';
+import { h, copyText, downloadText } from './dom.js';
+import { icon } from './icons.js';
+import { bindMenu } from './menu.js';
+import { toast } from './toast.js';
 import { createDataGrid } from './datagrid.js';
 import { callout, emptyState } from './feedback.js';
 import { t, plural } from '../i18n/index.js';
 import { highlightSql } from '../sql/highlight.js';
+
+/**
+ * Export button of one result set (shown when a query returned several): copy or download the
+ * set's rows as TSV / JSON, straight from its grid (no extra request).
+ * @param {{serialize: (idx: number[], fmt: string) => string}} grid
+ * @param {number} count  rows in the set
+ * @param {number} n  1-based set number
+ */
+function setExportButton(grid, count, n) {
+  const btn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm ms-auto', 'aria-label': t('sql.exportSet', { n }) }, icon('download'), h('span', { class: 'hidden sm:inline' }, t('browse.export')));
+  const all = () => Array.from({ length: count }, (_, i) => i);
+  bindMenu(btn, () => [
+    { label: t('grid.copyRowTsv'), icon: 'table-2', onSelect: () => copyText(grid.serialize(all(), 'tsv')).then(() => toast.success(t('grid.copiedRows', { n: count }))) },
+    { label: t('grid.copyJson'), icon: 'braces', onSelect: () => copyText(grid.serialize(all(), 'json')).then(() => toast.success(t('grid.copiedRows', { n: count }))) },
+    { label: t('browse.downloadJson'), icon: 'file-down', onSelect: () => downloadText(`result-set-${n}.json`, grid.serialize(all(), 'json'), 'application/json') },
+    { label: t('browse.downloadTsv'), icon: 'file-down', onSelect: () => downloadText(`result-set-${n}.tsv`, grid.serialize(all(), 'tsv'), 'text/tab-separated-values') },
+  ], { align: 'end' });
+  return btn;
+}
 
 /**
  * @param {object} q  QueryResult (+ error_code, more_results)
@@ -55,11 +77,14 @@ export function createResultView(q, o = {}) {
   const height = o.setHeight || 'h-72';
   // Several result sets: the first keeps the caller's actions, the others are read-only grids below.
   const sets = [h('section', { class: `flex ${height} shrink-0 flex-col`, 'aria-label': t('sql.resultSetN', { n: 1 }) },
-    h('div', { class: 'border-b border-border bg-surface-2 px-3 py-1 text-xs font-medium' }, t('sql.resultSetN', { n: 1 })), first.el)];
+    h('div', { class: 'flex items-center gap-2 border-b border-border bg-surface-2 px-3 py-1 text-xs' },
+      h('span', { class: 'font-medium' }, t('sql.resultSetN', { n: 1 })), h('span', { class: 'text-muted tabular-nums' }, plural('sql.rows', q.rows.length)),
+      setExportButton(first, q.rows.length, 1)), first.el)];
   q.more_results.forEach((m, i) => {
     const setLabel = t('sql.resultSetN', { n: i + 2 });
     const meta = m.is_result_set ? plural('sql.rows', m.rows.length) : plural('sql.affected', m.affected ?? 0);
     let body;
+    let exportGrid = null;
     if (m.is_result_set) {
       const g = createDataGrid({
         columns: m.columns.map((c) => ({ name: c.name, type: c.type })), rows: m.rows, tableName: 'result', quote: o.quote,
@@ -67,13 +92,15 @@ export function createResultView(q, o = {}) {
       });
       grids.push(g);
       body = g.el;
+      exportGrid = g;
     } else {
       body = h('div', { class: 'p-3 text-xs text-muted' }, meta);
     }
     sets.push(h('section', { class: `flex shrink-0 flex-col border-t border-border ${m.is_result_set ? height : ''}`, 'aria-label': setLabel },
       h('div', { class: 'flex items-center gap-2 border-b border-border bg-surface-2 px-3 py-1 text-xs' },
         h('span', { class: 'font-medium' }, setLabel), h('span', { class: 'text-muted tabular-nums' }, meta),
-        m.truncated ? h('span', { class: 'badge badge-warning', title: t('sql.truncatedHint') }, t('sql.truncated')) : null),
+        m.truncated ? h('span', { class: 'badge badge-warning', title: t('sql.truncatedHint') }, t('sql.truncated')) : null,
+        m.is_result_set ? setExportButton(exportGrid, m.rows.length, i + 2) : null),
       body));
   });
   return done(h('div', { class: 'min-h-0 flex-1 overflow-auto' }, sets), first);

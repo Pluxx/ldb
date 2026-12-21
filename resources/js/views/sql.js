@@ -29,6 +29,7 @@ import {
   loadSaved, persistSaved, addEntry, updateEntry, duplicateEntry, removeEntry, filterEntries, serializeExport,
   parseImport, mergeImport, MAX_SAVED, MAX_IMPORT_BYTES,
 } from '../sql/saved-queries.js';
+import { makeEntry, groupHistory } from '../sql/history.js';
 import { href, navigate } from '../router.js';
 import { getDatabases, getCompletions, getOverview, invalidate } from '../data.js';
 import { highlightSql } from '../sql/highlight.js';
@@ -286,7 +287,7 @@ export default {
       if (q.editable && !ctx.readOnly) bits.push(h('span', { class: 'badge badge-accent', title: t('sql.editableHint') }, icon('pencil'), t('sql.editable')));
       const actions = [];
       if (q.is_result_set && !q.error) {
-        const exp = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': t('browse.export'), title: q.more_results?.length ? t('sql.exportFirstSet') : null }, icon('download'), h('span', { class: 'hidden sm:inline' }, t('browse.export')));
+        const exp = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': t('browse.export') }, icon('download'), h('span', { class: 'hidden sm:inline' }, t('browse.export')));
         const all = q.rows.map((_, i) => i);
         bindMenu(exp, () => [
           { label: t('grid.copyRowTsv'), icon: 'table-2', onSelect: () => copyText(currentGrid.serialize(all, 'tsv')).then(() => toast.success(t('grid.copiedRows', { n: all.length }))) },
@@ -460,7 +461,7 @@ export default {
       } finally {
         endRun();
       }
-      addHistory({ sql, db: tb.db, ok, ms: Math.round(performance.now() - rs.started) });
+      addHistory(makeEntry({ sql, db: tb.db, ok, ms: performance.now() - rs.started, items: results.get(tabId)?.items }));
       announceResult(results.get(tabId));
       if (store.active === tabId) renderResults();
     }
@@ -489,9 +490,9 @@ export default {
 
     // ----- history
     function addHistory(entry) {
+      // Every run is kept (up to the cap) so run count / average / p95 stay meaningful; the panel groups equal statements.
       const list = storage.get('sql.history', []) || [];
-      if (list[0]?.sql === entry.sql && list[0]?.db === entry.db) list.shift();
-      list.unshift({ ...entry, at: Date.now() });
+      list.unshift(entry);
       storage.set('sql.history', list.slice(0, HISTORY_MAX));
       if (panelKind === 'history') renderPanel();
     }
@@ -680,9 +681,14 @@ export default {
           h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('common.copy'), onClick: () => copyText(sqlText).then(() => toast.success(t('common.copied'))) }, icon('copy', 'size-3.5')),
           onDelete ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('common.delete'), onClick: onDelete }, icon('trash', 'size-3.5')) : null));
       if (panelKind === 'history') {
-        const list = (storage.get('sql.history', []) || []).filter((x) => !panelFilter || x.sql.toLowerCase().includes(panelFilter) || (x.db || '').toLowerCase().includes(panelFilter));
+        const list = groupHistory(storage.get('sql.history', []) || []).filter(({ entry: x }) => !panelFilter || x.sql.toLowerCase().includes(panelFilter) || (x.db || '').toLowerCase().includes(panelFilter));
+        const meta = ({ entry: x, stats }) => [
+          x.db, fmtDate(x.at, { dateStyle: 'short', timeStyle: 'short' }), Number.isFinite(x.ms) ? fmtDuration(x.ms) : null,
+          Number.isFinite(x.rows) ? plural(x.kind === 'affected' ? 'sql.affected' : 'sql.rows', x.rows) : null,
+          stats.runs > 1 ? t('sql.historyStats', { n: fmtNumber(stats.runs), avg: stats.avg === null ? '—' : fmtDuration(stats.avg), p95: stats.p95 === null ? '—' : fmtDuration(stats.p95) }) : null,
+        ].filter(Boolean).join(' · ');
         setChildren(panelBody, list.length
-          ? h('ul', {}, list.map((x) => entry(null, x.sql, [x.db, fmtDate(x.at, { dateStyle: 'short', timeStyle: 'short' }), fmtDuration(x.ms)].filter(Boolean).join(' · '), () => openSql(x.sql, x.db), null, x.ok)))
+          ? h('ul', {}, list.map((g) => entry(null, g.entry.sql, meta(g), () => openSql(g.entry.sql, g.entry.db), null, g.entry.ok)))
           : emptyState({ icon: 'history', title: t('sql.noHistory') }),
         list.length ? h('div', { class: 'p-2' }, h('button', { type: 'button', class: 'btn btn-ghost btn-sm w-full', onClick: () => { storage.set('sql.history', []); renderPanel(); } }, icon('trash'), t('sql.clearHistory'))) : null);
       } else {

@@ -19,6 +19,9 @@ import { t } from '../i18n/index.js';
  * @property {string} [shortcut]
  * @property {string} [lang]
  * @property {() => void} [run]
+ * @property {() => void} [alt]        secondary action on Shift+Enter (e.g. pin / unpin a table)
+ * @property {boolean} [emptyOnly]     only listed while the query is empty (Recent / Pinned shortcuts)
+ * @property {number} [boost]          added to the match score (pinned / recent items rank higher)
  * @property {() => PaletteItem[]|Promise<PaletteItem[]>} [children]  opens a nested page
  */
 
@@ -94,7 +97,8 @@ export async function openPalette(opts = {}) {
   const footer = h('div', { class: 'hidden items-center gap-3 border-t border-border px-3 py-2 text-[11.5px] text-muted sm:flex' },
     h('span', { class: 'flex items-center gap-1' }, h('kbd', { class: 'kbd' }, '↑'), h('kbd', { class: 'kbd' }, '↓'), t('palette.navigate')),
     h('span', { class: 'flex items-center gap-1' }, h('kbd', { class: 'kbd' }, '↵'), t('palette.select')),
-    h('span', { class: 'flex items-center gap-1' }, h('kbd', { class: 'kbd' }, 'Esc'), t('palette.close')));
+    h('span', { class: 'flex items-center gap-1' }, h('kbd', { class: 'kbd' }, 'Esc'), t('palette.close')),
+    h('span', { class: 'flex items-center gap-1' }, h('kbd', { class: 'kbd' }, '⇧↵'), t('palette.pinToggle')));
   const dialog = h('dialog', { class: 'modal modal-sheet mt-[10dvh] mb-auto sm:max-w-xl', 'aria-label': t('palette.label') },
     h('div', { class: 'flex items-center gap-2 border-b border-border px-3' }, back, icon('search', 'text-muted'), input, h('kbd', { class: 'kbd hidden sm:inline-flex' }, 'Esc')),
     list, footer);
@@ -118,8 +122,9 @@ export async function openPalette(opts = {}) {
     const q = input.value.trim().toLowerCase();
     const scored = [];
     for (const it of all) {
+      if (q && it.emptyOnly) continue;
       const sc = q ? Math.max(fuzzyScore(it.label, q), fuzzyScore(`${it.hint || ''} ${it.keywords || ''}`, q) - 50) : 0;
-      if (sc >= 0) scored.push({ it, sc });
+      if (sc >= 0) scored.push({ it, sc: q ? sc + (it.boost || 0) : sc });
     }
     if (q) scored.sort((a, b) => b.sc - a.sc);
     shown = scored.slice(0, 120).map((x) => x.it);
@@ -199,6 +204,7 @@ export async function openPalette(opts = {}) {
     if (e.key === 'ArrowDown') { e.preventDefault(); index = Math.min(shown.length - 1, index + 1); highlight(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); index = Math.max(0, index - 1); highlight(); }
     else if (e.key === 'Home' && e.ctrlKey) { e.preventDefault(); index = 0; highlight(); }
+    else if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); const it = shown[index]; if (it?.alt) { close(); it.alt(); } }
     else if (e.key === 'Enter') { e.preventDefault(); choose(shown[index]); }
     else if (e.key === 'Backspace' && !input.value && stack.length) { e.preventDefault(); pop(); }
   });

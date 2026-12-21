@@ -124,6 +124,16 @@ export default {
   'sidebar.menu.refresh': 'تحديث',
   'sidebar.menu.dropTable': 'حذف الجدول',
   'sidebar.menu.dropView': 'حذف العرض',
+  'sidebar.menu.pin': 'تثبيت',
+  'sidebar.menu.unpin': 'إلغاء التثبيت',
+  'sidebar.pinned': 'المثبّتة',
+  'palette.group.recent': 'الأخيرة',
+  'palette.group.pinned': 'المثبّتة',
+  'palette.action.pinTable': 'تثبيت {name}',
+  'palette.action.unpinTable': 'إلغاء تثبيت {name}',
+  'palette.pinnedToast': 'تم تثبيت {name}',
+  'palette.unpinnedToast': 'تم إلغاء تثبيت {name}',
+  'palette.pinToggle': 'تثبيت / إلغاء التثبيت',
 
   // ---- command palette
   'palette.open': 'ابحث أو انتقل إلى…',
@@ -469,7 +479,6 @@ export default {
   'sql.resultSetsCount.few': '{n} مجموعات نتائج',
   'sql.resultSetsCount.many': '{n} مجموعة نتائج',
   'sql.resultSetsCount.other': '{n} مجموعة نتائج',
-  'sql.exportFirstSet': 'التصدير والنسخ يشملان مجموعة النتائج الأولى فقط',
   'sql.resultError': 'الخطأ {n}',
   'sql.failed': 'فشل',
   'sql.rows.zero': 'لا توجد صفوف',
@@ -524,6 +533,8 @@ export default {
   'sql.rolledBackAtomic': 'فشلت عبارة أو أُلغي الاستعلام: تم التراجع عن جميع التغييرات',
   'sql.committed': 'تم الاعتماد (Commit)',
   'sql.committedHint': 'نجحت جميع العبارات وتم اعتمادها معًا',
+  'sql.exportSet': 'تصدير مجموعة النتائج {n}',
+  'sql.historyStats': '{n}× · المتوسط {avg} · p95 {p95}',
 
   // ---- ER diagram
   'erd.tables.zero': 'لا توجد جداول',

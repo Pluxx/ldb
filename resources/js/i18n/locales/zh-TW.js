@@ -115,6 +115,16 @@ export default {
   'sidebar.menu.refresh': '重新整理',
   'sidebar.menu.dropTable': '刪除資料表',
   'sidebar.menu.dropView': '刪除檢視表',
+  'sidebar.menu.pin': '釘選',
+  'sidebar.menu.unpin': '取消釘選',
+  'sidebar.pinned': '已釘選',
+  'palette.group.recent': '最近',
+  'palette.group.pinned': '已釘選',
+  'palette.action.pinTable': '釘選 {name}',
+  'palette.action.unpinTable': '取消釘選 {name}',
+  'palette.pinnedToast': '已釘選 {name}',
+  'palette.unpinnedToast': '已取消釘選 {name}',
+  'palette.pinToggle': '釘選 / 取消釘選',
 
   // ---- command palette
   'palette.open': '搜尋或跳至…',
@@ -404,7 +414,6 @@ export default {
   'sql.resultSetN': '結果集 {n}',
   'sql.resultSetsCount.one': '{n} 個結果集',
   'sql.resultSetsCount.other': '{n} 個結果集',
-  'sql.exportFirstSet': '匯出和複製僅適用於第一個結果集',
   'sql.resultError': '錯誤 {n}',
   'sql.failed': '失敗',
   'sql.rows.one': '{n} 列',
@@ -451,6 +460,8 @@ export default {
   'sql.rolledBackAtomic': '有陳述式失敗或查詢已取消：所有變更均已回復',
   'sql.committed': '已提交',
   'sql.committedHint': '所有陳述式均已成功並一併提交',
+  'sql.exportSet': '匯出結果集 {n}',
+  'sql.historyStats': '{n} 次 · 平均 {avg} · p95 {p95}',
 
   // ---- ER diagram (views/erd.js)
   'erd.tables.one': '{n} 個資料表',
