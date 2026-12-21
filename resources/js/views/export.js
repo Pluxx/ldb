@@ -76,7 +76,7 @@ export default {
     const { conn, caps } = ctx;
     const params = ctx.params || {};
     const body = h('div', { class: 'mx-auto w-full max-w-5xl space-y-5 p-4 sm:p-6' }, skeleton({ rows: 8 }));
-    const footer = h('div', { class: 'flex flex-wrap items-center gap-3 border-t border-border bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6' });
+    const footer = h('div', { 'data-toast-avoid': true, class: 'flex flex-wrap items-center gap-3 border-t border-border bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6' });
     el.replaceChildren(h('div', { class: 'min-h-0 flex-1 overflow-auto' }, body), footer);
 
     let meta;

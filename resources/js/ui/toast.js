@@ -1,5 +1,7 @@
 /**
- * Toast notifications (aria-live region, bottom-end corner, safe-area aware).
+ * Toast notifications (aria-live region, bottom-end corner, safe-area aware). Bottom bars marked
+ * `data-toast-avoid` (browse pager, pending-changes bars, dialog-less footers) are kept clear: the
+ * stack is lifted above them when a toast opens.
  * @module ui/toast
  */
 import { h } from './dom.js';
@@ -36,6 +38,17 @@ function ensureRegion() {
   });
   document.body.appendChild(region);
   return region;
+}
+
+/** Lift the stack above visible bottom bars (`data-toast-avoid`) so toasts do not cover their buttons. */
+function placeRegion(r) {
+  const vh = window.innerHeight;
+  let top = vh;
+  document.querySelectorAll('[data-toast-avoid]').forEach((el) => {
+    const rc = el.getBoundingClientRect();
+    if (rc.height > 0 && rc.top > vh / 2 && rc.top < top) top = rc.top;
+  });
+  r.style.bottom = `${Math.max(0, Math.round(vh - top))}px`;
 }
 
 const TYPES = {
@@ -78,7 +91,9 @@ export function toast(message, opts = {}) {
   function arm() {
     if (timeout > 0) timer = setTimeout(close, timeout);
   }
-  ensureRegion().appendChild(el);
+  const r = ensureRegion();
+  placeRegion(r);
+  r.appendChild(el);
   announce(opts.detail ? `${message}. ${opts.detail}` : message, { assertive: type === 'error' });
   arm();
   return { close };
