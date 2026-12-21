@@ -18,7 +18,9 @@ test('identifiers double their quote character', () => {
 
 test('string literals per dialect', () => {
   assert.equal(sqlLiteral("a'b", 'pgsql'), "'a''b'");
-  assert.equal(sqlLiteral('a\\b', 'pgsql'), "'a\\b'");
+  // PostgreSQL: a backslash makes it an E'' string (backslashes doubled), which reads the same
+  // whether standard_conforming_strings is on or off.
+  assert.equal(sqlLiteral('a\\b', 'pgsql'), "E'a\\\\b'");
   assert.equal(sqlLiteral('a\\b', 'mysql'), "'a\\\\b'");
   assert.equal(sqlLiteral("it's", 'mysql'), "'it''s'");
   assert.equal(sqlLiteral('a\0b', 'mysql'), "'a\\0b'");
@@ -74,4 +76,23 @@ test('SQL Server INSERT is split every 1000 rows', () => {
   assert.ok(sql.endsWith('  (2000);'));
   const one = insertSql({ table: 't', columns: [{ name: 'id', numeric: true }], rows, dialect: 'pgsql' });
   assert.equal((one.match(/INSERT INTO/g) || []).length, 1);
+});
+
+test('hostile values cannot end the literal early (PostgreSQL with either backslash setting)', () => {
+  const evil = "x\\'); DROP TABLE t; --";
+  const lit = sqlLiteral(evil, 'pgsql');
+  assert.equal(lit, "E'x\\\\''); DROP TABLE t; --'");
+  // Read the literal back like PostgreSQL does for E'' strings: \\ -> \, '' -> ', a lone ' ends it.
+  let i = 2;
+  let out = '';
+  for (; i < lit.length; i++) {
+    const c = lit[i];
+    if (c === '\\') { out += lit[++i]; continue; }
+    if (c === "'") { if (lit[i + 1] === "'") { out += "'"; i++; continue; } break; }
+    out += c;
+  }
+  assert.equal(i, lit.length - 1, 'the literal ends at the last character');
+  assert.equal(out, evil);
+  // No backslash: plain standard string, unchanged.
+  assert.equal(sqlLiteral("it's", 'pgsql'), "'it''s'");
 });
