@@ -155,17 +155,26 @@ function ensureDir(string $dir): void
     }
 }
 
-/** Write the file with mode 0640 from the start. */
+/**
+ * Write the file atomically: a new private temp file next to it (created 0600, so the secrets are
+ * never readable by others, even when an older config was 0644), chmod 0640, renamed over the
+ * target. rename() replaces a symlink at the target instead of writing through it.
+ */
 function writeConfig(string $file, string $php): void
 {
-    $old = umask(0137);
-    $ok = @file_put_contents($file, $php) !== false;
+    $tmp = dirname($file) . DIRECTORY_SEPARATOR . '.' . basename($file) . '.' . bin2hex(random_bytes(6)) . '.tmp';
+    $old = umask(0177);
+    $fh = @fopen($tmp, 'x');
     umask($old);
-    if (!$ok) {
+    $ok = $fh !== false && fwrite($fh, $php) === strlen($php);
+    if ($fh !== false) {
+        $ok = fclose($fh) && $ok;
+    }
+    if (!$ok || !@chmod($tmp, 0640) || !@rename($tmp, $file)) {
+        @unlink($tmp);
         fwrite(STDERR, "Could not write $file\n");
         exit(1);
     }
-    @chmod($file, 0640);
 }
 
 $force = isset($opts['force']);
@@ -270,7 +279,14 @@ if ($interactive) {
 
 $php = renderConfig($values);
 if ($interactive) {
-    echo "---- $target ----\n$php------------------------\n";
+    // The preview hides generated secrets (terminal scrollback, screen sharing); the file has them.
+    $preview = $values;
+    foreach (['secret_key', 'sso_secret'] as $k) {
+        if (isset($preview[$k])) {
+            $preview[$k] = '(random secret, only in the file)';
+        }
+    }
+    echo "---- $target ----\n" . renderConfig($preview) . "------------------------\n";
     if (!$yes('Write this file?', true)) {
         echo "Nothing written.\n";
         exit(0);
