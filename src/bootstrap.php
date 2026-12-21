@@ -16,8 +16,8 @@ if (!class_exists(Config::class)) {
 try {
     $config = Config::load(dirname(__DIR__) . '/config/config.php');
 } catch (\Ldb\ConfigException $e) {
-    // Fatal configuration problem: explain what to fix (option names only, no values or paths).
-    $lines = $e->errors();
+    // Fatal configuration problem: details (option names only, no values or paths) go to
+    // STDERR on the CLI and to the error log; web visitors get a generic page.
     if (PHP_SAPI === 'cli') {
         fwrite(STDERR, $e->getMessage() . "\nCheck it with: php bin/setup --check\n");
         exit(1);
@@ -25,19 +25,17 @@ try {
     http_response_code(500);
     header('Cache-Control: no-store');
     header('X-Content-Type-Options: nosniff');
+    // Web: no details for visitors (option names can hint at the setup); they are in the error log.
     if (substr((string) ($_SERVER['SCRIPT_NAME'] ?? ''), -8) === 'api.php') {
         header('Content-Type: application/json; charset=utf-8');
-        echo json_encode(['ok' => false, 'error' => ['code' => 'config_error', 'message' => 'LDB configuration error: ' . implode(' ', $lines)]], JSON_UNESCAPED_SLASHES);
+        echo json_encode(['ok' => false, 'error' => ['code' => 'config_error', 'message' => 'LDB configuration error. See the server error log.']], JSON_UNESCAPED_SLASHES);
     } else {
         header('Content-Type: text/html; charset=utf-8');
         header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'");
         echo '<!doctype html><meta charset="utf-8"><title>LDB configuration error</title>'
             . '<body style="font:16px/1.5 system-ui,sans-serif;max-width:46rem;margin:3rem auto;padding:0 1rem">'
-            . '<h1>LDB configuration error</h1><p>Please fix config/config.php (or the LDB_* environment variables):</p><ul>';
-        foreach ($lines as $line) {
-            echo '<li>' . htmlspecialchars($line, ENT_QUOTES, 'UTF-8') . '</li>';
-        }
-        echo '</ul><p>Run <code>php bin/setup --check</code> on the server to re-check.</p>';
+            . '<h1>LDB configuration error</h1><p>LDB cannot start because config/config.php (or an LDB_* environment variable) is invalid. '
+            . 'The details are in the PHP error log. To see them on the server, run <code>php bin/setup --check</code>.</p>';
     }
     error_log('[ldb] ' . str_replace("\n", ' ', $e->getMessage()));
     exit;

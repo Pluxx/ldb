@@ -182,10 +182,16 @@ final class ConfigTest extends TestCase
         ]));
     }
 
-    public function testPresetMissingHost(): void
+    public function testPresetMissingHostIsOnlyAWarning(): void
     {
-        $e = $this->presetErrors([['id' => 'a', 'driver' => 'pgsql']]);
-        $this->assertSame(["Preset 'a': 'host' is required for driver 'pgsql'."], $e);
+        $this->assertSame([], $this->presetErrors([['id' => 'a', 'driver' => 'pgsql']]));
+        $c = Config::load($this->file(['servers' => [['id' => 'a', 'driver' => 'pgsql']]]), [], false);
+        $this->assertSame(["Preset 'a' has no 'host'; 'localhost' is used."], $c->warnings());
+    }
+
+    public function testIntegerPresetIdIsAccepted(): void
+    {
+        $this->assertSame([], $this->presetErrors([['id' => 7, 'driver' => 'mysql', 'host' => 'h']]));
     }
 
     public function testPresetDuplicateId(): void

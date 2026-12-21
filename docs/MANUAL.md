@@ -296,10 +296,10 @@ Compose. For Apache `SetEnv` and PHP-FPM `env[...]`, the same names apply.
 **Validation.** LDB checks the configuration on every start. Unknown options (with a "did you
 mean" hint), values of the wrong type and secrets shorter than 32 bytes are logged as warnings
 through PHP's `error_log` (once per distinct set of warnings) and the setting is ignored or
-left as is. Invalid presets (missing `host`, duplicate `id`, unknown `driver`, bad `port` or
-`options`) and invalid environment values are fatal: LDB shows a configuration error page
-that names the option but never prints values or file paths. Run `php bin/setup --check` after
-every change.
+left as is (a preset without `host` uses `localhost`). Invalid presets (duplicate `id`, unknown
+`driver`, bad `port` or `options`) and invalid environment values are fatal: LDB shows a generic
+configuration error page and writes the details (option names, never values or file paths) to the
+error log. Run `php bin/setup --check` after every change to see them directly.
 
 Keep `config/config.php` out of version control and readable only by the PHP user. If the file
 is missing, defaults are used.

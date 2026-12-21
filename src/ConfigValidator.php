@@ -126,7 +126,8 @@ final class ConfigValidator
             if ($driver !== 'sqlite') {
                 $host = $p['host'] ?? null;
                 if (!is_string($host) || trim($host) === '') {
-                    $errors[] = "Preset $n: 'host' is required for driver '$driver'.";
+                    // Not fatal: the login has always fallen back to localhost for such presets.
+                    $warnings[] = "Preset $n has no 'host'; 'localhost' is used.";
                 }
             }
             if (isset($p['port']) && (!is_numeric($p['port']) || (int) $p['port'] < 1 || (int) $p['port'] > 65535)) {
