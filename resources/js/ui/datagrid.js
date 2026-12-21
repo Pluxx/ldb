@@ -63,6 +63,7 @@ const LONG_TEXT = 120;
  * @property {() => {row: number|null, col: number|null}} getActive  data row / data column of the active cell
  * @property {() => boolean} isEditing           an inline editor is open
  * @property {(di?: number) => void} openRecord  record view of a data row (default: the active row)
+ * @property {(text: string|null) => void} setEmptyMessage  empty-state text (null = default)
  * @property {() => void} destroy
  */
 
@@ -854,6 +855,7 @@ export function createDataGrid(o) {
   ro?.observe(scroll);
 
   let loadingExtra = null;
+  let emptyMessage = null; // setEmptyMessage(): e.g. "Loading stopped" instead of "No rows"
   function updateOverlay() {
     overlay.replaceChildren();
     if (loading) {
@@ -864,7 +866,7 @@ export function createDataGrid(o) {
     } else if (!rows.length) {
       overlay.hidden = false;
       overlay.className = 'pointer-events-none absolute inset-x-0 bottom-0 top-9 flex items-start justify-center';
-      overlay.appendChild(emptyState({ icon: 'rows', title: o.emptyMessage || t('grid.empty') }));
+      overlay.appendChild(emptyState({ icon: 'rows', title: emptyMessage || o.emptyMessage || t('grid.empty') }));
     } else {
       overlay.hidden = true;
     }
@@ -879,6 +881,8 @@ export function createDataGrid(o) {
     setData,
     /** @param {boolean} b @param {Node|null} [extra]  shown under the spinner (e.g. a Stop button) */
     setLoading(b, extra = null) { loading = b; loadingExtra = b ? extra : null; updateOverlay(); },
+    /** Text of the empty state while there are no rows (null = the default "No rows"). */
+    setEmptyMessage(text) { emptyMessage = text || null; updateOverlay(); },
     getSelection: () => [...selected].sort((a, b) => a - b),
     getSelectedRows: () => rowsFor([...selected].sort((a, b) => a - b)),
     clearSelection() { selected.clear(); renderBody(true); emitSelection(); },

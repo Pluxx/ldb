@@ -62,11 +62,13 @@ function newRunId() {
 
 let abort = null;
 let cleanup = null;
+let gen = 0; // render generation: a render that awaited past its destroy() stops there
 
 export default {
   title: (ctx) => ctx.table,
 
   async render(el, ctx) {
+    const myGen = ++gen;
     const { conn, db, schema, table } = ctx;
     const base = { conn, db, schema, table };
     const ro = !!ctx.readOnly; // read-only connection: no insert/edit/duplicate/delete
@@ -91,6 +93,7 @@ export default {
     const allRows = () => pending.rows();
     const hasPending = () => batch && !ro && pending.count() > 0;
     const overview = await getOverview(conn).catch(() => null);
+    if (myGen !== gen) return; // left while waiting: do not install timers, listeners or the leave guard
     const driver = overview?.info?.driver;
     const quote = driver && driver !== 'mysql' ? '"' : '`';
     const canCancel = !!overview?.capabilities?.cancel; // not SQLite (in-process engine)
@@ -341,6 +344,18 @@ export default {
       lastBtn.disabled = !tp || state.page >= tp;
     }
 
+    // page / page size / order of the rows on screen: restored when a load is stopped or fails
+    let shown = null;
+    function restoreShown(message) {
+      if (!state.result || !shown) { grid.setEmptyMessage(message); return; }
+      state.page = shown.page;
+      state.perPage = shown.perPage;
+      sizeSel.value = String(state.perPage);
+      state.order = shown.order;
+      grid.setData({ rows: allRows(), sort: state.order });
+      updatePager();
+    }
+
     /**
      * Load the current page.
      * @param {{selectKeys?: string[], quiet?: boolean}} [opts]  quiet: auto-refresh (no overlay, no Stop)
@@ -368,7 +383,9 @@ export default {
           return load(opts);
         }
         state.result = res;
+        shown = { page: state.page, perPage: state.perPage, order: state.order };
         state.selection = [];
+        grid.setEmptyMessage(null);
         pending.reset(res.rows, { columns: res.columns.map((c) => c.name), primaryKey: res.primary_key || [] });
         if (!builder) {
           builder = createFilterBuilder({
@@ -387,6 +404,8 @@ export default {
         if (opts.selectKeys) {
           const want = new Set(opts.selectKeys);
           grid.setSelection(res.rows.map((row, i) => (want.has(keyStr(keyOf(row))) ? i : -1)).filter((i) => i >= 0));
+        } else if (!opts.quiet) {
+          grid.clearSelection(); // other rows now (page, sort, filter): the grid keeps selections by position
         }
         drawBar();
         sqlCode.replaceChildren(highlightSql(res.sql || ''));
@@ -397,10 +416,11 @@ export default {
         updateButtons();
         updateFilterBadge();
       } catch (e) {
-        if (e.code === 'aborted') return;
-        if (e.code === 'cancelled') { toast.info(t('browse.loadStopped')); return; }
+        if (e.code === 'aborted' || e.code === 'auth_required') return; // session expiry: app.js shows it and goes to login
+        if (e.code === 'cancelled') { toast.info(t('browse.loadStopped')); restoreShown(t('browse.loadStopped')); return; }
         if (opts.quiet && autoSec) { setAuto(0); toastError(e, t('browse.autoStopped')); return; }
         toastError(e, t('browse.loadFailed'));
+        if (!opts.quiet) restoreShown(t('browse.loadFailed'));
       } finally {
         if (my === abort) {
           grid.setLoading(false);
@@ -835,6 +855,7 @@ export default {
       document.removeEventListener('visibilitychange', onVisibility);
       clearInterval(autoTimer);
       clearTimeout(stopTimer);
+      loadRun = null; // ends a Stop retry loop of this view
     };
 
     function exportItems() {
@@ -869,6 +890,7 @@ export default {
   },
 
   destroy() {
+    gen++;
     abort?.abort();
     abort = null;
     cleanup?.();
