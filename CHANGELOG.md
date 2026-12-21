@@ -7,6 +7,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **Browse:** show/hide columns (remembered per table), record view with previous/next and keyboard navigation, auto-refresh (5/15/30/60 s, pauses while editing or hidden), a **Stop** button for slow pages and counts, and statistics for selected cells (count, sum, average, min, max).
+- **Copy:** a column as an `IN (…)` list; INSERT copies use each engine's quoting.
+- **Table Statistics tab:** health panel (sizes, reclaimable space, dead rows, auto-increment headroom, last analyze/vacuum, missing primary key) and a column profile (NULL share, distinct values, min/max/average, top 10 values, histograms); large tables are sampled (`stats_sample_rows`) and runs can be stopped.
+- **Database insights:** size breakdown per table (data, indexes, free space), growth tracking with daily snapshots kept in the browser, and index health (duplicate, redundant and unused indexes, tables without primary key, foreign keys without index) with copyable DROP statements.
+- **Navigation:** recent and pinned tables in the sidebar and the command palette.
+- **SQL editor:** every result set has its own export menu; history records duration and rows and shows run count, average and p95 per statement.
+- **Direct login for control panels** (`signon.php`): a panel page posts the database credentials from an allowed origin; off by default, origin-checked, same checks and rate limit as the login form, two-factor step kept. Optional `frame_ancestors` for embedding.
+- **Easy configuration:** `bin/setup` wizard (`--check`, `--print-secret`, `--defaults`), `LDB_<OPTION>` environment overrides, validation with "did you mean" hints, and a regrouped `config.sample.php`.
 - **PHP 8.5:** supported and tested in CI; the driver-specific PDO constants that PHP 8.5 deprecates are no longer used.
 - **Coding style:** the PHP code follows PER-CS 2.0, enforced with PHP-CS-Fixer in CI (`composer cs`, `composer cs-fix`).
 - **Environment tags:** presets can set `'env' => 'production' | 'staging' | 'development' | 'test'`; LDB shows a coloured badge, a stripe at the top of the window and a tab-title prefix for such connections.
