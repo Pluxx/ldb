@@ -67,7 +67,7 @@ rate-limit bucket, and that `X-Forwarded-For` is deliberately ignored, because i
 | `sqlite_allow_no_password` | `false` | Allow password-less SQLite logins (trusted LAN only) |
 | `cookie_secure` | `null` | Force `Secure` cookies (`null` = auto-detect HTTPS) |
 | `session_idle_timeout` | `1800` | Seconds of inactivity before logout |
-| `login_max_attempts` / `login_window` | `5` / `300` | Failed logins per IP (IPv6: /64) per window; the IP is taken from `REMOTE_ADDR` only |
+| `login_max_attempts` / `login_window` | `5` / `300` | Failed logins per IP (IPv6: /64; IPv4-mapped IPv6 addresses count as IPv4) per window; the IP is taken from `REMOTE_ADDR` only |
 | `rate_limit_dir` | `null` | Private directory for rate-limit counters |
 | `run_registry_dir` | `null` | Private directory for the running-query registry (SQL editor *Stop*) |
 | `upload_max` | 64 MiB | Import size limit (php.ini limits also apply) |

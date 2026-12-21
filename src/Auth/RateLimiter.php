@@ -25,11 +25,16 @@ final class RateLimiter
     /**
      * Rate-limit bucket for a client address: IPv6 clients usually control a whole /64, so
      * they are grouped by prefix (otherwise every attempt could come from a fresh address).
+     * IPv4-mapped addresses (::ffff:a.b.c.d, reported by dual-stack sockets) count as the IPv4
+     * address: as a /64 they would put every IPv4 client into one shared bucket.
      */
     public static function ipBucket(string $ip): string
     {
         $bin = @inet_pton($ip);
         if (is_string($bin) && strlen($bin) === 16) {
+            if (strncmp($bin, str_repeat("\0", 10) . "\xff\xff", 12) === 0) {
+                return (string) inet_ntop(substr($bin, 12));
+            }
             return bin2hex(substr($bin, 0, 8)) . '::/64';
         }
         return $ip;
