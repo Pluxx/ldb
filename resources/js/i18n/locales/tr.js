@@ -238,6 +238,7 @@ export default {
   'insights.col.growth': 'Büyüme',
   'insights.growth.d7': '7 günde {pct}',
   'insights.growth.d30': '30 günde {pct}',
+  'insights.growth.sinceDay': '{date} tarihinden bu yana {pct}',
   'insights.growth.since': '{date} ile karşılaştırıldı',
   'insights.growth.trend': '{name} boyut eğilimi',
   'insights.growth.note': 'Büyüme geçmişi yalnızca bu tarayıcıda saklanır: bu sayfa veya veritabanı genel görünümü yüklendiğinde alınan, günde bir boyut anlık görüntüsü (en fazla 90 gün). Diğer tarayıcılar ve kullanıcılar bunu görmez.',

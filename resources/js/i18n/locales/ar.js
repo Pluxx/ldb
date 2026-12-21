@@ -276,6 +276,7 @@ export default {
   'insights.col.growth': 'النمو',
   'insights.growth.d7': '{pct} خلال 7 أيام',
   'insights.growth.d30': '{pct} خلال 30 يومًا',
+  'insights.growth.sinceDay': '{pct} منذ {date}',
   'insights.growth.since': 'مقارنة بـ {date}',
   'insights.growth.trend': 'اتجاه حجم {name}',
   'insights.growth.note': 'يُحفظ سجل النمو في هذا المتصفح فقط: لقطة واحدة للأحجام يوميًا (حتى 90 يومًا)، تؤخذ عند تحميل هذه الصفحة أو نظرة قاعدة البيانات العامة. لا تراه المتصفحات والمستخدمون الآخرون.',

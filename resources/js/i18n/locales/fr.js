@@ -243,6 +243,7 @@ export default {
   'insights.col.growth': 'Croissance',
   'insights.growth.d7': '{pct} en 7 jours',
   'insights.growth.d30': '{pct} en 30 jours',
+  'insights.growth.sinceDay': '{pct} depuis le {date}',
   'insights.growth.since': 'Par rapport au {date}',
   'insights.growth.trend': 'Évolution de la taille de {name}',
   'insights.growth.note': 'L’historique de croissance est enregistré uniquement dans ce navigateur : un instantané des tailles par jour (jusqu’à 90 jours), pris au chargement de cette page ou de la vue d’ensemble de la base. Les autres navigateurs et utilisateurs ne le voient pas.',

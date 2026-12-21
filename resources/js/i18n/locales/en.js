@@ -262,6 +262,7 @@ export default {
   'insights.col.growth': 'Growth',
   'insights.growth.d7': '{pct} in 7 days',
   'insights.growth.d30': '{pct} in 30 days',
+  'insights.growth.sinceDay': '{pct} since {date}',
   'insights.growth.since': 'Compared with {date}',
   'insights.growth.trend': 'Size trend of {name}',
   'insights.growth.note': 'Growth history is stored in this browser only: one snapshot of the sizes per day (up to 90 days), taken when this page or the database overview loads. Other browsers and users do not see it.',

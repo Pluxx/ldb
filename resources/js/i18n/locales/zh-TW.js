@@ -255,6 +255,7 @@ export default {
   'insights.col.growth': '成長',
   'insights.growth.d7': '7 天內 {pct}',
   'insights.growth.d30': '30 天內 {pct}',
+  'insights.growth.sinceDay': '自 {date} 起 {pct}',
   'insights.growth.since': '與 {date} 相比',
   'insights.growth.trend': '{name} 的大小趨勢',
   'insights.growth.note': '成長記錄只儲存在此瀏覽器中：每天一份大小快照（最多 90 天），在載入此頁面或資料庫總覽時記錄。其他瀏覽器和使用者看不到。',

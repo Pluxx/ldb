@@ -247,6 +247,7 @@ export default {
   'insights.col.growth': 'Рост',
   'insights.growth.d7': '{pct} за 7 дней',
   'insights.growth.d30': '{pct} за 30 дней',
+  'insights.growth.sinceDay': '{pct} с {date}',
   'insights.growth.since': 'По сравнению с {date}',
   'insights.growth.trend': 'Динамика размера {name}',
   'insights.growth.note': 'История роста хранится только в этом браузере: один снимок размеров в день (до 90 дней), который делается при загрузке этой страницы или обзора базы данных. Другие браузеры и пользователи её не видят.',

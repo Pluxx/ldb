@@ -252,14 +252,17 @@ export function createSidebar() {
   /** "Pinned" section for the database of the current route (current server only). */
   function pinnedRowsFor(r) {
     if (!conn || !r.db || String(r.conn) !== String(conn)) return null;
-    const list = pinnedTables(conn).filter((x) => x.db === r.db && (x.schema || '') === (caps.schemas ? (r.schema || '') : '') && match(x.name));
+    // schema engines: the route's schema, or every schema while the route names none (database page)
+    const allSchemas = !!caps.schemas && !r.schema;
+    const list = pinnedTables(conn).filter((x) => x.db === r.db && (allSchemas || (x.schema || '') === (caps.schemas ? (r.schema || '') : '')) && match(x.name));
     if (!list.length) return null;
     const open = filter ? true : !expanded.has('pinned|closed');
     return row({
       kind: 'group', db: r.db, schema: r.schema, level: 1, key: 'pinned', icon: 'pin', label: t('sidebar.pinned'), count: list.length,
       expandable: true, open, onToggle: () => toggle('pinned|closed'),
       children: list.map((x) => row({
-        kind: 'table', db: x.db, schema: x.schema, name: x.name, level: 2, icon: 'table', label: x.name, title: x.name,
+        kind: 'table', db: x.db, schema: x.schema, name: x.name, level: 2, icon: 'table',
+        label: allSchemas && x.schema ? `${x.schema}.${x.name}` : x.name, title: x.schema ? `${x.schema}.${x.name}` : x.name,
         current: r.db === x.db && (r.schema ?? '') === (x.schema ?? '') && r.table === x.name,
         href: href.table(conn, x.db, x.schema, x.name, 'browse'),
       })),

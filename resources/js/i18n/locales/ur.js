@@ -238,6 +238,7 @@ export default {
   'insights.col.growth': 'اضافہ',
   'insights.growth.d7': '7 دن میں {pct}',
   'insights.growth.d30': '30 دن میں {pct}',
+  'insights.growth.sinceDay': '{date} سے {pct}',
   'insights.growth.since': '{date} کے مقابلے میں',
   'insights.growth.trend': '{name} کے سائز کا رجحان',
   'insights.growth.note': 'اضافے کی تاریخ صرف اسی براؤزر میں محفوظ ہوتی ہے: روزانہ سائز کا ایک اسنیپ شاٹ (90 دن تک)، جو یہ صفحہ یا ڈیٹابیس کا جائزہ کھلنے پر لیا جاتا ہے۔ دوسرے براؤزر اور صارفین اسے نہیں دیکھتے۔',

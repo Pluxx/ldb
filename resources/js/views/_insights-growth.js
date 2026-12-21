@@ -32,6 +32,17 @@ export function historyKey(server, db, schema) {
   return `insights.growth.${server || ''}|${db}${schema ? `@${schema}` : ''}`;
 }
 
+/**
+ * Key of the "recorded on" day marker that belongs to a historyKey(). A separate prefix, so it can
+ * never equal the history key of another database (`<key>.day` would for a database named "x.day").
+ */
+export const dayMarkerKey = (key) => key.replace(/^insights\.growth\./, 'insights.growthDay.');
+
+/** Local Date (midnight) of a 'YYYY-MM-DD' day key, for display (new Date(key) would be UTC). */
+export function dayDate(key) {
+  return new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, Number(key.slice(8, 10)));
+}
+
 const empty = () => ({ v: 1, names: [], days: [] });
 
 /** Validate whatever came out of storage; anything unexpected becomes an empty history. */
@@ -109,6 +120,24 @@ export function growth(points, days, key = 'bytes') {
   const base = points.find((p) => p !== last && daysBetween(p.d, last.d) <= days && p[key] !== null);
   if (!base || last[key] === null || !base[key]) return null;
   return { pct: ((last[key] - base[key]) / base[key]) * 100, from: base.d, to: last.d, span: daysBetween(base.d, last.d) };
+}
+
+/**
+ * Changes to show for a table's series: over 7 and over 30 days, each compared with the oldest
+ * snapshot inside the window. `exact` is false when that snapshot is younger than the window
+ * (short history), so the caller labels it "since <date>" instead of "in N days". The 30-day
+ * entry is left out when it compares with the same snapshot as the 7-day one.
+ * @param {{d: string, rows: number|null, bytes: number|null}[]} points
+ * @returns {{days: number, pct: number, from: string, span: number, exact: boolean}[]}
+ */
+export function growthLines(points) {
+  const out = [];
+  for (const days of [7, 30]) {
+    const g = growth(points, days);
+    if (!g || out.some((x) => x.from === g.from)) continue;
+    out.push({ days, pct: g.pct, from: g.from, span: g.span, exact: g.span >= days });
+  }
+  return out;
 }
 
 /**

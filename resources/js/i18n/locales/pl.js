@@ -248,6 +248,7 @@ export default {
   'insights.col.growth': 'Wzrost',
   'insights.growth.d7': '{pct} w 7 dni',
   'insights.growth.d30': '{pct} w 30 dni',
+  'insights.growth.sinceDay': '{pct} od {date}',
   'insights.growth.since': 'W porównaniu z {date}',
   'insights.growth.trend': 'Trend rozmiaru {name}',
   'insights.growth.note': 'Historia wzrostu jest zapisywana tylko w tej przeglądarce: jedna migawka rozmiarów dziennie (do 90 dni), wykonywana przy wczytaniu tej strony lub przeglądu bazy danych. Inne przeglądarki i użytkownicy jej nie widzą.',

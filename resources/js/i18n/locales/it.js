@@ -243,6 +243,7 @@ export default {
   'insights.col.growth': 'Crescita',
   'insights.growth.d7': '{pct} in 7 giorni',
   'insights.growth.d30': '{pct} in 30 giorni',
+  'insights.growth.sinceDay': '{pct} dal {date}',
   'insights.growth.since': 'Rispetto al {date}',
   'insights.growth.trend': 'Andamento delle dimensioni di {name}',
   'insights.growth.note': 'La cronologia della crescita è salvata solo in questo browser: un’istantanea delle dimensioni al giorno (fino a 90 giorni), presa quando si carica questa pagina o la panoramica del database. Altri browser e utenti non la vedono.',
