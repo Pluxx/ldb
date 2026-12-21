@@ -19,8 +19,9 @@ import { highlightSql } from '../sql/highlight.js';
  * @param {{serialize: (idx: number[], fmt: string) => string}} grid
  * @param {number} count  rows in the set
  * @param {number} n  1-based set number
+ * @param {() => import('./menu.js').MenuItem[]} [extra]  more entries (after a separator), e.g. the server export
  */
-function setExportButton(grid, count, n) {
+function setExportButton(grid, count, n, extra) {
   const btn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm ms-auto', 'aria-label': t('sql.exportSet', { n }) }, icon('download'), h('span', { class: 'hidden sm:inline' }, t('browse.export')));
   const all = () => Array.from({ length: count }, (_, i) => i);
   bindMenu(btn, () => [
@@ -28,6 +29,7 @@ function setExportButton(grid, count, n) {
     { label: t('grid.copyJson'), icon: 'braces', onSelect: () => copyText(grid.serialize(all(), 'json')).then(() => toast.success(t('grid.copiedRows', { n: count }))) },
     { label: t('browse.downloadJson'), icon: 'file-down', onSelect: () => downloadText(`result-set-${n}.json`, grid.serialize(all(), 'json'), 'application/json') },
     { label: t('browse.downloadTsv'), icon: 'file-down', onSelect: () => downloadText(`result-set-${n}.tsv`, grid.serialize(all(), 'tsv'), 'text/tab-separated-values') },
+    ...(extra ? [{ separator: true }, ...extra()] : []),
   ], { align: 'end' });
   return btn;
 }
@@ -43,6 +45,8 @@ function setExportButton(grid, count, n) {
  * @param {string} [o.tableName]
  * @param {Array} [o.columns]  grid columns for the first set (default: q.columns)
  * @param {string} [o.setHeight='h-72']  height class of each set when there are several
+ * @param {() => import('./menu.js').MenuItem[]} [o.firstExportItems]  extra export entries of result set 1 when
+ *   there are several sets (the caller then leaves out its own export button, so set 1 has one menu)
  * @returns {{el: HTMLElement, grid: object|null, grids: object[], destroy: () => void}}  grid = first set's grid
  */
 export function createResultView(q, o = {}) {
@@ -80,7 +84,7 @@ export function createResultView(q, o = {}) {
   const sets = [h('section', { class: `flex ${height} shrink-0 flex-col`, 'aria-label': t('sql.resultSetN', { n: 1 }) },
     h('div', { class: 'flex items-center gap-2 border-b border-border bg-surface-2 px-3 py-1 text-xs' },
       h('span', { class: 'font-medium' }, t('sql.resultSetN', { n: 1 })), h('span', { class: 'text-muted tabular-nums' }, plural('sql.rows', q.rows.length)),
-      setExportButton(first, q.rows.length, 1)), first.el)];
+      setExportButton(first, q.rows.length, 1, o.firstExportItems)), first.el)];
   q.more_results.forEach((m, i) => {
     const setLabel = t('sql.resultSetN', { n: i + 2 });
     const meta = m.is_result_set ? plural('sql.rows', m.rows.length) : plural('sql.affected', m.affected ?? 0);

@@ -274,6 +274,9 @@ export default {
       setChildren(resultsBox, noticeBox, tabsEl?.el, tabsEl ? tabsEl.panel(h('div', { class: 'flex min-h-0 flex-1 flex-col' }, shown)) : shown);
     }
 
+    /** "Export result…" (server-side export of the statement, every format). */
+    const serverExport = (q) => ({ label: t('export.queryResult'), icon: 'download', onSelect: () => navigate(href.export(conn, { db: activeTab()?.db || undefined, schema: activeTab()?.schema || undefined, query: q.sql })) });
+
     function resultHeader(q, r = {}) {
       const bits = [];
       if (q.error_code === 'cancelled') bits.push(h('span', { class: 'badge badge-warning' }, icon('square'), t('sql.cancelled')));
@@ -286,7 +289,8 @@ export default {
       else if (r.tx === 'atomic' && !r.cancelled) bits.push(h('span', { class: 'badge badge-success', title: t('sql.committedHint') }, icon('layers'), t('sql.committed')));
       if (q.editable && !ctx.readOnly) bits.push(h('span', { class: 'badge badge-accent', title: t('sql.editableHint') }, icon('pencil'), t('sql.editable')));
       const actions = [];
-      if (q.is_result_set && !q.error) {
+      // several result sets: each set has its own export menu (set 1's also offers the server export)
+      if (q.is_result_set && !q.error && !q.more_results?.length) {
         const exp = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': t('browse.export') }, icon('download'), h('span', { class: 'hidden sm:inline' }, t('browse.export')));
         const all = q.rows.map((_, i) => i);
         bindMenu(exp, () => [
@@ -295,7 +299,7 @@ export default {
           { label: t('browse.downloadJson'), icon: 'file-down', onSelect: () => downloadText('result.json', currentGrid.serialize(all, 'json'), 'application/json') },
           { label: t('browse.downloadTsv'), icon: 'file-down', onSelect: () => downloadText('result.tsv', currentGrid.serialize(all, 'tsv'), 'text/tab-separated-values') },
           { separator: true },
-          { label: t('export.queryResult'), icon: 'download', onSelect: () => navigate(href.export(conn, { db: activeTab()?.db || undefined, schema: activeTab()?.schema || undefined, query: q.sql })) },
+          serverExport(q),
         ], { align: 'end' });
         actions.push(exp);
       }
@@ -310,6 +314,7 @@ export default {
       const editable = !ctx.readOnly /* read-only connection */ && q.is_result_set && !q.error && q.editable && q.editable.primary_key?.every((k) => q.columns.some((c) => c.name === k));
       const tb = activeTab();
       const view = createResultView(q, {
+        firstExportItems: () => [serverExport(q)],
         quote,
         dialect: overview?.info?.driver,
         columns: q.is_result_set ? q.columns.map((c) => ({ name: c.name, type: c.type, primary: !!q.editable?.primary_key?.includes(c.name) && c.table === q.editable?.table })) : undefined,
