@@ -59,6 +59,17 @@ final class Config
         'sso_allow_arbitrary_server' => false,
         // Private directory for used SSO nonces (default: <sys_get_temp_dir()>/ldb_sso_<hash>).
         'sso_nonce_dir' => null,
+        // Direct login for control panels (public/signon.php, docs/sso.md): a panel page posts the
+        // plain DB credentials as a form. Off by default; also needs direct_login_origins.
+        'direct_login' => false,
+        // Panel origins allowed to post it, e.g. ['https://panel.example.com'] (Origin/Referer check).
+        'direct_login_origins' => [],
+        // Preset ids direct login may use ([] = all presets; free hosts/SQLite as on the login form).
+        'direct_login_allowed_presets' => [],
+        // Skip the 2FA code step for direct logins (the panel authenticates the user itself).
+        'direct_login_bypass_2fa' => false,
+        // Origins that may show LDB in an iframe (CSP frame-ancestors); [] = none (X-Frame-Options: DENY).
+        'frame_ancestors' => [],
         // Two-factor authentication (SECURITY.md → Two-factor authentication). Key (≥ 32 bytes)
         // for encrypting 2FA records; empty = 2FA unavailable.
         'secret_key' => '',

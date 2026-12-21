@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ldb;
 
+use Ldb\Http\Origin;
+
 /**
  * Friendly validation of a configuration array. Errors are fatal (the app cannot work as
  * configured); warnings are logged. Messages name options and preset ids, never values or paths.
@@ -169,13 +171,24 @@ final class ConfigValidator
         if (is_array($c['sqlite_paths'] ?? null) && $c['sqlite_paths'] !== [] && ($c['sqlite_password_hash'] ?? '') === '' && empty($c['sqlite_allow_no_password'])) {
             $warnings[] = "'sqlite_paths' is set without 'sqlite_password_hash'; SQLite logins will be refused. Set a hash or 'sqlite_allow_no_password' => true.";
         }
+        // Direct login / iframe embedding: entries must be exact origins (Http\Origin).
+        foreach (['direct_login_origins', 'frame_ancestors'] as $key) {
+            [, $invalid] = Origin::parseList(is_array($c[$key] ?? null) ? $c[$key] : []);
+            if ($invalid !== []) {
+                $warnings[] = "Option '$key' has " . count($invalid) . ' invalid ' . (count($invalid) === 1 ? 'entry' : 'entries')
+                    . " (ignored). Use origins like 'https://panel.example.com': scheme, host and optional port, without path or wildcard.";
+            }
+        }
+        if (!empty($c['direct_login']) && Origin::parseList($c['direct_login_origins'] ?? [])[0] === []) {
+            $warnings[] = "'direct_login' is on but 'direct_login_origins' has no valid origin, so direct login stays off. Add the origin of your panel, e.g. 'https://panel.example.com'.";
+        }
         $ids = [];
         foreach (is_array($c['servers'] ?? null) ? $c['servers'] : [] as $p) {
             if (is_array($p) && isset($p['id'])) {
                 $ids[(string) $p['id']] = true;
             }
         }
-        foreach (['sso_allowed_presets', 'twofa_required'] as $key) {
+        foreach (['sso_allowed_presets', 'twofa_required', 'direct_login_allowed_presets'] as $key) {
             foreach (is_array($c[$key] ?? null) ? $c[$key] : [] as $id) {
                 if (is_scalar($id) && $ids !== [] && !isset($ids[(string) $id])) {
                     $warnings[] = "Option '$key' names preset '" . $id . "', which is not defined in 'servers'.";

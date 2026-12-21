@@ -9,6 +9,9 @@ The browser then opens `sso.php` with that token.
 panel ──(token)──▶ browser ──POST/GET sso.php──▶ LDB: verify → log in → 303 index.php#/c/{conn}/…
 ```
 
+Panels that cannot create tokens can post the plain credentials instead: see
+[Direct login (plain credentials)](#direct-login-plain-credentials) below.
+
 ## Enable it
 
 In `config/config.php`:
@@ -132,3 +135,158 @@ both machines), `… token already used (replay)`, `… preset "x" is not in sso
 `… replay protection store unavailable` (the nonce directory must be private: 0700 and owned by
 the PHP user), `… login failed (twofa_required): …` (2FA is enabled for that login; see
 `sso_bypass_2fa`), or `… login failed (db_error): …`.
+
+## Direct login (plain credentials)
+
+Some panels cannot create tokens, or you do not want a shared secret. Then the panel's page can
+post the plain database user and password as an ordinary HTML form to `signon.php`. LDB logs the
+user in and opens the app, exactly as if the user had filled in the login form.
+
+```
+panel page (allowed origin) ──POST signon.php (user, password, preset …)──▶ LDB: check origin → log in → 303 index.php#/c/{conn}/…
+```
+
+### Enable it
+
+In `config/config.php`:
+
+```php
+'direct_login' => true,
+'direct_login_origins' => ['https://panel.example.com'], // required: the origin(s) of the panel pages
+'direct_login_allowed_presets' => ['mariadb'],           // [] = all presets (and free hosts/SQLite as on the login form)
+'direct_login_bypass_2fa' => false,                      // true = skip the 2FA code step (the panel vouches for the user)
+```
+
+The same from the environment (handy with Docker; lists are comma-separated):
+
+```sh
+LDB_DIRECT_LOGIN=1
+LDB_DIRECT_LOGIN_ORIGINS=https://panel.example.com,https://panel2.example.com
+LDB_DIRECT_LOGIN_ALLOWED_PRESETS=mariadb
+```
+
+Direct login is off by default, and it stays off while `direct_login_origins` has no valid entry
+(`php bin/setup --check` warns about that and about invalid entries).
+An origin is `scheme://host[:port]` without a path, for example `https://panel.example.com` or
+`http://10.0.0.5:8080`. Every entry must match exactly: no wildcards, and
+`https://panel.example.com` does not cover `https://www.panel.example.com`. Write
+internationalised domain names in their `xn--` form. Please read the direct-login section in
+[SECURITY.md](../SECURITY.md) before you enable it.
+
+On nginx, also add a `location = /signon.php` block (see `docs/nginx.conf.example`), because the
+example configuration only runs the PHP files it lists.
+
+### The form
+
+The page of the panel must post the form itself. A button that the user clicks is the simplest
+way. An auto-submitting form (`form.submit()` from the panel's own script) works as well.
+
+```html
+<form method="post" action="https://ldb.example.com/signon.php" target="_blank">
+  <input type="hidden" name="preset" value="mariadb">
+  <input type="hidden" name="user" value="shop_42">
+  <input type="hidden" name="password" value="…">         <!-- HTML-escape every value -->
+  <input type="hidden" name="database" value="shop_42">
+  <button>Open database tool</button>
+</form>
+```
+
+`target="_blank"` opens LDB in a new tab. Leave it out to open LDB in the same tab.
+
+| field | | |
+|---|---|---|
+| `preset` | string | id of a `servers` preset. **Or** `driver` (`mysql`/`pgsql`/`sqlite`/`sqlsrv`) + `host` (+ `port`), only if the login form allows free hosts (`allow_arbitrary_server`, not `only_presets`) and `direct_login_allowed_presets` is empty. Not both |
+| `user`, `password` | string | database credentials. For SQLite, `password` is the SQLite login password |
+| `database` | string, optional | default database (SQLite: the file path, which must be inside `sqlite_paths`) |
+| `schema` | string, optional | used with `database` for the start page (`db@schema`) |
+| `read_only` | `1`/`true`/`on`, optional | connect read-only |
+| `label` | string, optional | name shown in the connection switcher |
+| `redirect` | string, optional | start page as an app route such as `#/c/{conn}/sql`, validated like the SSO `redirect` claim. Default: `database`, or else the server overview |
+
+Every field must be a single value of at most 4096 bytes. Other fields are ignored.
+
+### Rules
+
+- **POST only, as `application/x-www-form-urlencoded`** (the default encoding of an HTML form).
+  GET requests, other content types and requests with any query string (`signon.php?…`) are
+  refused. Credentials never belong in a URL: URLs end up in browser history and access logs.
+  If a request had `password` or `user` in its URL, the log says so (never the value), so you
+  know that the password should be changed.
+- **Origin check (login CSRF).** The browser's `Origin` header must be one of
+  `direct_login_origins`. Only when a browser sends no `Origin` header does LDB use the origin of
+  the `Referer` instead. Without either, the request is refused. This is why the form must be
+  posted by a page that is served from an allowed origin. A form on any other website, a local
+  HTML file, a `data:` URL or a sandboxed iframe (`Origin: null`) does not work. The panel page
+  must also not use the referrer policies `no-referrer` or `same-origin` (header, `<meta
+  name="referrer">` or `rel="noreferrer"` on the form): browsers then send `Origin: null` and no
+  `Referer`, and LDB refuses the request. The browser default (`strict-origin-when-cross-origin`)
+  works.
+- **Same checks as the login form** (`LoginService`): preset lookup, `only_presets`, free hosts
+  only with `allow_arbitrary_server`, host validation, the SQLite password and `sqlite_paths`,
+  forced read-only from the preset or the global config. A request can add read-only but never
+  remove it. `direct_login_allowed_presets` narrows the presets further. A non-empty list
+  also refuses free hosts and SQLite files.
+- **Two-factor authentication:** when the login has 2FA enabled, LDB keeps the verified login
+  as a pending sign-in and opens the normal code step (`index.php#/login`). After the code, the
+  user lands on the server overview. With `direct_login_bypass_2fa` the code step is skipped
+  (and so is the `twofa_required` setup). Please only use that when the panel authenticates its users
+  strongly itself.
+- **Rate limit:** failures after the origin check (bad fields, wrong password, unknown preset …)
+  count per client IP (per /64 for IPv6) with `login_max_attempts` per `login_window`, in a
+  counter separate from the login form and SSO. Requests refused earlier (method, content type,
+  query string, origin) are not counted, so that another website cannot use its visitors'
+  browsers to lock them out.
+- **Errors** show one generic "invalid" page; the reason goes to the PHP error log. The
+  password is never logged.
+
+### Sessions, new tabs and iframes
+
+On success LDB adds the connection to the browser's LDB session (a session can hold several
+connections), regenerates the session ID and answers `303` to `index.php#…`.
+
+- **Panel on another site** (for example `panel.example.net` and `ldb.example.com`): the
+  `SameSite=Strict` session cookies are not sent with a POST from another site, so the request
+  starts a **new** LDB session, and an LDB session that the browser already had is replaced. The browser
+  still stores the new cookies, because the request is a top-level navigation. The `303`
+  follow-up to `index.php` also arrives without cookies, but `index.php` does not need them. The
+  app's own API requests are same-origin and carry them. This is the same as for SSO links.
+- **Panel on the same site** (for example `panel.example.com` and `db.example.com`): the cookies
+  are sent, and the new connection is added to the existing session. If that session already has
+  connections and the login needs a 2FA code, the code step opens in "add connection" mode.
+- **New tab or same tab** both work (`target="_blank"` or none).
+- **Iframe:** LDB refuses to be framed by default (`frame-ancestors 'none'`,
+  `X-Frame-Options: DENY`). `'frame_ancestors' => ['https://panel.example.com']` sends
+  `Content-Security-Policy: frame-ancestors https://panel.example.com` instead (and no
+  `X-Frame-Options`), using the same origin format as `direct_login_origins`. Post the form with
+  `target="<iframe name>"`. **This only works when the panel and LDB are on the same site.** In
+  a cross-site iframe, browsers neither store nor send `SameSite=Strict` cookies, and many
+  browsers block third-party cookies anyway. LDB then cannot keep a session in the frame, and every
+  login ends up on the login form again. LDB has no option to relax its cookies to
+  `SameSite=None`. For a panel on another site, please open LDB in a new tab.
+
+### SSO token or direct login?
+
+| | SSO token (`sso.php`) | Direct login (`signon.php`) |
+|---|---|---|
+| Panel needs | the shared `sso_secret` and AES-GCM code | only an HTML form |
+| Password in the browser | encrypted inside the token | plain, in the page source of the panel and in the POST body |
+| Replay | one-time, expires in seconds | a captured form can be posted again as long as the password is valid |
+| Who can start a login | holders of the secret (any credentials, every allowed server) | anyone who knows the DB password, but only from a page of an allowed origin |
+| Origin restriction | none needed (the secret authenticates the panel) | `direct_login_origins` (login-CSRF protection) |
+| 2FA-enabled logins | refused unless `sso_bypass_2fa` | normal code step unless `direct_login_bypass_2fa` |
+| GET links | possible (not recommended) | never |
+
+Prefer **SSO tokens** when the panel should not show database passwords to the browser, for example when the
+panel itself holds the passwords and the users do not know them, or when links are sent outside
+the panel. **Direct login** fits panels whose users already know (or may see) their database
+password, and where adding the token code is not possible. It is equivalent to typing the
+password into the login form, with the panel filling it in.
+
+### Troubleshooting
+
+The reason is in the PHP error log, for example
+`[ldb] Direct login rejected: Origin https://other.example is not in direct_login_origins`,
+`… no Origin or Referer header`, `… content type must be application/x-www-form-urlencoded`,
+`… query-string parameters are not accepted`, `… preset "x" is not in direct_login_allowed_presets`,
+`… direct login is disabled (direct_login is off)`, `… rate limited`, or
+`… login failed (db_error): …`.

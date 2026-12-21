@@ -55,6 +55,7 @@ Features that a driver cannot support are hidden automatically. See the [changel
 **Security**
 - Credentials encrypted in the session, CSRF protection, strict CSP, login rate limiting, server-side read-only connections
 - Optional two-factor authentication (TOTP and recovery codes) and single sign-on links for control panels
+- Optional direct login for control panels: the panel posts the database user and password, so its users skip the login form (origin-checked, off by default)
 
 **Usability and languages**
 - Command palette (Ctrl/Cmd+K), keyboard shortcuts, light, dark or system theme, mobile friendly layout, no CDN (works offline)
@@ -152,7 +153,7 @@ Running `composer install` is optional. If `vendor/` is missing, `src/autoload.p
 
 ### c) nginx + PHP-FPM
 
-Please see [`docs/nginx.conf.example`](docs/nginx.conf.example). The document root is `public/`, and only `index.php`, `api.php` and `sso.php` are executed.
+Please see [`docs/nginx.conf.example`](docs/nginx.conf.example). The document root is `public/`, and only `index.php`, `api.php`, `sso.php` and `signon.php` are executed.
 `client_max_body_size` should match `upload_max`, buffering is switched off for streaming exports, and `HTTPS on` is passed to PHP.
 
 ### d) Docker development stack

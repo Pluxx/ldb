@@ -19,6 +19,7 @@ use Ldb\Controller\TableController;
 use Ldb\Controller\TwoFactorController;
 use Ldb\Db\DriverFactory;
 use Ldb\Http\ApiException;
+use Ldb\Http\Origin;
 use Ldb\Http\Request;
 use Ldb\Http\Response;
 
@@ -157,10 +158,13 @@ final class Kernel
         $response = $this->handleAction($request);
         if ($request->action() === 'export.download') {
             // The export view submits into a hidden same-origin iframe and reads the JSON error
-            // from it; DENY would hide the message. Still not frameable by other origins.
-            $response = $response
-                ->withHeader('X-Frame-Options', 'SAMEORIGIN')
-                ->withHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'self'");
+            // from it; DENY would hide the message. Still not frameable by other origins, except
+            // the frame_ancestors origins when LDB itself is embedded (every ancestor is checked).
+            $ancestors = Origin::frameAncestors($this->config);
+            $response = $ancestors === null
+                ? $response->withHeader('X-Frame-Options', 'SAMEORIGIN')
+                    ->withHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'self'")
+                : $response->withHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'self' " . $ancestors);
         }
         return $response;
     }

@@ -9,11 +9,11 @@ use Ldb\Db\DriverFactory;
 use Ldb\Http\ApiException;
 
 /**
- * The one code path that turns login input into a stored connection — used by `auth.login`
- * and by SSO links (public/sso.php), so both apply exactly the same policy: rate limit,
- * DriverFactory::resolveLogin() (presets, allow_arbitrary_server, host checks, SQLite
- * password/paths, forced read-only), a real connection test, the two-factor check, then
- * session-id regeneration.
+ * The one code path that turns login input into a stored connection — used by `auth.login`,
+ * SSO links (public/sso.php) and direct logins (public/signon.php), so all apply exactly the
+ * same policy: rate limit, DriverFactory::resolveLogin() (presets, allow_arbitrary_server,
+ * host checks, SQLite password/paths, forced read-only), a real connection test, the
+ * two-factor check, then session-id regeneration.
  */
 final class LoginService
 {
@@ -28,6 +28,11 @@ final class LoginService
     public const PENDING = 'pending_2fa';
     public const PENDING_TTL = 300;
     public const MAX_CODE_ATTEMPTS = 5;
+
+    /** Login channels (login() $via): the login form, an SSO token, a direct (plain credentials) login. */
+    public const VIA_FORM = 'form';
+    public const VIA_SSO = 'sso';
+    public const VIA_DIRECT = 'direct';
 
     public function __construct(
         Config $config,
@@ -67,13 +72,15 @@ final class LoginService
      * Two-factor authentication (TwoFactor): when the login has 2FA enabled, nothing is stored
      * yet — the verified parameters are kept as an encrypted, short-lived pending login and
      * ['twofa_required' => true] is returned; verifySecondFactor() completes it. SSO logins
-     * ($sso) of 2FA-enabled identities are refused unless `sso_bypass_2fa` is set.
+     * (VIA_SSO) of 2FA-enabled identities are refused unless `sso_bypass_2fa` is set; direct
+     * logins (VIA_DIRECT) get the normal code step unless `direct_login_bypass_2fa` is set.
      * @param array<string,mixed> $input auth.login parameters
      * @param bool|null $allowArbitrary override for free host entry (null = login-page policy)
+     * @param string $via login channel (VIA_* constant)
      * @return array{conn?:string,twofa_required?:bool,twofa_enroll?:bool}
      * @throws ApiException
      */
-    public function login(array $input, string $rateKey, ?bool $allowArbitrary = null, bool $sso = false): array
+    public function login(array $input, string $rateKey, ?bool $allowArbitrary = null, string $via = self::VIA_FORM): array
     {
         if ($this->limiter->tooManyAttempts($rateKey)) {
             throw ApiException::rateLimited();
@@ -83,8 +90,8 @@ final class LoginService
             $params = $this->factory->resolveLogin($input, $allowArbitrary);
             $db = $this->factory->connect($params);
             $info = $db->serverInfo();
-            $state = ($sso && $this->config->bool('sso_bypass_2fa')) ? TwoFactor::OFF : $this->twoFactor->loginState($params);
-            if ($sso && $state === TwoFactor::ENABLED) {
+            $state = $this->bypassesTwoFactor($via) ? TwoFactor::OFF : $this->twoFactor->loginState($params);
+            if ($via === self::VIA_SSO && $state === TwoFactor::ENABLED) {
                 error_log('[ldb] SSO login of ' . TwoFactor::describe(TwoFactor::identity($params))
                     . ' rejected: two-factor authentication is enabled for it (set sso_bypass_2fa to let the panel vouch for the user)');
                 throw new ApiException('Two-factor authentication is enabled for this login; SSO is not allowed', 'twofa_required', 403);
@@ -110,6 +117,13 @@ final class LoginService
         $conn = $this->session->addConnection($params, $meta);
         $this->session->csrf()->regenerate();
         return ['conn' => $conn] + ($state === TwoFactor::ENROLL ? ['twofa_enroll' => true] : []);
+    }
+
+    /** The panel vouches for the user (`sso_bypass_2fa` / `direct_login_bypass_2fa`): no second factor. */
+    private function bypassesTwoFactor(string $via): bool
+    {
+        return ($via === self::VIA_SSO && $this->config->bool('sso_bypass_2fa'))
+            || ($via === self::VIA_DIRECT && $this->config->bool('direct_login_bypass_2fa'));
     }
 
     /**

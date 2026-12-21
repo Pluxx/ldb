@@ -65,7 +65,7 @@ final class SsoEndpoint
             $session = new SessionManager($this->config, $request);
             $service = new LoginService($this->config, $session, new DriverFactory($this->config), $limiter);
             // SSO flag: a 2FA-enabled login is refused unless sso_bypass_2fa (LoginService).
-            $conn = (string) ($service->login($input, $key, $allowArbitrary, true)['conn'] ?? '');
+            $conn = (string) ($service->login($input, $key, $allowArbitrary, LoginService::VIA_SSO)['conn'] ?? '');
             $fragment = Sso::redirectFragment($claims, $conn);
         } catch (ApiException $e) {
             // LoginService already counted the failure.
@@ -92,7 +92,8 @@ final class SsoEndpoint
         return self::page(400, 'This sign-on link is invalid or has expired.');
     }
 
-    private static function page(int $status, string $message): Response
+    /** Generic sign-on error page (also used by DirectLoginEndpoint). */
+    public static function page(int $status, string $message): Response
     {
         $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $html = '<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -107,7 +108,8 @@ final class SsoEndpoint
         return self::harden(Response::html($html, $status));
     }
 
-    private static function harden(Response $r): Response
+    /** No caching, no Referer, no indexing (also used by DirectLoginEndpoint). */
+    public static function harden(Response $r): Response
     {
         return $r->withHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private')
             ->withHeader('Pragma', 'no-cache')

@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /*
- * Common bootstrap for public/index.php and public/api.php:
+ * Common bootstrap for the public/*.php entry points:
  * error handling, configuration and security headers. Returns the Config instance.
  */
 
@@ -59,12 +59,17 @@ set_error_handler(static function (int $severity, string $message, string $file 
 
 if (PHP_SAPI !== 'cli' && !headers_sent()) {
     header_remove('X-Powered-By');
+    // frame_ancestors (default none): origins that may embed LDB in an iframe, e.g. a control panel.
+    $frameAncestors = \Ldb\Http\Origin::frameAncestors($config);
     header("Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
         . "script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; "
-        . "form-action 'self'; frame-ancestors 'none'");
+        . "form-action 'self'; frame-ancestors " . ($frameAncestors ?? "'none'"));
     header('X-Content-Type-Options: nosniff');
     header('Referrer-Policy: no-referrer');
-    header('X-Frame-Options: DENY');
+    if ($frameAncestors === null) {
+        // X-Frame-Options cannot list origins; with frame_ancestors set, CSP alone decides.
+        header('X-Frame-Options: DENY');
+    }
     header('Cross-Origin-Opener-Policy: same-origin');
     header('Cross-Origin-Resource-Policy: same-origin');
     header('X-Permitted-Cross-Domain-Policies: none');

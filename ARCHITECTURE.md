@@ -47,16 +47,18 @@ package.json               devDeps: tailwindcss, @tailwindcss/cli, esbuild, luci
 public/index.php           SPA shell (HTML, loads assets/dist/app.js + app.css)
 public/api.php             JSON API front controller
 public/sso.php             single sign-on entry point (docs/sso.md; Auth\SsoEndpoint)
+public/signon.php          direct login (plain credentials posted by a panel; docs/sso.md; Auth\DirectLoginEndpoint)
 public/assets/dist/        BUILT, committed
 config/config.sample.php   copy to config/config.php (optional)
 resources/js/, resources/css/app.css   frontend sources
 src/autoload.php           PSR-4 fallback when vendor/ missing
 src/bootstrap.php          error handling, config loading, security headers
 src/Config.php
-src/Http/{Request,Response,ApiException}.php
+src/Http/{Request,Response,ApiException,Origin}.php   (Origin: origin parsing, frame_ancestors)
 src/Auth/{SessionManager,Csrf,Crypto,RateLimiter}.php
-src/Auth/LoginService.php       the one login path (auth.login + SSO): rate limit, resolveLogin, connect, store
+src/Auth/LoginService.php       the one login path (auth.login, SSO, direct login): rate limit, resolveLogin, connect, store
 src/Auth/{Sso,SsoEndpoint,SsoNonceStore,SsoException}.php   SSO tokens (AES-256-GCM/HKDF), one-time nonces
+src/Auth/{DirectLogin,DirectLoginEndpoint}.php   direct login: origin check, form fields → login input
 src/Auth/{Totp,TwoFactor,TwoFactorStore}.php   2FA: RFC 6238 TOTP, policy/recovery codes, encrypted per-identity records
 src/Controller/TwoFactorController.php   twofa.* actions (self-service setup/disable)
 bin/twofa                  CLI: list / reset 2FA records (lost devices)
