@@ -236,9 +236,36 @@ so an upgrade does not affect them. See [CHANGELOG.md](../CHANGELOG.md) for what
 
 ## 3. Configuration
 
-Configuration is optional. Every key has a default. To change anything, copy
-`config/config.sample.php` to `config/config.php` and edit the copy. The file returns a PHP
-array:
+Configuration is optional. Every key has a default, and without a config file LDB offers the
+local MySQL/MariaDB and PostgreSQL servers.
+
+### 3.0 Quick setup
+
+There are three ways to configure LDB. They can be combined; later ones win
+(defaults, then `config/config.php`, then environment variables).
+
+**1. The setup wizard.** Run it on the server:
+
+```sh
+php bin/setup
+```
+
+It detects local MySQL/MariaDB, PostgreSQL and SQL Server instances, asks whether to offer
+them, to allow only presets, to force read-only, to enable two-factor authentication (it
+generates `secret_key` and creates the `data_dir`) and single sign-on (it generates
+`sso_secret`). It shows the resulting file and writes `config/config.php` with mode 0640. It
+refuses to overwrite an existing file unless you pass `--force`.
+
+| Command | What it does |
+|---|---|
+| `php bin/setup` | Interactive wizard |
+| `php bin/setup --defaults` | No questions: detected local servers. Add `--read-only`, `--only-presets`, `--2fa[=DIR]`, `--sso`, `--no-detect` as needed |
+| `php bin/setup --check` | Validates the current configuration and the environment. Exit code 0 = usable (warnings are printed), 1 = errors |
+| `php bin/setup --print-secret` | Prints a fresh random 32-byte hex secret |
+| `--config=PATH`, `--force` | Use another file; overwrite an existing one |
+
+**2. A minimal file.** Copy `config/config.sample.php` (every option is documented there, in
+sections) to `config/config.php`, or write just what you need. The file returns a PHP array:
 
 ```php
 <?php
@@ -250,8 +277,32 @@ return [
 ];
 ```
 
-Keep `config/config.php` out of version control and readable only by the PHP user. If the file is
-missing, defaults are used. There is no environment-variable override.
+**3. Environment variables.** Any option can be set as `LDB_` plus the option name in capitals,
+which suits Docker and other containers:
+
+```sh
+LDB_READ_ONLY=1 LDB_QUERY_TIMEOUT=60 LDB_SQLITE_PATHS=/data/a,/data/b \
+LDB_SERVERS='[{"id":"db","label":"Main","driver":"mysql","host":"db","port":3306}]' php -S ...
+```
+
+Values are typed after the option's default: booleans accept `1/0`, `true/false`, `yes/no`,
+`on/off`; integers must be whole numbers; lists (`sqlite_paths`, `sso_allowed_presets`, ...)
+are comma-separated (or a JSON list); `twofa_required` takes a boolean or a list of preset
+ids; `cookie_secure` also accepts `auto`; `LDB_SERVERS` is a JSON list of presets. An empty
+variable is ignored. An invalid value stops LDB with a message naming the variable.
+With Docker: `docker run -e LDB_READ_ONLY=1 -e LDB_SERVERS='[...]' ...`, or `environment:` in
+Compose. For Apache `SetEnv` and PHP-FPM `env[...]`, the same names apply.
+
+**Validation.** LDB checks the configuration on every start. Unknown options (with a "did you
+mean" hint), values of the wrong type and secrets shorter than 32 bytes are logged as warnings
+through PHP's `error_log` (once per distinct set of warnings) and the setting is ignored or
+left as is. Invalid presets (missing `host`, duplicate `id`, unknown `driver`, bad `port` or
+`options`) and invalid environment values are fatal: LDB shows a configuration error page
+that names the option but never prints values or file paths. Run `php bin/setup --check` after
+every change.
+
+Keep `config/config.php` out of version control and readable only by the PHP user. If the file
+is missing, defaults are used.
 
 ### 3.1 All options
 

@@ -13,7 +13,35 @@ if (!class_exists(Config::class)) {
     require __DIR__ . '/autoload.php';
 }
 
-$config = Config::load(dirname(__DIR__) . '/config/config.php');
+try {
+    $config = Config::load(dirname(__DIR__) . '/config/config.php');
+} catch (\Ldb\ConfigException $e) {
+    // Fatal configuration problem: explain what to fix (option names only, no values or paths).
+    $lines = $e->errors();
+    if (PHP_SAPI === 'cli') {
+        fwrite(STDERR, $e->getMessage() . "\nCheck it with: php bin/setup --check\n");
+        exit(1);
+    }
+    http_response_code(500);
+    header('Cache-Control: no-store');
+    header('X-Content-Type-Options: nosniff');
+    if (substr((string) ($_SERVER['SCRIPT_NAME'] ?? ''), -8) === 'api.php') {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'error' => ['code' => 'config_error', 'message' => 'LDB configuration error: ' . implode(' ', $lines)]], JSON_UNESCAPED_SLASHES);
+    } else {
+        header('Content-Type: text/html; charset=utf-8');
+        header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'");
+        echo '<!doctype html><meta charset="utf-8"><title>LDB configuration error</title>'
+            . '<body style="font:16px/1.5 system-ui,sans-serif;max-width:46rem;margin:3rem auto;padding:0 1rem">'
+            . '<h1>LDB configuration error</h1><p>Please fix config/config.php (or the LDB_* environment variables):</p><ul>';
+        foreach ($lines as $line) {
+            echo '<li>' . htmlspecialchars($line, ENT_QUOTES, 'UTF-8') . '</li>';
+        }
+        echo '</ul><p>Run <code>php bin/setup --check</code> on the server to re-check.</p>';
+    }
+    error_log('[ldb] ' . str_replace("\n", ' ', $e->getMessage()));
+    exit;
+}
 
 error_reporting(E_ALL);
 ini_set('display_errors', $config->bool('debug') ? '1' : '0');

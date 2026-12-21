@@ -1,0 +1,291 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * LDB setup wizard.
+ *
+ *   php bin/setup                    interactive: asks a few questions and writes config/config.php
+ *   php bin/setup --defaults         non-interactive: writes a config with detected local servers
+ *   php bin/setup --check            validate the current configuration (exit 0 = ok, 1 = errors)
+ *   php bin/setup --print-secret     print a fresh random 32-byte hex secret
+ *
+ * Options: --force (overwrite an existing file), --config=PATH (default config/config.php),
+ *   with --defaults also: --read-only, --only-presets, --2fa[=DATA_DIR], --sso, --no-detect
+ */
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
+$root = dirname(__DIR__);
+require is_file($root . '/vendor/autoload.php') ? $root . '/vendor/autoload.php' : $root . '/src/autoload.php';
+
+use Ldb\Config;
+use Ldb\ConfigException;
+
+$opts = [];
+foreach (array_slice($argv, 1) as $arg) {
+    if (preg_match('/^--([a-z0-9-]+)(?:=(.*))?$/', $arg, $m) !== 1) {
+        fwrite(STDERR, "Unknown argument: $arg (try --help)\n");
+        exit(2);
+    }
+    $opts[$m[1]] = $m[2] ?? true;
+}
+$target = is_string($opts['config'] ?? null) ? $opts['config'] : $root . '/config/config.php';
+
+if (isset($opts['help'])) {
+    $doc = (string) file_get_contents(__FILE__, false, null, 0, 1400);
+    preg_match('/\/\*\n(.*?)\*\//s', $doc, $m);
+    echo preg_replace('/^ \* ?/m', '', $m[1] ?? ''), "\n";
+    exit(0);
+}
+
+function secret(): string
+{
+    return bin2hex(random_bytes(32));
+}
+
+if (isset($opts['print-secret'])) {
+    echo secret(), "\n";
+    exit(0);
+}
+
+if (isset($opts['check'])) {
+    exit(checkConfig($target));
+}
+
+function checkConfig(string $file): int
+{
+    if (!is_file($file)) {
+        echo "No config file at $file: LDB runs with its defaults (local MySQL and PostgreSQL servers).\n";
+    }
+    try {
+        $config = Config::load($file, null, false);
+        $warnings = $config->warnings();
+        $errors = [];
+    } catch (ConfigException $e) {
+        $warnings = $e->warnings();
+        $errors = $e->errors();
+    }
+    foreach ($errors as $e) {
+        echo "ERROR:   $e\n";
+    }
+    foreach ($warnings as $w) {
+        echo "WARNING: $w\n";
+    }
+    if ($errors === []) {
+        echo $warnings === [] ? "Configuration OK.\n" : 'Configuration valid with ' . count($warnings) . " warning(s).\n";
+        return 0;
+    }
+    echo count($errors) . " error(s). LDB will show a configuration error page until they are fixed.\n";
+    return 1;
+}
+
+/** Local servers that answer on their default port or socket. @return list<array<string,mixed>> */
+function detectServers(): array
+{
+    $found = [];
+    $tcp = static function (int $port): bool {
+        $s = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.3);
+        if ($s === false) {
+            return false;
+        }
+        fclose($s);
+        return true;
+    };
+    if ($tcp(3306) || file_exists('/var/run/mysqld/mysqld.sock') || file_exists('/run/mysqld/mysqld.sock')) {
+        $found[] = ['id' => 'local-mysql', 'label' => 'MySQL / MariaDB (local)', 'driver' => 'mysql', 'host' => $tcp(3306) ? '127.0.0.1' : 'localhost'] + ($tcp(3306) ? ['port' => 3306] : []);
+    }
+    if ($tcp(5432) || file_exists('/var/run/postgresql/.s.PGSQL.5432') || file_exists('/run/postgresql/.s.PGSQL.5432')) {
+        $found[] = ['id' => 'local-pgsql', 'label' => 'PostgreSQL (local)', 'driver' => 'pgsql', 'host' => $tcp(5432) ? '127.0.0.1' : 'localhost'] + ($tcp(5432) ? ['port' => 5432] : []);
+    }
+    if ($tcp(1433)) {
+        $found[] = ['id' => 'local-mssql', 'label' => 'SQL Server (local)', 'driver' => 'sqlsrv', 'host' => '127.0.0.1', 'port' => 1433];
+    }
+    return $found;
+}
+
+/** @param mixed $v */
+function exportValue($v, int $level = 1): string
+{
+    if (is_array($v)) {
+        if ($v === []) {
+            return '[]';
+        }
+        $pad = str_repeat('    ', $level + 1);
+        $isList = array_keys($v) === range(0, count($v) - 1);
+        $flat = !array_filter($v, 'is_array');
+        if ($flat && $level > 1) {
+            $parts = [];
+            foreach ($v as $k => $item) {
+                $parts[] = ($isList ? '' : exportValue($k) . ' => ') . exportValue($item, $level + 1);
+            }
+            return '[' . implode(', ', $parts) . ']';
+        }
+        $out = "[\n";
+        foreach ($v as $k => $item) {
+            $out .= $pad . ($isList ? '' : exportValue($k) . ' => ') . exportValue($item, $level + 1) . ",\n";
+        }
+        return $out . str_repeat('    ', $level) . ']';
+    }
+    if (is_string($v)) {
+        return "'" . str_replace(["\\", "'"], ["\\\\", "\\'"], $v) . "'";
+    }
+    return var_export($v, true);
+}
+
+/** @param array<string,mixed> $values */
+function renderConfig(array $values): string
+{
+    $out = "<?php\n\ndeclare(strict_types=1);\n\n/*\n * LDB configuration written by bin/setup on " . date('Y-m-d')
+        . ".\n * All options and their defaults: config/config.sample.php. Check with: php bin/setup --check\n"
+        . " * Keep this file out of version control and readable only by the PHP user.\n */\nreturn [\n";
+    foreach ($values as $k => $v) {
+        $out .= '    ' . exportValue($k) . ' => ' . exportValue($v) . ",\n";
+    }
+    return $out . "];\n";
+}
+
+function ensureDir(string $dir): void
+{
+    if (!is_dir($dir) && !@mkdir($dir, 0700, true)) {
+        fwrite(STDERR, "Warning: could not create $dir; create it (mode 0700, owned by the PHP user).\n");
+    }
+}
+
+/** Write the file with mode 0640 from the start. */
+function writeConfig(string $file, string $php): void
+{
+    $old = umask(0137);
+    $ok = @file_put_contents($file, $php) !== false;
+    umask($old);
+    if (!$ok) {
+        fwrite(STDERR, "Could not write $file\n");
+        exit(1);
+    }
+    @chmod($file, 0640);
+}
+
+$force = isset($opts['force']);
+if (is_file($target) && !$force) {
+    fwrite(STDERR, "$target already exists. Use --force to overwrite it, or --check to validate it.\n");
+    exit(1);
+}
+
+$values = [];
+$interactive = !isset($opts['defaults']);
+
+if ($interactive) {
+    $stdin = fopen('php://stdin', 'r');
+    $ask = static function (string $q, string $default = '') use ($stdin): string {
+        echo $q . ($default !== '' ? " [$default]" : '') . ': ';
+        $line = fgets($stdin);
+        if ($line === false) {
+            echo "\n";
+            fwrite(STDERR, "Input closed; nothing written. Use --defaults for non-interactive mode.\n");
+            exit(1);
+        }
+        $line = trim($line);
+        return $line === '' ? $default : $line;
+    };
+    $yes = static function (string $q, bool $default = false) use ($ask): bool {
+        $a = strtolower($ask($q . ' (y/n)', $default ? 'y' : 'n'));
+        return $a === 'y' || $a === 'yes';
+    };
+
+    echo "LDB setup. Press Enter to accept the value in brackets.\n\n";
+    $servers = [];
+    $detected = detectServers();
+    foreach ($detected as $s) {
+        if ($yes('Found ' . $s['label'] . ' on this machine. Offer it on the login page?', true)) {
+            $servers[] = $s;
+        }
+    }
+    if ($detected === []) {
+        echo "No local database server detected.\n";
+    }
+    while ($yes($servers === [] ? 'Add a server?' : 'Add another server?', false)) {
+        $driver = strtolower($ask('Driver (mysql, pgsql, sqlsrv, sqlite)', 'mysql'));
+        if (!in_array($driver, ['mysql', 'pgsql', 'sqlsrv', 'sqlite'], true)) {
+            echo "Unknown driver.\n";
+            continue;
+        }
+        $id = $ask('Short id (letters, digits, dashes)', 'db' . (count($servers) + 1));
+        $entry = ['id' => $id, 'label' => $ask('Label shown on the login page', $id), 'driver' => $driver];
+        if ($driver !== 'sqlite') {
+            $entry['host'] = $ask('Host', '127.0.0.1');
+            $port = $ask('Port (empty = default)');
+            if ($port !== '' && ctype_digit($port)) {
+                $entry['port'] = (int) $port;
+            }
+        }
+        if ($yes('Force this server read-only?', false)) {
+            $entry['read_only'] = true;
+        }
+        $servers[] = $entry;
+    }
+    if ($servers !== []) {
+        $values['servers'] = $servers;
+        if ($yes('Allow ONLY these servers (no free host entry on the login page)?', true)) {
+            $values['only_presets'] = true;
+        }
+    }
+    if (!isset($values['only_presets']) && $yes('Let users type any host and port on the login page?', false)) {
+        $values['allow_arbitrary_server'] = true;
+    }
+    if ($yes('Force every connection to be read-only?', false)) {
+        $values['read_only'] = true;
+    }
+    if ($yes('Enable two-factor authentication (TOTP)?', false)) {
+        $values['secret_key'] = secret();
+        $values['data_dir'] = $ask('Private directory for 2FA records (outside the web root)', $root . '/data');
+        if ($yes('Require 2FA for every login?', false)) {
+            $values['twofa_required'] = true;
+        }
+    }
+    if ($yes('Enable single sign-on links from a control panel?', false)) {
+        $values['sso_secret'] = secret();
+    }
+    echo "\n";
+} else {
+    $values['servers'] = isset($opts['no-detect']) ? [] : detectServers();
+    if ($values['servers'] === []) {
+        unset($values['servers']);
+    } elseif (isset($opts['only-presets'])) {
+        $values['only_presets'] = true;
+    }
+    if (isset($opts['read-only'])) {
+        $values['read_only'] = true;
+    }
+    if (isset($opts['2fa'])) {
+        $values['secret_key'] = secret();
+        $values['data_dir'] = is_string($opts['2fa']) ? $opts['2fa'] : $root . '/data';
+    }
+    if (isset($opts['sso'])) {
+        $values['sso_secret'] = secret();
+    }
+}
+
+$php = renderConfig($values);
+if ($interactive) {
+    echo "---- $target ----\n$php------------------------\n";
+    if (!$yes('Write this file?', true)) {
+        echo "Nothing written.\n";
+        exit(0);
+    }
+}
+if (!is_dir(dirname($target))) {
+    fwrite(STDERR, 'Directory ' . dirname($target) . " does not exist.\n");
+    exit(1);
+}
+if (isset($values['data_dir']) && is_string($values['data_dir'])) {
+    ensureDir($values['data_dir']);
+}
+writeConfig($target, $php);
+echo "Wrote $target (mode 0640). Make sure the PHP user can read it.\n";
+if (isset($values['sso_secret'])) {
+    echo "SSO secret generated: keep it private; see docs/sso.md (php bin/sso-link) to create links.\n";
+}
+exit(checkConfig($target));

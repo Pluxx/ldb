@@ -16,7 +16,8 @@ services:
       - "8080:80"
     volumes:
       - .:/var/www/html
-      # Config has no env override, so the docker config is mounted as config/config.php (container only).
+      # The docker config is mounted as config/config.php (container only). Single options can also be
+      # overridden with LDB_<OPTION> environment variables (docs/MANUAL.md, section 3.0).
       - ./config/config.docker.php:/var/www/html/config/config.php:ro
       - sqlite_data:/var/www/data
     depends_on:

@@ -12,6 +12,9 @@ final class Config
     /** @var array<string,mixed> */
     private array $values;
 
+    /** @var list<string> */
+    private array $warnings = [];
+
     /** @var array<string,mixed> */
     private const DEFAULTS = [
         'debug' => false,
@@ -86,21 +89,83 @@ final class Config
         }
     }
 
-    /** Load from a PHP file returning an array. Missing file → defaults only. */
-    public static function load(?string $file = null): self
+    /** The built-in default for every option (the authoritative list of valid keys). @return array<string,mixed> */
+    public static function defaults(): array
+    {
+        return self::DEFAULTS;
+    }
+
+    /**
+     * Load defaults < config file < LDB_* environment variables, validate and return the config.
+     * Missing file → defaults only. Warnings go to error_log (once per distinct set when running
+     * under a web server); fatal problems throw ConfigException.
+     *
+     * @param array<string,string>|null $env LDB_* variables; null = read from the process environment
+     * @throws ConfigException
+     */
+    public static function load(?string $file = null, ?array $env = null, bool $log = true): self
     {
         $file = $file ?? dirname(__DIR__) . '/config/config.php';
+        $errors = [];
+        $warnings = [];
         $values = [];
         if (is_file($file)) {
-            $loaded = require $file;
+            try {
+                $loaded = (static function (string $__file) {
+                    $result = require $__file;
+                    // Also accept files that just assign $config = [...]
+                    return is_array($result) ? $result : ($config ?? $result);
+                })($file);
+            } catch (\Throwable $e) {
+                error_log('[ldb] config file could not be loaded: ' . $e->getMessage());
+                throw new ConfigException([
+                    'The configuration file could not be loaded (' . get_class($e) . '); see the error log for details.',
+                ]);
+            }
             if (is_array($loaded)) {
                 $values = $loaded;
-            } elseif (isset($config) && is_array($config)) {
-                // Also accept files that just assign $config = [...]
-                $values = $config;
+            } else {
+                $errors[] = 'The configuration file must return an array: <?php return [...];';
             }
         }
-        return new self($values);
+        $values = ConfigEnv::apply($values, $env ?? ConfigEnv::collect(), self::DEFAULTS, $errors, $warnings);
+        $result = ConfigValidator::validate($values, self::DEFAULTS);
+        $errors = array_merge($errors, $result['errors']);
+        $warnings = array_merge($warnings, $result['warnings']);
+        if ($log) {
+            self::logWarnings($warnings);
+        }
+        if ($errors !== []) {
+            throw new ConfigException($errors, $warnings);
+        }
+        $config = new self($values);
+        $config->warnings = $warnings;
+        return $config;
+    }
+
+    /** Non-fatal configuration problems found by load(). @return list<string> */
+    public function warnings(): array
+    {
+        return $this->warnings;
+    }
+
+    /** @param list<string> $warnings */
+    private static function logWarnings(array $warnings): void
+    {
+        if ($warnings === []) {
+            return;
+        }
+        if (PHP_SAPI !== 'cli') {
+            // One log entry per distinct warning set, not one per request.
+            $marker = sys_get_temp_dir() . '/ldb_cfgwarn_' . substr(hash('sha256', implode("\n", $warnings)), 0, 16);
+            if (is_file($marker)) {
+                return;
+            }
+            @touch($marker);
+        }
+        foreach ($warnings as $w) {
+            error_log('[ldb] config warning: ' . $w);
+        }
     }
 
     /** @return mixed */
