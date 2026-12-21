@@ -128,8 +128,9 @@ class SqlSrvDriver extends AbstractPdoDriver
         $pdo = $this->pdo();
         if ($this->pdoDriver === 'dblib') {
             // FreeTDS defaults differ from SSMS/ODBC; indexed views, computed columns etc. need these.
+            // ANSI_NULL_DFLT_ON: columns created without NULL / NOT NULL are nullable, as with ODBC.
             $pdo->exec('SET ANSI_NULLS ON; SET QUOTED_IDENTIFIER ON; SET ANSI_WARNINGS ON; SET ANSI_PADDING ON; '
-                . 'SET CONCAT_NULL_YIELDS_NULL ON; SET ARITHABORT ON; SET TEXTSIZE 2147483647');
+                . 'SET CONCAT_NULL_YIELDS_NULL ON; SET ARITHABORT ON; SET ANSI_NULL_DFLT_ON ON; SET TEXTSIZE 2147483647');
         }
         if ($this->pdoDriver === 'sqlsrv' && defined('PDO::SQLSRV_ATTR_DIRECT_QUERY')) {
             // PDO::query()/exec() via SQLExecDirect: keeps #temp tables and SET options of SQL editor
@@ -1559,15 +1560,21 @@ class SqlSrvDriver extends AbstractPdoDriver
 
     /**
      * T-SQL cannot cancel just the running statement of another session: KILL ends the whole
-     * session (its open transaction is rolled back). Requires ALTER ANY CONNECTION.
+     * session (its open transaction is rolled back). Requires ALTER ANY CONNECTION. With VIEW
+     * SERVER STATE the session is only killed while it runs a request, so a cancel that arrives
+     * after the run finished neither breaks an idle session nor hits a reused session id.
      */
     public function cancelBackend(string $id): bool
     {
-        if (!ctype_digit($id)) {
+        if (!ctype_digit($id) || strlen($id) > 9) {
             return false;
         }
         try {
-            $this->exec('KILL ' . $id);
+            if ((int) $this->fetchValue("SELECT HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE')") === 1
+                && (int) $this->fetchValue('SELECT COUNT(*) FROM sys.dm_exec_requests WHERE session_id = ?', [(int) $id]) === 0) {
+                return false;
+            }
+            $this->exec('KILL ' . (int) $id);
             return true;
         } catch (\PDOException $e) {
             return false;
@@ -1640,19 +1647,24 @@ class SqlSrvDriver extends AbstractPdoDriver
             }
             foreach ($this->fetchAll(
                 "SELECT p.state_desc, p.permission_name, p.class, OBJECT_SCHEMA_NAME(p.major_id) AS sch,
-                        OBJECT_NAME(p.major_id) AS obj, SCHEMA_NAME(p.major_id) AS schema_name
+                        OBJECT_NAME(p.major_id) AS obj, SCHEMA_NAME(p.major_id) AS schema_name,
+                        CASE WHEN p.class = 1 AND p.minor_id > 0 THEN COL_NAME(p.major_id, p.minor_id) END AS col
                  FROM sys.database_permissions p
                  WHERE p.grantee_principal_id = ? AND NOT (p.class = 0 AND p.permission_name = 'CONNECT')
-                 ORDER BY p.class, sch, obj, p.permission_name",
+                 ORDER BY p.class, sch, obj, col, p.permission_name",
                 [(int) $dbUser['principal_id']],
             ) as $p) {
                 $on = '';
+                $perm = (string) $p['permission_name'];
                 if ((int) $p['class'] === 1 && $p['obj'] !== null) {
                     $on = ' ON ' . $this->quoteIdentifier((string) $p['sch']) . '.' . $this->quoteIdentifier((string) $p['obj']);
+                    if ($p['col'] !== null) { // column permission (minor_id): GRANT UPDATE ([col]) ON …
+                        $perm .= ' (' . $this->quoteIdentifier((string) $p['col']) . ')';
+                    }
                 } elseif ((int) $p['class'] === 3 && $p['schema_name'] !== null) {
                     $on = ' ON SCHEMA::' . $this->quoteIdentifier((string) $p['schema_name']);
                 }
-                $out[] = $this->permissionSql((string) $p['state_desc'], (string) $p['permission_name'], $on, $qu);
+                $out[] = $this->permissionSql((string) $p['state_desc'], $perm, $on, $qu);
             }
         }
         return $out;

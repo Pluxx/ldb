@@ -1087,7 +1087,8 @@ the NULL count (and the average length), SQL Server `text`/`ntext`/`image` canno
   rows are analyzed as soon as you open the tab; larger tables and views only on request.
 - Tables with more estimated rows than `stats_sample_rows` (default 100,000) are **sampled**:
   PostgreSQL and SQL Server read random pages (`TABLESAMPLE`), MySQL/MariaDB and SQLite the first
-  rows. Views always use their first rows. The badge **Sampled (≈ N rows)** says so, and counts
+  rows. SQL Server tables smaller than 1,000 data pages (8 MB) also use the first rows, because
+  sampling whole pages of a small table would return all rows or none. Views always use their first rows. The badge **Sampled (≈ N rows)** says so, and counts
   refer to the sample. **Profile full table** reads every row.
 - The queries are bound by `query_timeout`. **Stop** cancels a running analysis like the SQL
   editor's Stop ([7.5](#75-stopping-queries); not available for SQLite).
@@ -1259,6 +1260,8 @@ older snapshots are dropped.
   server started; needs `VIEW SERVER STATE`). Without the privilege the section says so. SQLite
   keeps no usage statistics, so the section is hidden. Check rarely run jobs and replicas before
   dropping an index.
+- SQL Server clustered indexes are never suggested for dropping (dropping one rebuilds the table as a heap),
+  but they still make a nonclustered index on the same leading columns duplicate or redundant.
 - **Tables without primary key**, with a hint when a unique index could become one.
 - **Foreign keys without index**: no index starts with the foreign key columns (in any order), so
   deleting or updating parent rows scans the child table. MySQL/MariaDB (InnoDB) create these

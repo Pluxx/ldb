@@ -427,33 +427,33 @@ final class SqlSrvRoutineEditor extends RoutineEditor
                 : 'SELECT * FROM ' . $call;
             return ['steps' => [['sql' => $sql, 'params' => $params, 'role' => 'call']]];
         }
+        // EXEC arguments must be variables or constants (no CAST(? AS …)): every argument goes
+        // through a typed variable declared first.
         $decl = ['SET NOCOUNT ON;', 'DECLARE @ldb_rc int;'];
         $declParams = [];
         $exec = [];
-        $execParams = [];
         $outs = ['@ldb_rc AS [RETURN_VALUE]'];
         foreach ($info['parameters'] as $i => $p) {
             $a = $args[$i] ?? ['value' => null, 'null' => true, 'default' => false];
             $pname = self::paramName($p['name']);
-            $type = self::type(preg_replace('/\s+READONLY$/i', '', (string) $p['type']));
-            if (($p['mode'] ?? 'IN') === 'IN') {
-                if ($a['default']) {
-                    continue;
-                }
-                $exec[] = $pname . ' = CAST(? AS ' . $type . ')';
-                $execParams[] = $a['null'] ? null : $a['value'];
+            $in = ($p['mode'] ?? 'IN') === 'IN';
+            // table-valued parameters (READONLY) cannot be filled here: omitted, i.e. an empty table
+            if ($in && ($a['default'] || preg_match('/\sREADONLY$/i', (string) $p['type']))) {
                 continue;
             }
+            $type = self::type((string) $p['type']);
             $var = '@ldb_p' . ($i + 1);
             $decl[] = 'DECLARE ' . $var . ' ' . $type . ' = ' . ($a['null'] ? 'NULL' : '?') . ';';
             if (!$a['null']) {
                 $declParams[] = $a['value'];
             }
-            $exec[] = $pname . ' = ' . $var . ' OUTPUT';
-            $outs[] = $var . ' AS ' . self::q($pname);
+            $exec[] = $pname . ' = ' . $var . ($in ? '' : ' OUTPUT');
+            if (!$in) {
+                $outs[] = $var . ' AS ' . self::q($pname);
+            }
         }
         $sql = implode("\n", $decl) . "\nEXEC @ldb_rc = " . $name . ($exec ? ' ' . implode(', ', $exec) : '') . ";\nSELECT " . implode(', ', $outs) . ';';
-        return ['steps' => [['sql' => $sql, 'params' => array_merge($declParams, $execParams), 'role' => 'call_out']]];
+        return ['steps' => [['sql' => $sql, 'params' => $declParams, 'role' => 'call_out']]];
     }
 
     // ------------------------------------------------------------------ triggers

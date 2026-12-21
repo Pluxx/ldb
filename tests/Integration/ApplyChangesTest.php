@@ -13,8 +13,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Batched grid edits (table.applyChanges → AbstractPdoDriver::applyRowChanges) on every engine:
- * SQLite always; MySQL / MariaDB / PostgreSQL when LDB_TEST_{MYSQL,MARIADB,PGSQL}_{DSN,USER,PASS}
- * are set. A scratch table "oph_it_batch_<random>" is created in the DSN's database and dropped.
+ * SQLite always; MySQL / MariaDB / PostgreSQL / SQL Server when LDB_TEST_{MYSQL,MARIADB,PGSQL,SQLSRV}_{DSN,USER,PASS}
+ * are set (SQL Server: in the database "ldb_test", see SqlSrvServer). A scratch table "oph_it_batch_<random>" is created in the DSN's database and dropped.
  */
 final class ApplyChangesTest extends TestCase
 {
@@ -25,7 +25,7 @@ final class ApplyChangesTest extends TestCase
     /** @return array<string,array{0:string}> */
     public function engines(): array
     {
-        return ['sqlite' => ['sqlite'], 'mysql' => ['MYSQL'], 'mariadb' => ['MARIADB'], 'pgsql' => ['PGSQL']];
+        return ['sqlite' => ['sqlite'], 'mysql' => ['MYSQL'], 'mariadb' => ['MARIADB'], 'pgsql' => ['PGSQL'], 'sqlsrv' => ['SQLSRV']];
     }
 
     private function boot(string $engine): AbstractPdoDriver
@@ -37,6 +37,11 @@ final class ApplyChangesTest extends TestCase
             $this->file = (string) tempnam(sys_get_temp_dir(), 'oph_batch_');
             $d = new SqliteDriver();
             $d->connect(['driver' => 'sqlite', 'file' => $this->file, 'options' => []]);
+        } elseif ($engine === 'SQLSRV') {
+            $d = SqlSrvServer::driver();
+            if ($d === null) {
+                $this->markTestSkipped('LDB_TEST_SQLSRV_DSN not set');
+            }
         } else {
             $dsn = getenv('LDB_TEST_' . $engine . '_DSN');
             $isPg = $engine === 'PGSQL';
@@ -69,7 +74,10 @@ final class ApplyChangesTest extends TestCase
             'columns' => [
                 ['name' => 'id', 'type' => 'INTEGER', 'nullable' => false, 'default_kind' => 'none', 'auto_increment' => true],
                 ['name' => 'name', 'type' => 'VARCHAR', 'length' => '100', 'nullable' => false, 'default_kind' => 'none'],
-                ['name' => 'note', 'type' => 'TEXT', 'nullable' => true, 'default_kind' => 'null'],
+                // SQL Server: the legacy TEXT type is not allowed with the UTF-8 collation of the test database
+                $engine === 'SQLSRV'
+                    ? ['name' => 'note', 'type' => 'NVARCHAR', 'length' => 'max', 'nullable' => true, 'default_kind' => 'null']
+                    : ['name' => 'note', 'type' => 'TEXT', 'nullable' => true, 'default_kind' => 'null'],
                 ['name' => 'code', 'type' => 'VARCHAR', 'length' => '20', 'nullable' => true, 'default_kind' => 'null'],
             ],
             'primary_key' => ['id'],

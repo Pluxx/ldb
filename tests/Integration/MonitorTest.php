@@ -12,18 +12,26 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * server.metrics / slowLog / advice shapes against real servers (LDB_TEST_MYSQL_*,
- * LDB_TEST_MARIADB_*, LDB_TEST_PGSQL_*; each skipped when its DSN is not set).
+ * LDB_TEST_MARIADB_*, LDB_TEST_PGSQL_*, LDB_TEST_SQLSRV_*; each skipped when its DSN is not set).
  */
 final class MonitorTest extends TestCase
 {
     /** @return array<string,array{string}> */
     public function engines(): array
     {
-        return ['mysql' => ['MYSQL'], 'mariadb' => ['MARIADB'], 'pgsql' => ['PGSQL']];
+        return ['mysql' => ['MYSQL'], 'mariadb' => ['MARIADB'], 'pgsql' => ['PGSQL'], 'sqlsrv' => ['SQLSRV']];
     }
 
     private function connect(string $prefix): DriverInterface
     {
+        if ($prefix === 'SQLSRV') {
+            $d = SqlSrvServer::driver();
+            if ($d === null) {
+                $this->markTestSkipped('LDB_TEST_SQLSRV_DSN not set (or no pdo_sqlsrv/pdo_dblib)');
+            }
+            $this->assertTrue($d->capabilities()['monitor']);
+            return $d;
+        }
         $dsn = (string) getenv('LDB_TEST_' . $prefix . '_DSN');
         if ($dsn === '') {
             $this->markTestSkipped("LDB_TEST_{$prefix}_DSN not set");
@@ -64,7 +72,10 @@ final class MonitorTest extends TestCase
         $ca = (array) $a['counters'];
         $cb = (array) $b['counters'];
         $g = (array) $b['gauges'];
-        foreach (['queries', 'select', 'insert', 'update', 'delete', 'cache_requests', 'cache_misses'] as $k) {
+        $keys = $d::id() === 'sqlsrv' // performance counters: no per-statement-type mix
+            ? ['queries', 'compilations', 'transactions', 'lock_waits', 'deadlocks']
+            : ['queries', 'select', 'insert', 'update', 'delete', 'cache_requests', 'cache_misses'];
+        foreach ($keys as $k) {
             $this->assertArrayHasKey($k, $cb, $k);
             $this->assertIsInt($cb[$k], $k);
         }
@@ -73,7 +84,12 @@ final class MonitorTest extends TestCase
             $this->assertArrayHasKey($k, $g, $k);
         }
         $this->assertGreaterThanOrEqual(1, $g['connections']);
-        if ($d::id() === 'mysql') {
+        if ($d::id() === 'sqlsrv') {
+            foreach (['blocked', 'page_life_expectancy', 'cache_hit_ratio'] as $k) {
+                $this->assertArrayHasKey($k, $g, $k);
+            }
+            $this->assertNull($b['mix_unit']);
+        } elseif ($d::id() === 'mysql') {
             $this->assertArrayHasKey('bytes_in', $cb);
             $this->assertArrayHasKey('slow_queries', $cb);
             $this->assertSame('statements', $b['mix_unit']);
@@ -91,7 +107,7 @@ final class MonitorTest extends TestCase
     {
         $m = ServerMonitor::for($this->connect($prefix));
         $s = $m->slowLog(5, 'auto', 'avg');
-        $this->assertContains($s['source'], ['slow_log', 'digest', 'pg_stat_statements', 'none']);
+        $this->assertContains($s['source'], ['slow_log', 'digest', 'pg_stat_statements', 'query_stats', 'none']);
         $this->assertLessThanOrEqual(5, count($s['rows']));
         if ($s['source'] === 'none') {
             $this->assertNotNull($s['hint']);
