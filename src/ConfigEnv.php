@@ -13,6 +13,12 @@ final class ConfigEnv
 {
     public const PREFIX = 'LDB_';
 
+    /** Path of the config file (see Config::defaultFile()); not an option. */
+    public const CONFIG_FILE_VAR = 'LDB_CONFIG_FILE';
+
+    /** Variables for the test suite (LDB_TEST_MYSQL_DSN …); not options. */
+    private const TEST_PREFIX = 'LDB_TEST_';
+
     /** Options whose type cannot be derived from the default value. */
     private const TYPE_OVERRIDES = [
         'servers' => 'json',
@@ -55,7 +61,10 @@ final class ConfigEnv
         $env = [];
         $all = getenv();
         foreach ((is_array($all) ? $all : []) + $_SERVER as $name => $value) {
-            if (is_string($name) && is_string($value) && strncmp($name, self::PREFIX, strlen(self::PREFIX)) === 0 && !isset($env[$name])) {
+            if (
+                is_string($name) && is_string($value) && strncmp($name, self::PREFIX, strlen(self::PREFIX)) === 0 && !isset($env[$name])
+                && $name !== self::CONFIG_FILE_VAR && strncmp($name, self::TEST_PREFIX, strlen(self::TEST_PREFIX)) !== 0
+            ) {
                 $env[$name] = $value;
             }
         }

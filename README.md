@@ -181,6 +181,22 @@ The default image has no SQL Server driver, to keep it small. Please see [SQL Se
 To change single options without editing the file, add `LDB_<OPTION>` variables to the `app` service (for example `LDB_READ_ONLY=1`); they override `config/config.php`.
 `docker compose down` stops the stack. The volumes keep the data.
 
+### e) DDEV development environment
+
+With [DDEV](https://ddev.com) installed:
+
+```sh
+ddev start            # https://ldb.ddev.site
+ddev ldb-test all     # lint, PER-CS, unit, integration and JS tests inside the web container
+```
+
+The environment runs PHP 8.4 (`ddev config --php-version=7.4 && ddev restart` for another version), MariaDB 11.8
+(DDEV's `db` service), MySQL 8.0 and PostgreSQL 17, all seeded with `ldb_demo` on the first start, and a SQLite
+demo database in `var/sqlite/demo.sqlite`. The presets come from `config/config.ddev.php`, which the web
+container selects with `LDB_CONFIG_FILE`, so the checkout needs no `config/config.php`. Logins are the same as in
+the Docker stack (`root` / `root`, `postgres` / `postgres`, SQLite password `sqlite`). See [TESTING.md](TESTING.md)
+for the test suites.
+
 ### Upgrading
 
 1. Keep `config/config.php` (and your `data_dir`, if you use two-factor authentication).

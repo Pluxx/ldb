@@ -109,6 +109,19 @@ final class Config
     }
 
     /**
+     * Path of the config file: the LDB_CONFIG_FILE environment variable (set by the server admin,
+     * e.g. DDEV or a container) or config/config.php.
+     */
+    public static function defaultFile(): string
+    {
+        $env = getenv(ConfigEnv::CONFIG_FILE_VAR);
+        if (!is_string($env) || $env === '') {
+            $env = isset($_SERVER[ConfigEnv::CONFIG_FILE_VAR]) && is_string($_SERVER[ConfigEnv::CONFIG_FILE_VAR]) ? $_SERVER[ConfigEnv::CONFIG_FILE_VAR] : '';
+        }
+        return $env !== '' ? $env : dirname(__DIR__) . '/config/config.php';
+    }
+
+    /**
      * Load defaults < config file < LDB_* environment variables, validate and return the config.
      * Missing file → defaults only. Warnings go to error_log (once per distinct set when running
      * under a web server); fatal problems throw ConfigException.
@@ -118,7 +131,7 @@ final class Config
      */
     public static function load(?string $file = null, ?array $env = null, bool $log = true): self
     {
-        $file = $file ?? dirname(__DIR__) . '/config/config.php';
+        $file = $file ?? self::defaultFile();
         $errors = [];
         $warnings = [];
         $values = [];

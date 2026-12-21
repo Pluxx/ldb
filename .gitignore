@@ -25,3 +25,5 @@ GEMINI.md
 .github/copilot-instructions.md
 HANDOVER.md
 .php-cs-fixer.cache
+# DDEV: SQLite demo files and LDB data dir
+/var/

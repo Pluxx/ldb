@@ -14,7 +14,7 @@ if (!class_exists(Config::class)) {
 }
 
 try {
-    $config = Config::load(dirname(__DIR__) . '/config/config.php');
+    $config = Config::load(Config::defaultFile());
 } catch (\Ldb\ConfigException $e) {
     // Fatal configuration problem: details (option names only, no values or paths) go to
     // STDERR on the CLI and to the error log; web visitors get a generic page.

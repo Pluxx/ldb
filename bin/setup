@@ -33,7 +33,7 @@ foreach (array_slice($argv, 1) as $arg) {
     }
     $opts[$m[1]] = $m[2] ?? true;
 }
-$target = is_string($opts['config'] ?? null) ? $opts['config'] : $root . '/config/config.php';
+$target = is_string($opts['config'] ?? null) ? $opts['config'] : Config::defaultFile();
 
 if (isset($opts['help'])) {
     $doc = (string) file_get_contents(__FILE__, false, null, 0, 1400);

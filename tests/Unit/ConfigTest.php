@@ -43,6 +43,51 @@ final class ConfigTest extends TestCase
         $this->assertSame([], $c->warnings());
     }
 
+    public function testDdevConfigHasNoWarnings(): void
+    {
+        $c = Config::load(dirname(__DIR__, 2) . '/config/config.ddev.php', [], false);
+        $this->assertSame([], $c->warnings());
+    }
+
+    public function testConfigFileFromEnvironment(): void
+    {
+        $before = getenv('LDB_CONFIG_FILE');
+        $server = $_SERVER['LDB_CONFIG_FILE'] ?? null;
+        unset($_SERVER['LDB_CONFIG_FILE']);
+        try {
+            putenv('LDB_CONFIG_FILE');
+            $this->assertSame(dirname(__DIR__, 2) . '/config/config.php', Config::defaultFile());
+            putenv('LDB_CONFIG_FILE=/etc/ldb/config.php');
+            $this->assertSame('/etc/ldb/config.php', Config::defaultFile());
+        } finally {
+            putenv($before === false ? 'LDB_CONFIG_FILE' : 'LDB_CONFIG_FILE=' . $before);
+            if ($server !== null) {
+                $_SERVER['LDB_CONFIG_FILE'] = $server;
+            }
+        }
+    }
+
+    public function testCollectSkipsConfigFileAndTestVariables(): void
+    {
+        $saved = [];
+        foreach (['LDB_CONFIG_FILE', 'LDB_TEST_MYSQL_DSN', 'LDB_READ_ONLY'] as $n) {
+            $saved[$n] = getenv($n);
+        }
+        try {
+            putenv('LDB_CONFIG_FILE=/x.php');
+            putenv('LDB_TEST_MYSQL_DSN=mysql:host=db');
+            putenv('LDB_READ_ONLY=1');
+            $env = \Ldb\ConfigEnv::collect();
+            $this->assertArrayNotHasKey('LDB_CONFIG_FILE', $env);
+            $this->assertArrayNotHasKey('LDB_TEST_MYSQL_DSN', $env);
+            $this->assertSame('1', $env['LDB_READ_ONLY']);
+        } finally {
+            foreach ($saved as $n => $v) {
+                putenv($v === false ? $n : $n . '=' . $v);
+            }
+        }
+    }
+
     public function testMissingFileGivesDefaults(): void
     {
         $c = Config::load('/nonexistent/ldb.php', [], false);

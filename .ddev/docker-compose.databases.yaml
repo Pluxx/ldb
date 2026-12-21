@@ -1,0 +1,50 @@
+# MySQL 8.0 and PostgreSQL 17 next to DDEV's MariaDB, seeded with the demo database ldb_demo.
+# Reachable from the web container as hosts "mysql" and "postgres".
+services:
+  mysql:
+    container_name: ddev-${DDEV_SITENAME}-mysql
+    image: mysql:8.0
+    labels:
+      com.ddev.site-name: ${DDEV_SITENAME}
+      com.ddev.approot: ${DDEV_APPROOT}
+    restart: "no"
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: ldb_demo
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - ldb_mysql:/var/lib/mysql
+      - ../docker/seed/mysql.sql:/docker-entrypoint-initdb.d/10-demo.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -uroot -proot -e 'SELECT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  postgres:
+    container_name: ddev-${DDEV_SITENAME}-postgres
+    image: postgres:17
+    labels:
+      com.ddev.site-name: ${DDEV_SITENAME}
+      com.ddev.approot: ${DDEV_APPROOT}
+    restart: "no"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ldb_demo
+    # pg_stat_statements feeds the server monitor's "top queries"
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=all"]
+    volumes:
+      - ldb_pg:/var/lib/postgresql/data
+      - ../docker/seed/pgsql.sql:/docker-entrypoint-initdb.d/10-demo.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ldb_demo"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  web:
+    depends_on:
+      mysql: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+volumes:
+  ldb_mysql:
+  ldb_pg:

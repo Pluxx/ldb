@@ -18,3 +18,5 @@
 /bin/package                export-ignore
 /bin/bump-version           export-ignore
 /.php-cs-fixer.dist.php     export-ignore
+/.ddev                      export-ignore
+/config/config.ddev.php     export-ignore

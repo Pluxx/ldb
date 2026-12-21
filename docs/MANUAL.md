@@ -200,6 +200,11 @@ WITH_SQLSRV=1 docker compose --profile mssql up -d --build --wait
 
 `docker compose down` stops the stack; the volumes keep the data.
 
+**DDEV.** The repository also contains a DDEV configuration (`.ddev/`). `ddev start` serves LDB at
+<https://ldb.ddev.site> with PHP 8.4, MariaDB 11.8, MySQL 8.0 and PostgreSQL 17 (each with `ldb_demo`) and a
+SQLite demo in `var/sqlite/demo.sqlite`; the presets are in `config/config.ddev.php` (selected with
+`LDB_CONFIG_FILE`). `ddev ldb-test all` runs the test suites inside the web container.
+
 ### 2.6 SQL Server drivers
 
 LDB uses `pdo_sqlsrv` (needs the Microsoft ODBC Driver 17 or 18 for SQL Server) or, as a
@@ -292,6 +297,9 @@ ids; `cookie_secure` also accepts `auto`; `LDB_SERVERS` is a JSON list of preset
 variable is ignored. An invalid value stops LDB with a message naming the variable.
 With Docker: `docker run -e LDB_READ_ONLY=1 -e LDB_SERVERS='[...]' ...`, or `environment:` in
 Compose. For Apache `SetEnv` and PHP-FPM `env[...]`, the same names apply.
+`LDB_CONFIG_FILE` is not an option but selects the config file itself (default `config/config.php`),
+for example a file outside the web root or a per-environment file; `bin/setup`, `bin/sso-link` and
+`bin/twofa` use it too. Variables starting with `LDB_TEST_` belong to the test suite and are ignored.
 
 **Validation.** LDB checks the configuration on every start. Unknown options (with a "did you
 mean" hint), values of the wrong type and secrets shorter than 32 bytes are logged as warnings

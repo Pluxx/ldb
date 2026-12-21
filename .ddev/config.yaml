@@ -1,0 +1,24 @@
+# LDB developer environment for DDEV (https://ddev.com).  ddev start  →  https://ldb.ddev.site
+# Databases: MariaDB 11.8 (DDEV's "db" service), MySQL 8.0 and PostgreSQL 17 (.ddev/docker-compose.databases.yaml),
+# each with the multilingual demo database ldb_demo; SQLite demo at var/sqlite/demo.sqlite.
+# Login presets come from config/config.ddev.php (LDB_CONFIG_FILE, see .ddev/docker-compose.ldb.yaml).
+# Other PHP versions (LDB supports 7.4 to 8.5):  ddev config --php-version=7.4 && ddev restart
+# Tests: ddev ldb-test [unit|integration|js|e2e|all]   (see TESTING.md)
+name: ldb
+type: php
+docroot: public
+php_version: "8.4"
+webserver_type: apache-fpm
+xdebug_enabled: false
+database:
+    type: mariadb
+    version: "11.8"
+nodejs_version: "22"
+corepack_enable: false
+use_dns_when_possible: true
+upload_dirs: []
+hooks:
+    post-start:
+        # Demo databases on first start (idempotent): ldb_demo in MariaDB and the SQLite demo file.
+        - exec: "mysql -h db -uroot -proot -e 'USE ldb_demo' 2>/dev/null || mysql -h db -uroot -proot < docker/seed/mysql.sql"
+        - exec: "mkdir -p var/sqlite && (test -f var/sqlite/demo.sqlite || php -r '(new PDO(\"sqlite:var/sqlite/demo.sqlite\"))->exec(file_get_contents(\"docker/seed/sqlite.sql\"));')"

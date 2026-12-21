@@ -57,7 +57,7 @@ $opt = static function (string $k) use ($opts): ?string {
     return is_string($v) && $v !== '' ? $v : null;
 };
 
-$config = Config::load($opt('config') ?? $root . '/config/config.php');
+$config = Config::load($opt('config') ?? Config::defaultFile());
 $dir = TwoFactorStore::recordDir($config);
 if (!is_dir($dir)) {
     // The default data_dir depends on the process user: a different user looks elsewhere.

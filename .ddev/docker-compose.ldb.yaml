@@ -1,0 +1,16 @@
+# LDB specifics for the DDEV web container: the dev config (LDB_CONFIG_FILE, so no config/config.php is
+# needed in the checkout). SQLite files live in var/sqlite/ (gitignored, outside the docroot).
+services:
+  web:
+    environment:
+      - LDB_CONFIG_FILE=/var/www/html/config/config.ddev.php
+      # Integration tests (ddev ldb-test integration) connect to the three servers directly.
+      - LDB_TEST_MARIADB_DSN=mysql:host=db;port=3306;dbname=ldb_demo;charset=utf8mb4
+      - LDB_TEST_MARIADB_USER=root
+      - LDB_TEST_MARIADB_PASS=root
+      - LDB_TEST_MYSQL_DSN=mysql:host=mysql;port=3306;dbname=ldb_demo;charset=utf8mb4
+      - LDB_TEST_MYSQL_USER=root
+      - LDB_TEST_MYSQL_PASS=root
+      - LDB_TEST_PGSQL_DSN=pgsql:host=postgres;port=5432;dbname=ldb_demo
+      - LDB_TEST_PGSQL_USER=postgres
+      - LDB_TEST_PGSQL_PASS=postgres

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+
+## Description: Run LDB's test suites inside the web container (unit, integration, js, lint, cs, all)
+## Usage: ldb-test [unit|integration|js|lint|cs|all] [phpunit args...]
+## Example: "ddev ldb-test unit" or "ddev ldb-test integration --filter TableStats" or "ddev ldb-test all"
+## For the browser tests run "npm run test:e2e" on the host (see TESTING.md).
+
+set -euo pipefail
+cd /var/www/html
+what="${1:-all}"
+[ $# -gt 0 ] && shift
+
+[ -x vendor/bin/phpunit ] || composer install --no-interaction --no-progress -q
+[ -d node_modules ] || npm ci --no-audit --no-fund --silent
+
+run_lint() { echo "== php -l (PHP $(php -r 'echo PHP_VERSION;')) =="; find src public config tests bin -name '*.php' -print0 | xargs -0 -n1 -P4 php -l >/dev/null && echo "lint OK"; }
+run_cs() { echo "== PER-CS =="; vendor/bin/php-cs-fixer check --show-progress=none; }
+run_unit() { echo "== phpunit Unit =="; vendor/bin/phpunit --do-not-cache-result --testsuite Unit "$@"; }
+run_integration() { echo "== phpunit Integration (MariaDB db, MySQL mysql, PostgreSQL postgres) =="; vendor/bin/phpunit --do-not-cache-result --testsuite Integration "$@"; }
+run_js() { echo "== node --test + i18n =="; npm test --silent; python3 bin/check-i18n.py --strict resources/js/i18n/locales >/dev/null && echo "i18n OK"; }
+
+case "$what" in
+  unit) run_unit "$@" ;;
+  integration) run_integration "$@" ;;
+  js) run_js ;;
+  lint) run_lint ;;
+  cs) run_cs ;;
+  all) run_lint && run_cs && run_unit && run_integration && run_js ;;
+  *) echo "unknown suite: $what (unit|integration|js|lint|cs|all)" >&2; exit 2 ;;
+esac

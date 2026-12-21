@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **DDEV environment** (`ddev start`, `ddev ldb-test`) with MariaDB, MySQL, PostgreSQL and SQLite demo databases; `LDB_CONFIG_FILE` selects the config file.
 - **Browse:** show/hide columns (remembered per table), record view with previous/next and keyboard navigation, auto-refresh (5/15/30/60 s, pauses while editing or hidden), a **Stop** button for slow pages and counts, and statistics for selected cells (count, sum, average, min, max).
 - **Copy:** a column as an `IN (…)` list; INSERT copies use each engine's quoting.
 - **Table Statistics tab:** health panel (sizes, reclaimable space, dead rows, auto-increment headroom, last analyze/vacuum, missing primary key) and a column profile (NULL share, distinct values, min/max/average, top 10 values, histograms); large tables are sampled (`stats_sample_rows`) and runs can be stopped.

@@ -46,7 +46,7 @@ $opt = static function (string $k) use ($opts): ?string {
     return is_string($v) && $v !== '' ? $v : null;
 };
 
-$config = Config::load($opt('config') ?? $root . '/config/config.php');
+$config = Config::load($opt('config') ?? Config::defaultFile());
 $secret = Sso::secret($config);
 if ($secret === null) {
     fwrite(STDERR, "sso_secret is not set (or shorter than " . Sso::MIN_SECRET_BYTES . " bytes) in the configuration.\n");
