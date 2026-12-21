@@ -10,17 +10,22 @@ export const normalizeSql = (sql) => String(sql ?? '').trim().replace(/\s+/g, ' 
 
 /**
  * Row count of an execute response: rows returned for result sets, rows affected otherwise,
- * summed over all statements. Returns {rows, kind} or null when unknown.
- * @param {Array<{is_result_set?: boolean, rows?: any[], affected?: number, error?: string}>} items
+ * summed over all statements and their further result sets (`more_results`, e.g. a CALL that
+ * returns several SELECTs). Returns {rows, kind} or null when unknown.
+ * @param {Array<{is_result_set?: boolean, rows?: any[], affected?: number, error?: string, more_results?: object[]}>} items
  */
 export function summarizeRows(items) {
   let returned = 0;
   let affected = 0;
   let sets = 0;
   let writes = 0;
+  const add = (q) => {
+    if (q.is_result_set) { returned += (q.rows || []).length; sets++; } else if (Number.isFinite(q.affected)) { affected += q.affected; writes++; }
+  };
   for (const q of items || []) {
     if (!q || q.error) continue;
-    if (q.is_result_set) { returned += (q.rows || []).length; sets++; } else if (Number.isFinite(q.affected)) { affected += q.affected; writes++; }
+    add(q);
+    (Array.isArray(q.more_results) ? q.more_results : []).forEach((m) => { if (m) add(m); });
   }
   if (sets) return { rows: returned, kind: 'returned' };
   if (writes) return { rows: affected, kind: 'affected' };

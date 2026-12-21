@@ -14,6 +14,12 @@ test('summarizeRows prefers returned rows, else affected, else null', () => {
   assert.equal(summarizeRows(undefined), null);
 });
 
+test('summarizeRows counts further result sets of a statement (CALL with several SELECTs)', () => {
+  const call = { is_result_set: true, rows: [1], more_results: [{ is_result_set: true, rows: [1, 2] }, { is_result_set: false, affected: 0 }] };
+  assert.deepEqual(summarizeRows([call]), { rows: 3, kind: 'returned' });
+  assert.deepEqual(summarizeRows([{ is_result_set: false, affected: 1, more_results: [{ is_result_set: false, affected: 2 }] }]), { rows: 3, kind: 'affected' });
+});
+
 test('makeEntry stores timing, rows and timestamp', () => {
   const e = makeEntry({ sql: 'select 1', db: 'a', ok: true, ms: 12.6, items: [{ is_result_set: true, rows: [1] }], now: 5 });
   assert.deepEqual(e, { sql: 'select 1', db: 'a', ok: true, ms: 13, at: 5, rows: 1, kind: 'returned' });
