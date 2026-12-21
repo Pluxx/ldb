@@ -64,7 +64,7 @@ interface DriverInterface
      * maintenance, explain, create_database, kill, cancel (backendId()/cancelBackend()),
      * db_alter (alterDatabase()), db_copy (copyDatabase()), db_rename (rename a database:
      * native on PostgreSQL/SQL Server, copy + drop on MySQL), monitor (server.metrics/slowLog/advice
-     * via Ldb\Monitor\ServerMonitor; false on SQLite)
+     * via Ldb\Monitor\ServerMonitor; false on SQLite), index_usage (indexUsage(); false on SQLite)
      *
      * Version-dependent keys (decided from serverVersion(), driver specific, absent = not applicable):
      *  check_constraints, generated_columns, functional_indexes, default_expressions,
@@ -139,6 +139,29 @@ interface DriverInterface
 
     /** TableInfo */
     public function tableInfo(string $table): array;
+
+    /**
+     * Index metadata of every base table in the current database/schema, for the database insights'
+     * index health (db.indexHealth, Ldb\Insights\IndexHealth). Catalog views only, no table scans.
+     * @return array<int,array{name:string,indexes:array,foreign_keys:array}>
+     *   indexes: [{name, columns:[string], desc?:[bool] (per key column), include?:[string] (non-key columns),
+     *              unique:bool, primary:bool, constraint:bool (backs a PRIMARY KEY / UNIQUE / EXCLUDE constraint),
+     *              type:?string, predicate:?string (partial / filtered index), droppable?:bool (false: cannot be
+     *              dropped on its own, e.g. SQLite constraint autoindexes), opaque?:bool (columns not comparable,
+     *              e.g. SQLite expression columns)}]
+     *   foreign_keys: [{name, columns:[string], ref_table}]
+     */
+    public function indexCatalog(): array;
+
+    /**
+     * Index usage counters for the current database/schema (capability `index_usage`): MySQL/MariaDB
+     * performance_schema, PostgreSQL pg_stat_user_indexes, SQL Server sys.dm_db_index_usage_stats.
+     * Never throws for a missing statistics source or privilege: reports available:false instead.
+     * @return array{available:bool, reason:?string ('disabled'|'no_privilege'|'unsupported'|'error'),
+     *   source:?string, since:?string (ISO 8601 UTC start of the counting window, null if unknown),
+     *   resets_on_restart:bool, rows:array<int,array{table:string,index:string,scans:int}>}
+     */
+    public function indexUsage(): array;
 
     /** @param string $type table|view|routine|function|procedure|trigger|event */
     public function createStatement(string $name, string $type = 'table'): string;

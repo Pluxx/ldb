@@ -10,6 +10,7 @@
  *   #/c/{conn}/db/{db}[@{schema}]               database overview
  *   #/c/{conn}/db/{db}[@{schema}]/erd | /search | /create | /settings
  *   #/c/{conn}/db/{db}[@{schema}]/diff          schema diff (?sc,sdb,ss source · tc,tdb,ts target)
+ *   #/c/{conn}/db/{db}[@{schema}]/insights      database insights (sizes, growth, index health)
  *   #/c/{conn}/db/{db}[@{schema}]/t/{table}/{tab}  tab = browse|structure|sql|search|insert|ddl|ops
  *   #/c/{conn}/db/{db}[@{schema}]/routine[/{name}]  routine editor (?new=procedure|function, ?type=, ?sig= PG overload)
  *   #/c/{conn}/db/{db}[@{schema}]/trigger[/{name}]  trigger editor (?new=1&table=…, ?table= to disambiguate)
@@ -47,6 +48,7 @@ export const href = {
   createTable: (conn, db, schema) => `#/c/${enc(conn)}/db/${dbSeg(db, schema)}/create`,
   dbSettings: (conn, db, schema) => `#/c/${enc(conn)}/db/${dbSeg(db, schema)}/settings`,
   diff: (conn, db, schema, params) => `#/c/${enc(conn)}/db/${dbSeg(db, schema)}/diff${qs(params)}`,
+  insights: (conn, db, schema) => `#/c/${enc(conn)}/db/${dbSeg(db, schema)}/insights`,
   /** Routine / trigger / event editor; name omitted (or null) for a new object. kind = routine|trigger|event */
   dbObject: (conn, db, schema, kind, name, params) => `#/c/${enc(conn)}/db/${dbSeg(db, schema)}/${kind}${name ? `/${enc(name)}` : ''}${qs(params)}`,
   table: (conn, db, schema, table, tab = 'browse', params) => `#/c/${enc(conn)}/db/${dbSeg(db, schema)}/t/${enc(table)}/${enc(tab)}${qs(params)}`,
@@ -68,6 +70,7 @@ const ROUTES = [
   { name: 'createTable', re: new RegExp(`^c/${C}/db/${C}/create$`), keys: ['conn', 'dbs'], load: () => import('./views/table-create.js') },
   { name: 'dbSettings', re: new RegExp(`^c/${C}/db/${C}/settings$`), keys: ['conn', 'dbs'], load: () => import('./views/database-settings.js') },
   { name: 'diff', re: new RegExp(`^c/${C}/db/${C}/diff$`), keys: ['conn', 'dbs'], load: () => import('./views/schema-diff.js') },
+  { name: 'insights', re: new RegExp(`^c/${C}/db/${C}/insights$`), keys: ['conn', 'dbs'], load: () => import('./views/database-insights.js') },
   { name: 'dbObject', re: new RegExp(`^c/${C}/db/${C}/(routine|trigger|event)(?:/${C})?$`), keys: ['conn', 'dbs', 'kind', 'object'], load: () => import('./views/routine-editor.js') },
   { name: 'table', re: new RegExp(`^c/${C}/db/${C}/t/${C}(?:/${C})?$`), keys: ['conn', 'dbs', 'table', 'tab'], load: () => import('./views/table.js') },
 ];

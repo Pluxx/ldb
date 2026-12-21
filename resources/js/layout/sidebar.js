@@ -382,6 +382,7 @@ export function createSidebar() {
         { label: t('sidebar.menu.erd'), icon: 'network', onSelect: () => navigate(href.erd(conn, db, schema)) },
         { label: t('dbOps.menu'), icon: 'settings', onSelect: () => navigate(href.dbSettings(conn, db, schema)) },
         { label: t('diff.compareMenu'), icon: 'git-compare', onSelect: () => navigate(href.diff(conn, db, schema)) },
+        { label: t('insights.menu'), icon: 'chart-line', onSelect: () => navigate(href.insights(conn, db, schema)) },
         { label: t('sidebar.menu.createTable'), icon: 'plus', write: true, onSelect: () => navigate(href.createTable(conn, db, schema)) },
         { separator: true },
         { label: t('sidebar.menu.import'), icon: 'upload', write: true, onSelect: () => navigate(href.import(conn, { db, schema })) },

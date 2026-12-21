@@ -315,6 +315,40 @@ abstract class AbstractPdoDriver implements DriverInterface
         return $v === false ? null : $v;
     }
 
+    /** Default for engines without index usage statistics (capability `index_usage` false). */
+    public function indexUsage(): array
+    {
+        return self::indexUsageResult(false, 'unsupported');
+    }
+
+    /**
+     * indexUsage() result shape.
+     * @param array<int,array{table:string,index:string,scans:int}> $rows
+     */
+    protected static function indexUsageResult(
+        bool $available,
+        ?string $reason,
+        ?string $source = null,
+        ?string $since = null,
+        bool $resetsOnRestart = false,
+        array $rows = []
+    ): array {
+        return [
+            'available' => $available,
+            'reason' => $reason,
+            'source' => $source,
+            'since' => $since,
+            'resets_on_restart' => $resetsOnRestart,
+            'rows' => $rows,
+        ];
+    }
+
+    /** ISO 8601 UTC timestamp `$seconds` ago (start of a counting window given as an uptime). */
+    protected static function isoSecondsAgo(int $seconds): string
+    {
+        return gmdate('Y-m-d\\TH:i:s\\Z', time() - max(0, $seconds));
+    }
+
     protected function exec(string $sql): int
     {
         return (int) $this->pdo()->exec($sql);

@@ -209,6 +209,7 @@ class PgSqlDriver extends AbstractPdoDriver
             'db_copy' => true,
             'db_rename' => true,
             'monitor' => true,
+            'index_usage' => true,
             // version dependent
             'check_constraints' => true,
             'generated_columns' => $v >= 120000,
@@ -526,6 +527,7 @@ class PgSqlDriver extends AbstractPdoDriver
                 'rows' => $r['rows'] === null ? null : (int) $r['rows'],
                 'data_size' => $r['data_size'] === null ? null : (int) $r['data_size'],
                 'index_size' => $r['index_size'] === null ? null : (int) $r['index_size'],
+                'free_size' => null, // needs the pgstattuple extension (full scan)
                 'engine' => $kinds[$kind] ?? null,
                 'collation' => null,
                 'comment' => $r['comment'],
@@ -534,6 +536,106 @@ class PgSqlDriver extends AbstractPdoDriver
             ];
         }
         return $out;
+    }
+
+    public function indexCatalog(): array
+    {
+        $schema = $this->schemaName();
+        $tables = [];
+        foreach ($this->fetchAll(
+            "SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = ? AND c.relkind IN ('r','p') AND NOT c.relispartition ORDER BY c.relname",
+            [$schema],
+        ) as $r) {
+            $tables[(string) $r['name']] = ['name' => (string) $r['name'], 'indexes' => [], 'foreign_keys' => []];
+        }
+        $cols = "CASE WHEN ix.indkey[s.i - 1] <> 0
+                      THEN (SELECT attname FROM pg_attribute WHERE attrelid = ix.indrelid AND attnum = ix.indkey[s.i - 1])
+                      ELSE pg_get_indexdef(ix.indexrelid, s.i, true) END";
+        foreach ($this->fetchAll(
+            "SELECT t.relname AS tbl, i.relname AS name, ix.indisunique AS uniq, ix.indisprimary AS prim, am.amname AS method,
+                    pg_get_expr(ix.indpred, ix.indrelid, true) AS predicate,
+                    EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = ix.indexrelid AND k.conrelid = ix.indrelid
+                                                          AND k.contype IN ('p','u','x')) AS is_constraint,
+                    (SELECT json_agg($cols ORDER BY s.i) FROM generate_series(1, ix.indnkeyatts) AS s(i)) AS cols,
+                    (SELECT json_agg((ix.indoption[s.i - 1] & 1) = 1 ORDER BY s.i) FROM generate_series(1, ix.indnkeyatts) AS s(i)) AS descs,
+                    (SELECT json_agg($cols ORDER BY s.i) FROM generate_series(ix.indnkeyatts + 1, ix.indnatts) AS s(i)) AS incl
+             FROM pg_index ix
+             JOIN pg_class t ON t.oid = ix.indrelid
+             JOIN pg_namespace n ON n.oid = t.relnamespace
+             JOIN pg_class i ON i.oid = ix.indexrelid
+             JOIN pg_am am ON am.oid = i.relam
+             WHERE n.nspname = ? AND t.relkind IN ('r','p') AND NOT t.relispartition
+             ORDER BY t.relname, i.relname",
+            [$schema],
+        ) as $r) {
+            $t = (string) $r['tbl'];
+            if (!isset($tables[$t])) {
+                continue;
+            }
+            $tables[$t]['indexes'][] = [
+                'name' => (string) $r['name'],
+                'columns' => array_map('strval', $this->pgJsonList($r['cols'])),
+                'desc' => array_map('boolval', $this->pgJsonList($r['descs'])),
+                'include' => array_map('strval', $this->pgJsonList($r['incl'])),
+                'unique' => (bool) $r['uniq'],
+                'primary' => (bool) $r['prim'],
+                'constraint' => (bool) $r['is_constraint'],
+                'type' => (string) $r['method'],
+                'predicate' => $r['predicate'] === null ? null : (string) $r['predicate'],
+            ];
+        }
+        foreach ($this->fetchAll(
+            "SELECT t.relname AS tbl, c.conname AS name, rt.relname AS ref_table,
+                    (SELECT json_agg(a.attname ORDER BY k.ord) FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
+                     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS cols
+             FROM pg_constraint c
+             JOIN pg_class t ON t.oid = c.conrelid
+             JOIN pg_namespace n ON n.oid = t.relnamespace
+             JOIN pg_class rt ON rt.oid = c.confrelid
+             WHERE c.contype = 'f' AND n.nspname = ? AND NOT t.relispartition
+             ORDER BY t.relname, c.conname",
+            [$schema],
+        ) as $r) {
+            $t = (string) $r['tbl'];
+            if (isset($tables[$t])) {
+                $tables[$t]['foreign_keys'][] = [
+                    'name' => (string) $r['name'],
+                    'columns' => array_map('strval', $this->pgJsonList($r['cols'])),
+                    'ref_table' => (string) $r['ref_table'],
+                ];
+            }
+        }
+        return array_values($tables);
+    }
+
+    /**
+     * pg_stat_user_indexes.idx_scan; the window starts at pg_stat_database.stats_reset (null = never reset).
+     * The cumulative statistics survive clean restarts.
+     */
+    public function indexUsage(): array
+    {
+        try {
+            $track = strtolower((string) $this->fetchValue("SELECT current_setting('track_counts')"));
+            if ($track === 'off') {
+                return self::indexUsageResult(false, 'disabled', 'pg_stat_user_indexes');
+            }
+            $rows = $this->fetchAll(
+                'SELECT relname AS t, indexrelname AS i, idx_scan AS n FROM pg_stat_user_indexes WHERE schemaname = ?',
+                [$this->schemaName()],
+            );
+            $reset = $this->fetchValue(
+                "SELECT to_char(stats_reset AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
+                 FROM pg_stat_database WHERE datname = current_database()",
+            );
+        } catch (\PDOException $e) {
+            return self::indexUsageResult(false, 'no_privilege', 'pg_stat_user_indexes');
+        }
+        $out = [];
+        foreach ($rows as $r) {
+            $out[] = ['table' => (string) $r['t'], 'index' => (string) $r['i'], 'scans' => (int) $r['n']];
+        }
+        return self::indexUsageResult(true, null, 'pg_stat_user_indexes', $reset === null ? null : (string) $reset, false, $out);
     }
 
     public function listRoutines(): array

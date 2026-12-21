@@ -155,6 +155,16 @@ final class FakeSqliteDriver implements DriverInterface
         throw new \BadMethodCallException('databaseInfo not supported by FakeSqliteDriver');
     }
 
+    public function indexCatalog(): array
+    {
+        throw new \BadMethodCallException('indexCatalog not supported by FakeSqliteDriver');
+    }
+
+    public function indexUsage(): array
+    {
+        throw new \BadMethodCallException('indexUsage not supported by FakeSqliteDriver');
+    }
+
     public function buildAlterDatabase(string $name, array $changes): array
     {
         throw new \BadMethodCallException('buildAlterDatabase not supported by FakeSqliteDriver');

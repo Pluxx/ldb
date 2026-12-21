@@ -14,6 +14,7 @@ import { t, plural, fmtNumber, fmtBytes } from '../i18n/index.js';
 import { api } from '../api.js';
 import { href, navigate } from '../router.js';
 import { getObjects, invalidate } from '../data.js';
+import { recordSizes } from './_insights-record.js';
 
 export default {
   title: (ctx) => ctx.db,
@@ -34,6 +35,9 @@ export default {
       try {
         objects = await getObjects(conn, db, schema, force);
         draw();
+        // Growth history for the insights page: at most once a day, off the rendering path.
+        const tables = objects.tables;
+        setTimeout(() => recordSizes(conn, db, schema, tables, { onlyOncePerDay: true }), 1500);
       } catch (e) {
         setChildren(content, errorState(e, { onRetry: () => load(true) }));
       }
@@ -213,6 +217,7 @@ export default {
         h('a', { href: href.export(conn, { db, schema }), class: 'btn btn-sm max-sm:hidden' }, icon('download'), t('nav.export')),
         h('a', { href: href.dbSettings(conn, db, schema), class: 'btn btn-sm max-sm:hidden' }, icon('settings'), t('dbOps.menu')),
         h('a', { href: href.diff(conn, db, schema), class: 'btn btn-sm max-sm:hidden' }, icon('git-compare'), t('diff.compareMenu')),
+        h('a', { href: href.insights(conn, db, schema), class: 'btn btn-sm max-sm:hidden' }, icon('chart-line'), t('insights.menu')),
         (() => {
           const more = h('button', { type: 'button', class: 'btn btn-sm btn-icon sm:hidden', 'aria-label': t('common.more') }, icon('ellipsis'));
           bindMenu(more, () => [
@@ -222,6 +227,7 @@ export default {
             { label: t('nav.export'), icon: 'download', onSelect: () => navigate(href.export(conn, { db, schema })) },
             { label: t('dbOps.menu'), icon: 'settings', onSelect: () => navigate(href.dbSettings(conn, db, schema)) },
             { label: t('diff.compareMenu'), icon: 'git-compare', onSelect: () => navigate(href.diff(conn, db, schema)) },
+            { label: t('insights.menu'), icon: 'chart-line', onSelect: () => navigate(href.insights(conn, db, schema)) },
           ].filter(Boolean), { align: 'end' });
           return more;
         })(),

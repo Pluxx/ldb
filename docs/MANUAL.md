@@ -522,7 +522,7 @@ about the server.
 - Click a database to open it. Expanded nodes are remembered per connection.
 - Right-click an item (or press Shift+F10, or use the menu button) for its context menu.
   A database offers **Open**, **New query**, **Search in database**, **Show diagram**,
-  **Settings**, **Compare…**, **New table**, **Import…**, **Export…**, **Refresh**, **Copy name** and
+  **Settings**, **Compare…**, **Insights**, **New table**, **Import…**, **Export…**, **Refresh**, **Copy name** and
   **Drop database**. A table or view offers **Browse**, **Structure**, **SQL**, **Insert**, **DDL**,
   **Operations**, **Copy name**, **Empty** (tables only) and **Drop table** / **Drop view**
   (**Insert** and **Operations** are not offered for views). Routines, triggers and events offer
@@ -558,7 +558,7 @@ The palette offers:
   the current one first), including **Structure of {name}** for the current database.
 - **Actions**: **New query**, **Go to server overview**, **Import**, **Export**, **Import into…**,
   **Export database…**, **Export table {name}**, **Diagram**, **Search database**, **Database
-  settings for {db}**, **Compare schema of {db}…**, **Create table in {db}**, **Edit routine,
+  settings for {db}**, **Compare schema of {db}…**, **Insights for {db}**, **Create table in {db}**, **Edit routine,
   trigger or event in {db}…**, **New procedure in…**, **New function in…**, **Server monitor**,
   **Process list**, **Users**, **Server variables**, **Server status**, **Toggle theme**,
   **Change language…**, **Add connection…** and **Log out**. Entries that would change data are
@@ -1036,7 +1036,7 @@ Opening a database lists its tables and views with **Rows** (approximate), **Siz
 comments. Below are the **Routines**, **Triggers** and **Events** of the database.
 
 The top buttons are **SQL**, **Search**, **Diagram**, **Import**, **Export**, **Settings**,
-**Compare…** and **New table**. Tick table checkboxes (Shift+click for a range) to get bulk
+**Compare…**, **Insights** and **New table**. Tick table checkboxes (Shift+click for a range) to get bulk
 actions: **Export**, **Optimize**, **Empty**, **Drop** and **Clear selection**; emptying and
 dropping ask for confirmation. The row menu offers **Browse**, **Structure**, **SQL**, **DDL**,
 **Operations**, **Export…**, **Import CSV…**, **Empty** and **Drop**.
@@ -1154,6 +1154,53 @@ the script but not apply it.
    before it. Results are listed per statement. Make a backup before applying destructive changes.
 
 SQLite tables that cannot be altered in place are rebuilt by copying the data to a new table.
+
+### 9.7 Insights: sizes, growth and index health
+
+**Insights** (database overview, sidebar database menu, palette **Insights for …**) is a read-only
+page with statistics about one database (or schema). It loads only when you open it, so the
+database overview does not get slower. All numbers come from the engine's catalog and statistics
+views; no table is scanned and nothing is changed.
+
+**Size breakdown** shows the largest tables (top 20, the rest folded into **Other tables**) with a
+stacked bar of **Data**, **Indexes** and, where the engine reports it, **Free** space (allocated
+but unused: MySQL/MariaDB `DATA_FREE`, SQL Server reserved but unused pages; PostgreSQL and SQLite
+do not report free space per table). **Share** is the part of the database total; **All tables**
+is the totals row. Sizes are the engine's estimates, the same as on the database overview.
+
+**Growth**: each time this page or the database overview loads (the overview at most once a day),
+LDB stores one snapshot of the table sizes per day in this browser's local storage (up to 90
+days and the 200 largest tables per database). With two or more snapshots, each table gets a
+sparkline and the change **in 7 days** and **in 30 days** (compared with the oldest snapshot in
+that window; hover for the date). The history is not sent to the server: other browsers and
+users do not see it, and clearing the browser's site data removes it. When storage is full,
+older snapshots are dropped.
+
+**Index health** lists findings, each with an explanation and a **Structure** link to the table:
+- **Duplicate indexes**: identical indexes (same columns, order, direction, type, included
+  columns and filter). The strongest one is kept (primary key, then unique constraint, then
+  unique index), so dropping the duplicate never removes a constraint.
+- **Redundant indexes**: a plain (non-unique) B-tree index whose columns are the leading columns of
+  another index, for example `(a)` next to `(a, b)`. Unique and primary key indexes are never
+  reported as redundant, because dropping them would remove a constraint.
+- **Unused indexes**: indexes without reads in the server's usage statistics; primary key and
+  unique indexes are left out. The source and its window are shown: MySQL/MariaDB
+  `performance_schema` (since the server started, only tables used since then; MariaDB has it
+  off by default, then the section says it is not available), PostgreSQL `pg_stat_user_indexes`
+  (since `pg_stat_database.stats_reset`), SQL Server `sys.dm_db_index_usage_stats` (since the
+  server started; needs `VIEW SERVER STATE`). Without the privilege the section says so. SQLite
+  keeps no usage statistics, so the section is hidden. Check rarely run jobs and replicas before
+  dropping an index.
+- **Tables without primary key**, with a hint when a unique index could become one.
+- **Foreign keys without index**: no index starts with the foreign key columns (in any order), so
+  deleting or updating parent rows scans the child table. MySQL/MariaDB (InnoDB) create these
+  indexes automatically.
+
+**Copy DROP** copies a dialect-correct statement for a suggestion (`ALTER TABLE … DROP INDEX` on
+MySQL, `DROP INDEX schema.name` or `ALTER TABLE … DROP CONSTRAINT` on PostgreSQL and SQL Server,
+`DROP INDEX` on SQLite). It is never executed: paste it into the SQL editor, review it and run it
+yourself. Indexes that cannot be dropped on their own (primary keys, SQLite `UNIQUE` constraint
+indexes) have no such button.
 
 ---
 

@@ -7,6 +7,7 @@ namespace Ldb\Tests\Integration;
 use Ldb\Db\SqlSrvDriver;
 use Ldb\Export\SqlExporter;
 use Ldb\Http\ApiException;
+use Ldb\Insights\IndexHealth;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -395,6 +396,51 @@ final class SqlSrvDriverTest extends TestCase
             $d->query('SELECT 1 AS a; SELECT 1/0 AS b', 10);
         } finally {
             $this->assertSame(1, (int) $d->query('SELECT 1 AS one', 10)['rows'][0][0]);
+        }
+    }
+
+    /** Database insights: index catalog, usage statistics and index health with dialect-correct DROP statements. */
+    public function testIndexHealth(): void
+    {
+        $pdo = self::$d->pdo();
+        $pdo->exec('CREATE TABLE dbo.ins_parent (id int NOT NULL CONSTRAINT PK_ins_parent PRIMARY KEY, code nvarchar(20) NULL CONSTRAINT UQ_ins_code UNIQUE)');
+        $pdo->exec('CREATE TABLE dbo.ins_child (id int NOT NULL CONSTRAINT PK_ins_child PRIMARY KEY, parent_id int NULL CONSTRAINT FK_ins_child_parent REFERENCES dbo.ins_parent (id), a int NULL, b int NULL, c int NULL)');
+        $pdo->exec('CREATE INDEX IX_ins_a ON dbo.ins_child (a)');
+        $pdo->exec('CREATE INDEX IX_ins_a_b ON dbo.ins_child (a, b) INCLUDE (c)');
+        $pdo->exec('CREATE INDEX IX_ins_a_dup ON dbo.ins_child (a)');
+        $pdo->exec('CREATE UNIQUE INDEX UX_ins_code ON dbo.ins_parent (code) WHERE code IS NOT NULL');
+        $pdo->exec('CREATE TABLE dbo.ins_nopk (x int NULL)');
+        try {
+            $d = self::$d;
+            $this->assertTrue($d->capabilities()['index_usage']);
+            $catalog = array_column($d->indexCatalog(), null, 'name');
+            $child = array_column($catalog['ins_child']['indexes'], null, 'name');
+            $this->assertTrue($child['PK_ins_child']['primary']);
+            $this->assertSame(['a', 'b'], $child['IX_ins_a_b']['columns']);
+            $this->assertSame(['c'], $child['IX_ins_a_b']['include']);
+            $this->assertSame('NONCLUSTERED', $child['IX_ins_a']['type']);
+            $this->assertNotNull(array_column($catalog['ins_parent']['indexes'], null, 'name')['UX_ins_code']['predicate']);
+
+            $usage = $d->indexUsage();
+            $this->assertSame(['available', 'reason', 'source', 'since', 'resets_on_restart', 'rows'], array_keys($usage));
+            $h = IndexHealth::analyze($d->indexCatalog(), $usage, 'sqlsrv', fn(string $n): string => $d->quoteIdentifier($n), 'dbo');
+            $this->assertSame(['IX_ins_a_dup'], array_column($h['duplicates'], 'index'));
+            $this->assertSame('DROP INDEX [IX_ins_a_dup] ON [dbo].[ins_child];', $h['duplicates'][0]['drop_sql']);
+            $this->assertSame(['IX_ins_a'], array_column($h['redundant'], 'index'));
+            $this->assertContains('ins_nopk', array_column($h['no_primary_key'], 'table'));
+            $this->assertContains('FK_ins_child_parent', array_column($h['unindexed_foreign_keys'], 'name'));
+            if ($usage['available']) {
+                $this->assertTrue($h['unused']['resets_on_restart']);
+                $this->assertNotContains('PK_ins_child', array_column($h['unused']['items'], 'index'));
+            }
+            $pdo->exec((string) $h['duplicates'][0]['drop_sql']);
+            $pdo->exec((string) $h['redundant'][0]['drop_sql']);
+            $after = IndexHealth::analyze($d->indexCatalog(), $usage, 'sqlsrv', fn(string $n): string => $d->quoteIdentifier($n), 'dbo');
+            $this->assertNotContains('ins_child', array_column($after['duplicates'], 'table'));
+        } finally {
+            $pdo->exec('DROP TABLE dbo.ins_child');
+            $pdo->exec('DROP TABLE dbo.ins_parent');
+            $pdo->exec('DROP TABLE dbo.ins_nopk');
         }
     }
 }

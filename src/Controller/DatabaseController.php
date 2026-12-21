@@ -6,6 +6,7 @@ namespace Ldb\Controller;
 
 use Ldb\Db\DriverInterface;
 use Ldb\Http\ApiException;
+use Ldb\Insights\IndexHealth;
 
 final class DatabaseController extends AbstractController
 {
@@ -251,6 +252,36 @@ final class DatabaseController extends AbstractController
             }
         }
         return ['tables' => $tables, 'relations' => $relations];
+    }
+
+    /**
+     * db.indexHealth (database insights): duplicate / redundant / unused indexes, tables without a
+     * primary key and foreign keys without a supporting index. Catalog and statistics views only;
+     * suggested DROP statements are returned as text and never executed.
+     */
+    public function indexHealth(): array
+    {
+        $db = $this->dbWithDatabase();
+        $catalog = $db->indexCatalog();
+        $usage = !empty($db->capabilities()['index_usage'])
+            ? $db->indexUsage()
+            : ['available' => false, 'reason' => 'unsupported', 'source' => null, 'since' => null, 'resets_on_restart' => false, 'rows' => []];
+        switch ($db::id()) {
+            case 'mysql':
+                $container = $db->currentDatabase();
+                break;
+            case 'pgsql':
+                $container = $db->currentSchema() ?: 'public';
+                break;
+            case 'sqlsrv':
+                $container = $db->currentSchema() ?: 'dbo';
+                break;
+            default:
+                $container = null;
+        }
+        return IndexHealth::analyze($catalog, $usage, $db::id(), function (string $name) use ($db): string {
+            return $db->quoteIdentifier($name);
+        }, $container);
     }
 
     /** @return array{0:string,1:string} sprintf pattern for the condition and the bound value */

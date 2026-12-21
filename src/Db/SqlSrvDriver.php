@@ -233,6 +233,7 @@ class SqlSrvDriver extends AbstractPdoDriver
             'db_copy' => false,
             'db_rename' => true,
             'monitor' => true,
+            'index_usage' => true,
             // version dependent (SQL Server 2019 = 15.x is the supported minimum)
             'check_constraints' => true,
             'generated_columns' => true, // computed columns
@@ -465,6 +466,8 @@ class SqlSrvDriver extends AbstractPdoDriver
                       WHERE p.object_id = o.object_id AND p.index_id IN (0, 1)) * 8192 AS data_size,
                     (SELECT SUM(a.used_pages) FROM sys.partitions p JOIN sys.allocation_units a ON a.container_id = p.partition_id
                       WHERE p.object_id = o.object_id AND p.index_id > 1) * 8192 AS index_size,
+                    (SELECT SUM(a.total_pages - a.used_pages) FROM sys.partitions p JOIN sys.allocation_units a ON a.container_id = p.partition_id
+                      WHERE p.object_id = o.object_id) * 8192 AS free_size,
                     CASE WHEN OBJECTPROPERTY(o.object_id, 'TableHasIdentity') = 1
                          THEN CAST(IDENT_CURRENT(QUOTENAME(s.name) + '.' + QUOTENAME(o.name)) AS bigint)
                               + CAST(IDENT_INCR(QUOTENAME(s.name) + '.' + QUOTENAME(o.name)) AS bigint) END AS auto_increment
@@ -485,6 +488,7 @@ class SqlSrvDriver extends AbstractPdoDriver
                 'rows' => $isView || $r['row_count'] === null ? null : (int) $r['row_count'],
                 'data_size' => $isView || $r['data_size'] === null ? null : (int) $r['data_size'],
                 'index_size' => $isView ? null : (int) ($r['index_size'] ?? 0),
+                'free_size' => $isView || $r['free_size'] === null ? null : (int) $r['free_size'],
                 'engine' => null,
                 'collation' => null,
                 'comment' => $r['comment'],
@@ -493,6 +497,127 @@ class SqlSrvDriver extends AbstractPdoDriver
             ];
         }
         return $out;
+    }
+
+    public function indexCatalog(): array
+    {
+        $schema = $this->schemaName();
+        $tables = [];
+        foreach ($this->fetchAll(
+            'SELECT t.name FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id
+             WHERE s.name = ? AND t.is_ms_shipped = 0 ORDER BY t.name',
+            [$schema],
+        ) as $r) {
+            $tables[(string) $r['name']] = ['name' => (string) $r['name'], 'indexes' => [], 'foreign_keys' => []];
+        }
+        $cols = [];
+        foreach ($this->fetchAll(
+            'SELECT ic.object_id, ic.index_id, c.name, ic.is_descending_key, ic.is_included_column
+             FROM sys.index_columns ic
+             JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+             JOIN sys.tables t ON t.object_id = ic.object_id
+             JOIN sys.schemas s ON s.schema_id = t.schema_id
+             WHERE s.name = ?
+             ORDER BY ic.object_id, ic.index_id, ic.is_included_column, ic.key_ordinal, ic.index_column_id',
+            [$schema],
+        ) as $c) {
+            $k = $c['object_id'] . ':' . $c['index_id'];
+            if ((int) $c['is_included_column'] === 1) {
+                $cols[$k]['include'][] = (string) $c['name'];
+            } else {
+                $cols[$k]['keys'][] = (string) $c['name'];
+                $cols[$k]['desc'][] = (int) $c['is_descending_key'] === 1;
+            }
+        }
+        foreach ($this->fetchAll(
+            'SELECT t.name AS tbl, i.object_id, i.index_id, i.name, i.is_unique, i.is_primary_key, i.is_unique_constraint,
+                    i.type_desc, i.filter_definition
+             FROM sys.indexes i
+             JOIN sys.tables t ON t.object_id = i.object_id
+             JOIN sys.schemas s ON s.schema_id = t.schema_id
+             WHERE s.name = ? AND i.index_id > 0 AND i.is_hypothetical = 0
+             ORDER BY t.name, i.name',
+            [$schema],
+        ) as $r) {
+            $t = (string) $r['tbl'];
+            if (!isset($tables[$t])) {
+                continue;
+            }
+            $k = $r['object_id'] . ':' . $r['index_id'];
+            $tables[$t]['indexes'][] = [
+                'name' => (string) $r['name'],
+                'columns' => $cols[$k]['keys'] ?? [],
+                'desc' => $cols[$k]['desc'] ?? [],
+                'include' => $cols[$k]['include'] ?? [],
+                'unique' => (int) $r['is_unique'] === 1,
+                'primary' => (int) $r['is_primary_key'] === 1,
+                'constraint' => (int) $r['is_primary_key'] === 1 || (int) $r['is_unique_constraint'] === 1,
+                'type' => (string) $r['type_desc'],
+                'predicate' => $r['filter_definition'] === null ? null : (string) $r['filter_definition'],
+            ];
+        }
+        $fks = [];
+        foreach ($this->fetchAll(
+            'SELECT t.name AS tbl, fk.name, pc.name AS col, OBJECT_NAME(fk.referenced_object_id) AS ref_table
+             FROM sys.foreign_keys fk
+             JOIN sys.tables t ON t.object_id = fk.parent_object_id
+             JOIN sys.schemas s ON s.schema_id = t.schema_id
+             JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
+             JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
+             WHERE s.name = ?
+             ORDER BY t.name, fk.name, fkc.constraint_column_id',
+            [$schema],
+        ) as $r) {
+            $t = (string) $r['tbl'];
+            if (!isset($tables[$t])) {
+                continue;
+            }
+            $n = (string) $r['name'];
+            if (!isset($fks[$t][$n])) {
+                $fks[$t][$n] = ['name' => $n, 'columns' => [], 'ref_table' => (string) $r['ref_table']];
+            }
+            $fks[$t][$n]['columns'][] = (string) $r['col'];
+        }
+        foreach ($fks as $t => $list) {
+            $tables[$t]['foreign_keys'] = array_values($list);
+        }
+        return array_values($tables);
+    }
+
+    /**
+     * sys.dm_db_index_usage_stats (VIEW SERVER STATE / VIEW DATABASE STATE): seeks + scans + lookups
+     * since the instance started; an index without a row was not used since then.
+     */
+    public function indexUsage(): array
+    {
+        try {
+            $rows = $this->fetchAll(
+                'SELECT t.name AS t, i.name AS i,
+                        ISNULL(u.user_seeks, 0) + ISNULL(u.user_scans, 0) + ISNULL(u.user_lookups, 0) AS n
+                 FROM sys.indexes i
+                 JOIN sys.tables t ON t.object_id = i.object_id
+                 JOIN sys.schemas s ON s.schema_id = t.schema_id
+                 LEFT JOIN sys.dm_db_index_usage_stats u
+                        ON u.database_id = DB_ID() AND u.object_id = i.object_id AND u.index_id = i.index_id
+                 WHERE s.name = ? AND i.index_id > 0 AND i.is_hypothetical = 0 AND i.name IS NOT NULL',
+                [$this->schemaName()],
+            );
+        } catch (\PDOException $e) {
+            return self::indexUsageResult(false, 'no_privilege', 'dm_db_index_usage_stats');
+        }
+        $since = null;
+        try {
+            $since = $this->fetchValue(
+                "SELECT CONVERT(varchar(19), DATEADD(second, DATEDIFF(second, GETDATE(), GETUTCDATE()), sqlserver_start_time), 126) + 'Z'
+                 FROM sys.dm_os_sys_info",
+            );
+        } catch (\PDOException $e) {
+        }
+        $out = [];
+        foreach ($rows as $r) {
+            $out[] = ['table' => (string) $r['t'], 'index' => (string) $r['i'], 'scans' => (int) $r['n']];
+        }
+        return self::indexUsageResult(true, null, 'dm_db_index_usage_stats', $since === null ? null : (string) $since, true, $out);
     }
 
     public function listRoutines(): array
