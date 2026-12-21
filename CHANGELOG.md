@@ -19,6 +19,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Coding style:** the PHP code follows PER-CS 2.0, enforced with PHP-CS-Fixer in CI (`composer cs`, `composer cs-fix`).
 - **Environment tags:** presets can set `'env' => 'production' | 'staging' | 'development' | 'test'`; LDB shows a coloured badge, a stripe at the top of the window and a tab-title prefix for such connections.
 
+### Changed
+- Browse toolbar collapses secondary buttons to icons when labels don't fit (long translations), keeping the search field usable; a "Sorted by … (hidden)" chip shows a sort on a hidden column.
+- Record view shows the absolute row number and continues on the previous/next page.
+- SQL editor: one export menu per result set (set 1 also has "Export result…").
+- Sidebar table menu includes Search and Statistics; the palette shows the pin hint only for pinnable items.
+- Toasts no longer cover the pager or the pending-changes bar.
+
 ### Security
 - Direct login always asks for the two-factor code (and the `twofa_required` setup); there is no option to skip it. Failed direct logins share the login form's rate limit.
 - Login rate limiting no longer puts all IPv4 clients into one bucket behind dual-stack servers (`::ffff:a.b.c.d`).
