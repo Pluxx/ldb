@@ -1,0 +1,270 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ldb\Diff;
+
+use Ldb\Db\DriverInterface;
+use Ldb\Support\DependencyOrder;
+
+/** Plans DROP / CREATE / ALTER TABLE; one AlterSpec per table (on SQLite including its foreign keys). */
+final class TablePlanner
+{
+    /** Changes an AlterSpec is built from, in the order their ids are listed with the statements. */
+    private const ALTER_KINDS = ['index_removed', 'index_changed', 'column_removed', 'column_added', 'column_changed', 'column_renamed', 'index_added', 'option_changed'];
+
+    private DriverInterface $db;
+    private string $driver;
+    private SchemaSnapshot $src;
+    private SchemaSnapshot $tgt;
+    private ChangeSelection $changes;
+    private TargetDefinitions $definitions;
+    private MigrationScript $script;
+
+    public function __construct(
+        DriverInterface $target,
+        SchemaSnapshot $source,
+        SchemaSnapshot $targetSnapshot,
+        ChangeSelection $changes,
+        TargetDefinitions $definitions,
+        MigrationScript $script
+    ) {
+        $this->db = $target;
+        $this->driver = $target::id();
+        $this->src = $source;
+        $this->tgt = $targetSnapshot;
+        $this->changes = $changes;
+        $this->definitions = $definitions;
+        $this->script = $script;
+    }
+
+    public function drop(): void
+    {
+        $ids = $this->changes->tablesRemoved();
+        $names = array_map('strval', array_keys($ids));
+        if ($this->driver === 'sqlite') {
+            // referencing tables first
+            $names = array_reverse($this->orderByForeignKeys($names, $this->tgt));
+        }
+        foreach ($names as $table) {
+            $this->script->emit('drop_table', ['DROP TABLE ' . $this->db->quoteTable($table)], [$ids[$table]], true);
+        }
+    }
+
+    public function create(): void
+    {
+        $ids = $this->changes->tablesAdded();
+        $names = array_map('strval', array_keys($ids));
+        foreach ($this->orderByForeignKeys($names, $this->src) as $name) {
+            $table = $this->src->table($name);
+            if ($table !== null) {
+                $this->createTable($name, $table, $ids[$name]);
+            }
+        }
+    }
+
+    public function alter(): void
+    {
+        foreach ($this->changes->changedTables() as $table) {
+            if (isset($this->changes->tablesAdded()[$table]) || isset($this->changes->tablesRemoved()[$table]) || $this->tgt->table($table) === null) {
+                continue;
+            }
+            $this->alterTable($table);
+        }
+    }
+
+    /** Tables ordered so that referenced tables come first. */
+    private function orderByForeignKeys(array $names, SchemaSnapshot $snap): array
+    {
+        $deps = [];
+        foreach ($names as $name) {
+            $deps[$name] = array_map('strval', array_column($snap->table($name)['foreign_keys'] ?? [], 'ref_table'));
+        }
+        return DependencyOrder::sort($names, $deps);
+    }
+
+    private function createTable(string $name, array $table, string $changeId): void
+    {
+        $columns = [];
+        foreach ($table['columns'] as $c) {
+            $columns[] = $this->definitions->columnDef($c, null);
+            if ($this->driver === 'pgsql' && Normalizer::generated($c) !== null) {
+                $this->script->warn('generated_unsupported', ['table' => $name, 'column' => $c['name']], $changeId);
+            }
+        }
+        $indexes = [];
+        $raw = [];
+        foreach ($table['indexes'] as $ix) {
+            if (!empty($ix['primary'])) {
+                continue;
+            }
+            $d = $this->definitions->indexDef($ix, $name);
+            if ($d === null) {
+                $raw[] = $this->definitions->indexDdl($ix);
+            } else {
+                $indexes[] = $d;
+            }
+        }
+        $foreignKeys = [];
+        if ($this->driver === 'sqlite') {
+            foreach ($table['foreign_keys'] as $fk) {
+                $foreignKeys[] = $this->definitions->fkDef($fk, $this->src);
+            }
+        }
+        $this->script->emit('create_table', $this->db->buildCreateTable([
+            'name' => $name,
+            'columns' => $columns,
+            'primary_key' => $this->src->primaryKey($name),
+            'indexes' => $indexes,
+            'foreign_keys' => $foreignKeys,
+            'options' => $this->definitions->tableOptions($table),
+        ]), [$changeId]);
+        $this->script->emit('add_index', $raw, [$changeId]);
+    }
+
+    private function alterTable(string $table): void
+    {
+        $kinds = self::ALTER_KINDS;
+        if ($this->driver === 'sqlite') {
+            array_push($kinds, 'fk_removed', 'fk_added', 'fk_changed');
+        }
+        $used = $this->changes->in($table, ...$kinds);
+        $ids = array_values(array_unique(array_map(static fn(array $c): string => (string) $c['id'], $used)));
+        $destructive = array_filter(array_column($used, 'destructive')) !== [];
+
+        [$indexes, $rawIndexes] = $this->newIndexes($table);
+        $spec = ['add_index' => $indexes, 'drop_index' => $this->droppedIndexes($table)] + $this->columnSpec($table);
+        foreach ($this->changes->in($table, 'column_removed') as $c) {
+            $spec['drop'][] = (string) $c['object'];
+        }
+        foreach ($this->changes->in($table, 'option_changed') as $c) {
+            foreach ((array) $c['fields'] as $f) {
+                $spec['options'][$f] = $c['after'][$f] ?? null;
+            }
+        }
+        if ($this->driver === 'sqlite') {
+            $spec += $this->foreignKeySpec($table);
+        }
+        $spec = array_filter($spec);
+        if ($spec) {
+            $sqls = $this->db->buildAlterTable($table, $spec);
+            if ($this->driver === 'sqlite' && strpos(implode("\n", $sqls), 'ldb:rebuild') !== false) {
+                $this->script->warn('sqlite_rebuild', ['table' => $table]);
+            }
+            $this->script->emit('alter_table', $sqls, $ids, $destructive);
+        }
+        $this->script->emit('add_index', $rawIndexes, $ids);
+    }
+
+    /** @return string[] names for AlterSpec.drop_index */
+    private function droppedIndexes(string $table): array
+    {
+        $out = [];
+        foreach ($this->changes->in($table, 'index_removed', 'index_changed') as $c) {
+            if ($c['object'] === 'PRIMARY' || !empty($c['before']['primary'])) {
+                $out[] = $this->driver === 'pgsql' ? ($this->tgt->primaryIndexName($table) ?? 'PRIMARY') : 'PRIMARY';
+            } else {
+                $out[] = (string) $c['before']['name'];
+            }
+        }
+        return $out;
+    }
+
+    /** @return array{0:array<int,array>,1:string[]} [AlterSpec.add_index, DDL of indexes the builders cannot express] */
+    private function newIndexes(string $table): array
+    {
+        $indexes = [];
+        $raw = [];
+        foreach ($this->changes->in($table, 'index_added', 'index_changed') as $c) {
+            if ($c['object'] === 'PRIMARY' || !empty($c['after']['primary'])) {
+                $indexes[] = [
+                    'primary' => true,
+                    'columns' => $this->src->primaryKey($table),
+                    'name' => $this->driver === 'pgsql' ? $this->src->primaryIndexName($table) : null,
+                ];
+                continue;
+            }
+            $ix = $this->sourceIndex($table, (string) $c['after']['name']);
+            if ($ix === null) {
+                continue;
+            }
+            $d = $this->definitions->indexDef($ix, $table);
+            if ($d === null) {
+                $raw[] = $this->definitions->indexDdl($ix);
+            } else {
+                $indexes[] = $d;
+            }
+        }
+        return [$indexes, $raw];
+    }
+
+    private function sourceIndex(string $table, string $name): ?array
+    {
+        foreach ($this->src->table($table)['indexes'] ?? [] as $ix) {
+            if ((string) $ix['name'] === $name && empty($ix['primary'])) {
+                return $ix;
+            }
+        }
+        return null;
+    }
+
+    /** @return array{modify:array<int,array>,add:array<int,array>} added, changed, moved and renamed columns */
+    private function columnSpec(string $table): array
+    {
+        $added = [];
+        foreach ($this->changes->in($table, 'column_added') as $c) {
+            $added[(string) $c['object']] = true;
+        }
+        $changed = [];
+        $moved = [];
+        foreach ($this->changes->in($table, 'column_changed') as $c) {
+            $changed[(string) $c['object']] = true;
+            if (in_array('position', (array) $c['fields'], true)) {
+                $moved[(string) $c['object']] = true;
+            }
+        }
+        $positions = $this->definitions->positions($table, array_map('strval', array_keys($added)), $moved);
+
+        $modify = [];
+        foreach ($this->changes->renames($table) as $old => $new) {
+            $col = $this->src->column($table, $new);
+            if ($col !== null) {
+                $modify[] = ['column' => (string) $old, 'definition' => $this->definitions->columnDef($col, $this->tgt->column($table, (string) $old))];
+            }
+        }
+        $modifyMoving = [];
+        $add = [];
+        // in source column order, so every AFTER refers to a column already in place
+        foreach ($this->src->table($table)['columns'] ?? [] as $col) {
+            $name = (string) $col['name'];
+            $position = $positions[$name] ?? [];
+            if (isset($added[$name])) {
+                $add[] = $this->definitions->columnDef($col, null) + $position;
+            } elseif (isset($changed[$name])) {
+                $def = $this->definitions->columnDef($col, $this->tgt->column($table, $name));
+                if ($position) {
+                    $modifyMoving[] = ['column' => $name, 'definition' => $def + $position] + $position;
+                } else {
+                    $modify[] = ['column' => $name, 'definition' => $def];
+                }
+            }
+        }
+        return ['modify' => array_merge($modify, $modifyMoving), 'add' => $add];
+    }
+
+    /** SQLite: foreign keys can only change with a rebuild, so they are part of the AlterSpec. */
+    private function foreignKeySpec(string $table): array
+    {
+        $spec = [];
+        foreach ($this->changes->in($table, 'fk_removed', 'fk_changed') as $c) {
+            $spec['drop_fk'][] = (string) $c['before']['name'];
+        }
+        foreach ($this->changes->in($table, 'fk_added', 'fk_changed') as $c) {
+            $fk = $this->src->foreignKey($table, (string) $c['after']['name']);
+            if ($fk !== null) {
+                $spec['add_fk'][] = $this->definitions->fkDef($fk, $this->src);
+            }
+        }
+        return $spec;
+    }
+}

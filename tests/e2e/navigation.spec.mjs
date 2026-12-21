@@ -1,6 +1,6 @@
 // Navigation: command palette (Ctrl+K), jump to a table, pin / unpin, the sidebar's pinned section,
 // sidebar tree and breadcrumbs. Uses the demo database read-only (pins live in localStorage).
-import { test, expect, routes, go, expectToast, isMobile, DEMO_DB } from './fixtures.mjs';
+import { test, expect, routes, go, waitForApi, expectToast, isMobile, DEMO_DB } from './fixtures.mjs';
 
 const palette = (page) => page.getByRole('dialog', { name: 'Command palette' });
 
@@ -74,5 +74,19 @@ test.describe('navigation', () => {
     await crumbs.getByRole('link', { name: DEMO_DB }).click();
     await expect(page).toHaveURL(new RegExp(`/db/${DEMO_DB}$`));
     await expect(crumbs.getByRole('link', { name: DEMO_DB })).toHaveAttribute('aria-current', 'page');
+  });
+
+  test('refreshing the sidebar keeps the expanded tables @desktop-only', async ({ page, conn }) => {
+    await go(page, routes.db(conn, DEMO_DB));
+    const sidebar = page.locator('#sidebar');
+    const leaves = sidebar.locator('.tree-leaf');
+    await expect(leaves.first()).toBeVisible();
+    const before = await leaves.count();
+    const answered = Promise.all([waitForApi(page, 'db.list'), waitForApi(page, 'db.objects')]);
+    await sidebar.getByRole('button', { name: /refresh/i }).click();
+    expect(await leaves.count()).toBe(before); // no placeholder while reloading
+    await answered;
+    await expect(leaves).toHaveCount(before);
+    await expect(sidebar.locator('.skeleton')).toHaveCount(0);
   });
 });

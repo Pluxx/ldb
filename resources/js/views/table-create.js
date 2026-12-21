@@ -18,6 +18,54 @@ import {
 
 let abort = null;
 
+const fieldBox = (id, label, control, help) => h('div', {}, h('label', { class: 'label', for: id }, label), control, help ? h('p', { class: 'help' }, help) : null);
+const section = (title, actions, ...body) => h('section', { class: 'space-y-2' },
+  h('div', { class: 'flex flex-wrap items-center gap-2' }, h('h2', { class: 'me-auto text-[14px] font-semibold' }, title), actions), ...body);
+const smallBtn = (ic, label, onClick, extra = '') => h('button', { type: 'button', class: `btn btn-sm ${extra}`, onClick }, icon(ic), label);
+
+/**
+ * Fields for the table options of this engine.
+ * @param {object} meta  loadMeta()
+ * @param {object} caps
+ * @param {(key: string, value: string|boolean) => void} set  '' / false = server default
+ */
+function optionFields(meta, caps, set) {
+  const P = meta.prof;
+  const fields = [];
+  if (P.engine && meta.engines.length) {
+    const sel = h('select', { id: 'ct-engine', class: 'select', onChange: () => { set('engine', sel.value); } },
+      h('option', { value: '' }, t('createTable.serverDefault')), meta.engines.map((e) => h('option', { value: e }, e)));
+    fields.push(fieldBox('ct-engine', t('structure.opt.engine'), sel));
+  }
+  if (P.tableCollation && meta.collations.length) {
+    const sel = h('select', { id: 'ct-coll', class: 'select', onChange: () => { set('collation', sel.value); } },
+      h('option', { value: '' }, t('createTable.dbDefault')), meta.collations.map((c) => h('option', { value: c }, c)));
+    fields.push(fieldBox('ct-coll', t('structure.opt.collation'), sel));
+  }
+  if (P.comments) {
+    const inp = h('input', { id: 'ct-comment', class: 'input', dir: 'auto', onInput: () => { set('comment', inp.value); } });
+    fields.push(fieldBox('ct-comment', t('structure.opt.comment'), inp));
+  }
+  if (P.sqliteOptions) {
+    const cb = (key, label, help) => {
+      const c = h('input', { type: 'checkbox', class: 'checkbox', onChange: () => { set(key, c.checked); } });
+      return h('div', {}, h('label', { class: 'flex min-h-9 items-center gap-2 text-[13px]' }, c, label), h('p', { class: 'help' }, help));
+    };
+    fields.push(cb('without_rowid', 'WITHOUT ROWID', t('createTable.withoutRowidHelp')));
+    // STRICT tables need SQLite 3.37 (capability strict_tables).
+    if (caps.strict_tables !== false) fields.push(cb('strict', 'STRICT', t('createTable.strictHelp')));
+  }
+  return fields;
+}
+
+/** Removable list of staged indexes or foreign keys. */
+function keyList(items, emptyText, onRemove, content) {
+  if (!items.length) return h('p', { class: 'text-[13px] text-muted' }, emptyText);
+  return h('ul', { class: 'card divide-y divide-border' }, items.map((x, i) => h('li', { class: 'flex items-center gap-2 px-3 py-2 text-[13px]' },
+    content(x),
+    h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('structure.col.removeNamed', { name: x.name || x.columns.join(', ') }), onClick: () => onRemove(i) }, icon('x')))));
+}
+
 export default {
   title: (ctx) => t('createTable.title', { db: ctx.schema ? `${ctx.db}.${ctx.schema}` : ctx.db }),
 
@@ -35,31 +83,6 @@ export default {
 
     // ----- table card
     const nameIn = h('input', { id: 'ct-name', class: 'input font-mono', dir: 'auto', autocomplete: 'off', spellcheck: 'false', 'data-autofocus': '', placeholder: t('createTable.namePlaceholder'), onInput: () => { nameIn.removeAttribute('aria-invalid'); changed(); } });
-    const fieldBox = (id, label, control, help) => h('div', {}, h('label', { class: 'label', for: id }, label), control, help ? h('p', { class: 'help' }, help) : null);
-    const optFields = [];
-    if (P.engine && meta.engines.length) {
-      const sel = h('select', { id: 'ct-engine', class: 'select', onChange: () => { opts.engine = sel.value; changed(); } },
-        h('option', { value: '' }, t('createTable.serverDefault')), meta.engines.map((e) => h('option', { value: e }, e)));
-      optFields.push(fieldBox('ct-engine', t('structure.opt.engine'), sel));
-    }
-    if (P.tableCollation && meta.collations.length) {
-      const sel = h('select', { id: 'ct-coll', class: 'select', onChange: () => { opts.collation = sel.value; changed(); } },
-        h('option', { value: '' }, t('createTable.dbDefault')), meta.collations.map((c) => h('option', { value: c }, c)));
-      optFields.push(fieldBox('ct-coll', t('structure.opt.collation'), sel));
-    }
-    if (P.comments) {
-      const inp = h('input', { id: 'ct-comment', class: 'input', dir: 'auto', onInput: () => { opts.comment = inp.value; changed(); } });
-      optFields.push(fieldBox('ct-comment', t('structure.opt.comment'), inp));
-    }
-    if (P.sqliteOptions) {
-      const cb = (key, label, help) => {
-        const c = h('input', { type: 'checkbox', class: 'checkbox', onChange: () => { opts[key] = c.checked; changed(); } });
-        return h('div', {}, h('label', { class: 'flex min-h-9 items-center gap-2 text-[13px]' }, c, label), h('p', { class: 'help' }, help));
-      };
-      optFields.push(cb('without_rowid', 'WITHOUT ROWID', t('createTable.withoutRowidHelp')));
-      // STRICT tables need SQLite 3.37 (capability strict_tables).
-      if (caps.strict_tables !== false) optFields.push(cb('strict', 'STRICT', t('createTable.strictHelp')));
-    }
 
     // ----- columns
     const rows = createColumnRows({ meta, mode: 'create', rows: [idColumn(P)], onChange: () => changed() });
@@ -69,19 +92,16 @@ export default {
     const idxList = h('div');
     const fkList = h('div');
     const colNames = () => rows.getDefs().map((d) => String(d.name || '').trim()).filter(Boolean);
-    const listCard = (items, empty, render) => (items.length
-      ? h('ul', { class: 'card divide-y divide-border' }, items.map(render))
-      : h('p', { class: 'text-[13px] text-muted' }, empty));
-    const removeBtn = (label, onClick) => h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': label, onClick }, icon('x'));
     function drawLists() {
-      idxList.replaceChildren(listCard(indexes, t('structure.idx.none'), (ix, i) => h('li', { class: 'flex items-center gap-2 px-3 py-2 text-[13px]' },
+      const removable = (list) => (i) => { list.splice(i, 1); drawLists(); changed(); };
+      idxList.replaceChildren(keyList(indexes, t('structure.idx.none'), removable(indexes), (ix) => [
         h('span', { class: 'badge' }, ix.type || (ix.unique ? 'UNIQUE' : 'INDEX')),
         h('span', { class: 'min-w-0 flex-1 truncate font-mono', dir: 'auto' }, `${ix.name ? `${ix.name} ` : ''}(${ix.columns.join(', ')})`),
-        removeBtn(t('structure.col.removeNamed', { name: ix.name || ix.columns.join(', ') }), () => { indexes.splice(i, 1); drawLists(); changed(); }))));
-      fkList.replaceChildren(listCard(fks, t('structure.fk.none'), (fk, i) => h('li', { class: 'flex items-center gap-2 px-3 py-2 text-[13px]' },
+      ]));
+      fkList.replaceChildren(keyList(fks, t('structure.fk.none'), removable(fks), (fk) => [
         icon('link', 'text-muted'),
         h('span', { class: 'min-w-0 flex-1 truncate font-mono', dir: 'ltr' }, `(${fk.columns.join(', ')}) → ${fk.ref_table} (${fk.ref_columns.join(', ')})`),
-        removeBtn(t('structure.col.removeNamed', { name: fk.name || fk.columns.join(', ') }), () => { fks.splice(i, 1); drawLists(); changed(); }))));
+      ]));
     }
     async function addIndex() {
       if (!colNames().length) { toast.warning(t('createTable.needColumns')); return; }
@@ -108,19 +128,13 @@ export default {
 
     function definition() {
       const defs = rows.getDefs();
-      const options = {};
-      if (opts.engine) options.engine = opts.engine;
-      if (opts.collation) options.collation = opts.collation;
-      if (opts.comment) options.comment = opts.comment;
-      if (opts.without_rowid) options.without_rowid = true;
-      if (opts.strict) options.strict = true;
       return {
         name: nameIn.value.trim(),
         columns: defs.map((d) => toDefinition(d, P)),
         primary_key: defs.filter((d) => d._pk && String(d.name || '').trim()).map((d) => d.name.trim()),
         indexes: indexes.filter((ix) => ix.columns.every((c) => colNames().includes(c.replace(/\(\d+\)$/, '')))),
         foreign_keys: fks.filter((fk) => fk.columns.every((c) => colNames().includes(c))),
-        options,
+        options: Object.fromEntries(Object.entries(opts).filter(([, value]) => value)), // the rest: server default
       };
     }
 
@@ -170,10 +184,6 @@ export default {
       }
     }
 
-    const section = (title, actions, ...body) => h('section', { class: 'space-y-2' },
-      h('div', { class: 'flex flex-wrap items-center gap-2' }, h('h2', { class: 'me-auto text-[14px] font-semibold' }, title), actions), ...body);
-    const smallBtn = (ic, label, onClick, extra = '') => h('button', { type: 'button', class: `btn btn-sm ${extra}`, onClick }, icon(ic), label);
-
     scroller.replaceChildren(
       h('div', { class: 'w-full space-y-6 p-3 sm:p-6' },
         h('div', { class: 'flex flex-wrap items-center gap-2' },
@@ -182,7 +192,7 @@ export default {
             h('span', { class: 'truncate text-[14px] font-normal text-muted', dir: 'auto' }, schema ? `${db}.${schema}` : db))),
         h('div', { class: 'card grid gap-4 p-4 sm:grid-cols-2' },
           fieldBox('ct-name', t('createTable.name'), nameIn),
-          ...optFields),
+          optionFields(meta, caps, (key, value) => { opts[key] = value; changed(); })),
         section(t('structure.columns'), smallBtn('plus', t('structure.col.add'), addCol, 'btn-primary'),
           h('div', { class: 'card overflow-hidden px-2 py-1' }, rows.el),
           h('p', { class: 'help' }, t('createTable.columnsHelp'))),

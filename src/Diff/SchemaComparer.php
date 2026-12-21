@@ -136,8 +136,10 @@ final class SchemaComparer
     {
         $s = $this->src->tables();
         $t = $this->tgt->tables();
+        // numeric names are int keys, hence the casts
         foreach ($s as $name => $table) {
             if (!isset($t[$name])) {
+                $name = (string) $name;
                 $this->add('table_added', 'table', $name, $name, [], null, [
                     'columns' => count($table['columns']),
                     'indexes' => count($table['indexes']),
@@ -147,6 +149,7 @@ final class SchemaComparer
         }
         foreach ($t as $name => $table) {
             if (!isset($s[$name])) {
+                $name = (string) $name;
                 $this->add('table_removed', 'table', $name, $name, [], [
                     'columns' => count($table['columns']),
                     'rows' => $table['options']['rows'] ?? null,
@@ -155,134 +158,127 @@ final class SchemaComparer
         }
         foreach ($s as $name => $table) {
             if (isset($t[$name])) {
-                $this->compareTable($name, $table, $t[$name]);
+                $this->compareTable((string) $name, $table, $t[$name]);
             }
         }
     }
 
     private function compareTable(string $name, array $s, array $t): void
     {
-        $ignore = $this->opts['ignore'];
-        $sCols = [];
-        foreach ($s['columns'] as $i => $c) {
-            $sCols[$c['name']] = $i;
-        }
-        $tCols = [];
-        foreach ($t['columns'] as $i => $c) {
-            $tCols[$c['name']] = $i;
-        }
-        $added = array_values(array_diff_key($sCols, $tCols) ? array_keys(array_diff_key($sCols, $tCols)) : []);
-        $removed = array_values(array_diff_key($tCols, $sCols) ? array_keys(array_diff_key($tCols, $sCols)) : []);
-
-        // rename heuristic: one removed + one added at the same position with the same definition
-        $renamed = [];
-        if ($this->opts['detect_renames']) {
-            foreach ($added as $ai => $a) {
-                foreach ($removed as $ri => $r) {
-                    if ($sCols[$a] === $tCols[$r]
-                        && $this->columnKey($s['columns'][$sCols[$a]]) == $this->columnKey($t['columns'][$tCols[$r]])) {
-                        $renamed[$r] = $a;
-                        unset($added[$ai], $removed[$ri]);
-                        break;
-                    }
-                }
-            }
-            $added = array_values($added);
-            $removed = array_values($removed);
-        }
-
-        foreach ($added as $a) {
-            $col = $s['columns'][$sCols[$a]];
-            $this->add('column_added', 'table', $name, $a, [], null, $this->describeColumn($col, $sCols[$a]));
-        }
-        foreach ($removed as $r) {
-            $col = $t['columns'][$tCols[$r]];
-            $this->add('column_removed', 'table', $name, $r, [], $this->describeColumn($col, $tCols[$r]), null, true);
-        }
-        foreach ($renamed as $old => $new) {
-            $this->add(
-                'column_renamed',
-                'table',
-                $name,
-                $new,
-                ['name'],
-                $this->describeColumn($t['columns'][$tCols[$old]], $tCols[$old]) + ['name' => $old],
-                $this->describeColumn($s['columns'][$sCols[$new]], $sCols[$new]) + ['name' => $new],
-            );
-        }
-
-        $moved = [];
-        if (!$ignore['column_order'] && in_array($this->driver, self::ORDERED_COLUMNS, true)) {
-            $moved = $this->movedColumns($s['columns'], $t['columns'], $added, $removed, $renamed);
-        }
-
-        foreach ($s['columns'] as $i => $sc) {
-            $cname = $sc['name'];
-            if (!isset($tCols[$cname])) {
-                continue;
-            }
-            $tc = $t['columns'][$tCols[$cname]];
-            $ks = $this->columnKey($sc);
-            $kt = $this->columnKey($tc);
-            $fields = [];
-            foreach ($ks as $f => $v) {
-                if ($v !== $kt[$f]) {
-                    $fields[] = $f;
-                }
-            }
-            if (isset($moved[$cname])) {
-                $fields[] = 'position';
-            }
-            if (!$fields) {
-                continue;
-            }
-            $warnings = [];
-            $destructive = false;
-            if (in_array('type', $fields, true) && self::isNarrowing($kt['type'], $ks['type'], $this->driver)) {
-                $warnings[] = 'narrowing';
-                $destructive = true;
-            }
-            if (in_array('nullable', $fields, true) && $kt['nullable'] && !$ks['nullable']) {
-                $warnings[] = 'not_null';
-            }
-            $this->add(
-                'column_changed',
-                'table',
-                $name,
-                $cname,
-                $fields,
-                $this->describeColumn($tc, $tCols[$cname]),
-                $this->describeColumn($sc, $i),
-                $destructive,
-                $warnings,
-            );
-        }
-
+        $this->compareColumns($name, $s['columns'], $t['columns']);
         $this->comparePrimaryKey($name);
         $this->compareIndexes($name, $s, $t);
         $this->compareForeignKeys($name, $s, $t);
         $this->compareChecks($name, $s, $t);
+        $this->compareOptions($name, $s['options'], $t['options']);
+    }
 
+    private function compareColumns(string $table, array $s, array $t): void
+    {
+        // column name => position
+        $sPos = array_flip(array_column($s, 'name'));
+        $tPos = array_flip(array_column($t, 'name'));
+        $added = array_map('strval', array_keys(array_diff_key($sPos, $tPos)));
+        $removed = array_map('strval', array_keys(array_diff_key($tPos, $sPos)));
+        $renamed = [];
+        if ($this->opts['detect_renames']) {
+            $renamed = $this->detectRenames($s, $t, array_diff_key($sPos, $tPos), array_diff_key($tPos, $sPos));
+            $added = array_values(array_diff($added, $renamed));
+            $removed = array_values(array_diff($removed, array_keys($renamed)));
+        }
+
+        foreach ($added as $n) {
+            $this->add('column_added', 'table', $table, $n, [], null, $this->describeColumn($s[$sPos[$n]], $sPos[$n]));
+        }
+        foreach ($removed as $n) {
+            $this->add('column_removed', 'table', $table, $n, [], $this->describeColumn($t[$tPos[$n]], $tPos[$n]), null, true);
+        }
+        foreach ($renamed as $old => $new) {
+            $before = $this->describeColumn($t[$tPos[$old]], $tPos[$old]);
+            $this->add('column_renamed', 'table', $table, $new, ['name'], $before, $this->describeColumn($s[$sPos[$new]], $sPos[$new]));
+        }
+
+        $moved = [];
+        if (!$this->opts['ignore']['column_order'] && in_array($this->driver, self::ORDERED_COLUMNS, true)) {
+            $moved = $this->movedColumns($s, $t, $added, $removed, $renamed);
+        }
+        foreach ($s as $i => $column) {
+            $n = $column['name'];
+            if (isset($tPos[$n])) {
+                $before = $this->describeColumn($t[$tPos[$n]], $tPos[$n]);
+                $this->compareColumn($table, $column, $t[$tPos[$n]], isset($moved[$n]), $before, $this->describeColumn($column, $i));
+            }
+        }
+    }
+
+    /**
+     * Rename heuristic: one removed + one added column at the same position with the same definition.
+     * @param array<string,int> $added source column => position
+     * @param array<string,int> $removed target column => position
+     * @return array<string,string> old name => new name
+     */
+    private function detectRenames(array $s, array $t, array $added, array $removed): array
+    {
+        $renamed = [];
+        foreach ($added as $new => $i) {
+            $old = array_search($i, $removed, true);
+            if ($old !== false && $this->columnKey($s[$i]) == $this->columnKey($t[$i])) {
+                $renamed[$old] = (string) $new;
+            }
+        }
+        return $renamed;
+    }
+
+    /**
+     * @param array $s source column
+     * @param array $t target column of the same name
+     * @param array $before display data of $t
+     * @param array $after display data of $s
+     */
+    private function compareColumn(string $table, array $s, array $t, bool $moved, array $before, array $after): void
+    {
+        $ks = $this->columnKey($s);
+        $kt = $this->columnKey($t);
+        $fields = [];
+        foreach ($ks as $f => $v) {
+            if ($v !== $kt[$f]) {
+                $fields[] = $f;
+            }
+        }
+        if ($moved) {
+            $fields[] = 'position';
+        }
+        if (!$fields) {
+            return;
+        }
+        $narrowing = in_array('type', $fields, true) && self::isNarrowing($kt['type'], $ks['type'], $this->driver);
+        $warnings = $narrowing ? ['narrowing'] : [];
+        if (in_array('nullable', $fields, true) && $kt['nullable'] && !$ks['nullable']) {
+            $warnings[] = 'not_null';
+        }
+        $this->add('column_changed', 'table', $table, $s['name'], $fields, $before, $after, $narrowing, $warnings);
+    }
+
+    private function compareOptions(string $table, array $s, array $t): void
+    {
+        $ignore = $this->opts['ignore'];
+        $compared = array_keys(array_filter([
+            'engine' => $this->driver === 'mysql',
+            'collation' => !$ignore['collation'],
+            'comment' => !$ignore['comments'],
+            'auto_increment' => !$ignore['auto_increment'],
+        ]));
         $fields = [];
         $before = [];
         $after = [];
-        $so = $s['options'];
-        $to = $t['options'];
-        $optFields = ['engine' => $this->driver === 'mysql'];
-        $optFields['collation'] = !$ignore['collation'];
-        $optFields['comment'] = !$ignore['comments'];
-        $optFields['auto_increment'] = !$ignore['auto_increment'];
-        foreach ($optFields as $f => $on) {
-            if (!$on) {
-                continue;
-            }
-            $a = $so[$f] ?? null;
-            $b = $to[$f] ?? null;
-            $na = is_string($a) && $f !== 'comment' ? strtolower($a) : $a;
-            $nb = is_string($b) && $f !== 'comment' ? strtolower($b) : $b;
+        foreach ($compared as $f) {
+            $a = $s[$f] ?? null;
+            $b = $t[$f] ?? null;
             if ($f === 'auto_increment' && ($a === null || $b === null)) {
                 continue;
             }
+            $na = is_string($a) && $f !== 'comment' ? strtolower($a) : $a;
+            $nb = is_string($b) && $f !== 'comment' ? strtolower($b) : $b;
             if ($na !== $nb) {
                 $fields[] = $f;
                 $before[$f] = $b;
@@ -290,7 +286,7 @@ final class SchemaComparer
             }
         }
         if ($fields) {
-            $this->add('option_changed', 'table', $name, $name, $fields, $before, $after);
+            $this->add('option_changed', 'table', $table, $table, $fields, $before, $after);
         }
     }
 
@@ -582,30 +578,27 @@ final class SchemaComparer
         };
         foreach ($s as $key => $o) {
             $table = $tableKey !== null ? ($o[$tableKey] ?? null) : null;
-            $name = (string) ($type === 'routine' && $this->driver === 'pgsql' ? $key : $o['name']);
-            $name = $type === 'routine' ? (string) preg_replace('/^(PROCEDURE|FUNCTION):/', '', $name) : $name;
-            $id = (string) $key;
+            $name = $this->objectName($type, (string) $key, $o);
+            $warnings = $o['ddl'] === null ? ['definition_missing'] : [];
             if (!isset($t[$key])) {
-                $warn = $o['ddl'] === null ? ['definition_missing'] : [];
-                $this->add($type . '_added', $type, $table, $name, [], null, ['ddl' => $o['ddl']], false, $warn, $id);
-                continue;
+                $this->add($type . '_added', $type, $table, $name, [], null, ['ddl' => $o['ddl']], false, $warnings, (string) $key);
+            } elseif ($norm($o['ddl'], $this->src) !== $norm($t[$key]['ddl'], $this->tgt)) {
+                $this->add($type . '_changed', $type, $table, $name, ['definition'], ['ddl' => $t[$key]['ddl']], ['ddl' => $o['ddl']], false, $warnings, (string) $key);
             }
-            $a = $norm($o['ddl'], $this->src);
-            $b = $norm($t[$key]['ddl'], $this->tgt);
-            if ($a === $b) {
-                continue;
-            }
-            $warn = $o['ddl'] === null ? ['definition_missing'] : [];
-            $this->add($type . '_changed', $type, $table, $name, ['definition'], ['ddl' => $t[$key]['ddl']], ['ddl' => $o['ddl']], false, $warn, $id);
         }
-        foreach ($t as $key => $o) {
-            if (isset($s[$key])) {
-                continue;
-            }
+        foreach (array_diff_key($t, $s) as $key => $o) {
             $table = $tableKey !== null ? ($o[$tableKey] ?? null) : null;
-            $name = $type === 'routine' ? (string) preg_replace('/^(PROCEDURE|FUNCTION):/', '', (string) ($this->driver === 'pgsql' ? $key : $o['name'])) : (string) $o['name'];
-            $this->add($type . '_removed', $type, $table, $name, [], ['ddl' => $o['ddl']], null, false, [], (string) $key);
+            $this->add($type . '_removed', $type, $table, $this->objectName($type, (string) $key, $o), [], ['ddl' => $o['ddl']], null, false, [], (string) $key);
         }
+    }
+
+    /** Display name; PostgreSQL routines include their arguments (overloads). */
+    private function objectName(string $type, string $key, array $object): string
+    {
+        if ($type !== 'routine') {
+            return (string) $object['name'];
+        }
+        return (string) preg_replace('/^(PROCEDURE|FUNCTION):/', '', $this->driver === 'pgsql' ? $key : (string) $object['name']);
     }
 
     // ------------------------------------------------------------------ helpers
@@ -632,14 +625,6 @@ final class SchemaComparer
         ];
     }
 
-    /** Integer storage ranks (bigger = wider) of known integer type names. */
-    private const INT_RANK = [
-        'tinyint' => 1, 'smallint' => 2, 'int2' => 2, 'mediumint' => 3, 'int' => 4, 'integer' => 4, 'int4' => 4,
-        'bigint' => 5, 'int8' => 5, 'serial' => 4, 'bigserial' => 5, 'smallserial' => 2,
-    ];
-    private const TEXT_LEN = ['tinytext' => 255, 'text' => 65535, 'mediumtext' => 16777215, 'longtext' => 4294967295, 'clob' => PHP_INT_MAX];
-    private const BLOB_LEN = ['tinyblob' => 255, 'blob' => 65535, 'mediumblob' => 16777215, 'longblob' => 4294967295, 'bytea' => PHP_INT_MAX];
-
     /**
      * Whether changing a column type from $from to $to (normalised type strings) may lose data:
      * smaller integer/decimal/float, shorter strings, removed enum/set values, signedness changes,
@@ -650,8 +635,8 @@ final class SchemaComparer
         if ($from === $to) {
             return false;
         }
-        $a = self::parseType($from, $driver);
-        $b = self::parseType($to, $driver);
+        $a = ColumnType::parse($from, $driver);
+        $b = ColumnType::parse($to, $driver);
         if ($b['family'] === 'string' && $a['family'] !== 'string') {
             // numbers, dates and enum values fit into any reasonably long string; JSON only into unbounded text
             $need = ['int' => 20, 'dec' => $a['precision'] + 2, 'float' => 32, 'date' => 32, 'json' => 4294967295, 'enum' => 255][$a['family']] ?? null;
@@ -687,68 +672,5 @@ final class SchemaComparer
                 return false;
         }
         return true;
-    }
-
-    /** @return array{family:string,base:string,size:int,precision:int,scale:int,unsigned:bool,values:string[]} */
-    private static function parseType(string $type, string $driver): array
-    {
-        $out = ['family' => 'other', 'base' => '', 'size' => 0, 'precision' => 0, 'scale' => 0, 'unsigned' => false, 'values' => []];
-        if (!preg_match('/^([a-z][a-z0-9_ ]*?)\s*(?:\((.*)\))?\s*((?:unsigned|signed|zerofill|\s)*)?(\[\])?$/s', $type, $m)) {
-            return $out;
-        }
-        $base = trim($m[1]);
-        $args = $m[2] ?? '';
-        $out['base'] = $base;
-        $out['unsigned'] = strpos($m[3] ?? '', 'unsigned') !== false;
-        if (!empty($m[4])) {
-            return $out; // arrays: compare as "other" (any change counts)
-        }
-        $num = static fn(string $s): array => array_map('intval', array_map('trim', explode(',', $s)));
-        if (isset(self::INT_RANK[$base])) {
-            $out['family'] = 'int';
-            $out['size'] = self::INT_RANK[$base];
-            if ($base === 'tinyint' && $args === '1') {
-                $out['size'] = 1;
-            }
-            if ($driver === 'sqlite') {
-                $out['size'] = 5; // INTEGER affinity: 64-bit
-            }
-        } elseif (in_array($base, ['decimal', 'numeric', 'dec', 'fixed', 'money'], true)) {
-            $out['family'] = 'dec';
-            $p = $args !== '' ? $num($args) : [$driver === 'pgsql' ? 1000 : 10, 0];
-            $out['precision'] = $p[0];
-            $out['scale'] = $p[1] ?? 0;
-        } elseif (in_array($base, ['float', 'real', 'float4'], true)) {
-            $out['family'] = 'float';
-            $out['size'] = $driver === 'sqlite' ? 8 : 4;
-        } elseif (in_array($base, ['double', 'double precision', 'float8'], true)) {
-            $out['family'] = 'float';
-            $out['size'] = 8;
-        } elseif (in_array($base, ['char', 'varchar', 'character', 'character varying', 'nchar', 'nvarchar', 'bpchar', 'varchar2', 'citext', 'string'], true)) {
-            $out['family'] = 'string';
-            $out['size'] = $args !== '' && ctype_digit(trim($args)) ? (int) $args : (in_array($base, ['char', 'character', 'nchar', 'bpchar'], true) ? 1 : PHP_INT_MAX);
-            if ($driver === 'sqlite') {
-                $out['size'] = PHP_INT_MAX; // lengths are not enforced
-            }
-        } elseif (isset(self::TEXT_LEN[$base])) {
-            $out['family'] = 'string';
-            $out['size'] = $driver === 'mysql' ? self::TEXT_LEN[$base] : PHP_INT_MAX;
-        } elseif (in_array($base, ['binary', 'varbinary'], true)) {
-            $out['family'] = 'binary';
-            $out['size'] = $args !== '' ? (int) $args : 1;
-        } elseif (isset(self::BLOB_LEN[$base])) {
-            $out['family'] = 'binary';
-            $out['size'] = $driver === 'mysql' ? self::BLOB_LEN[$base] : PHP_INT_MAX;
-        } elseif ($base === 'enum' || $base === 'set') {
-            $out['family'] = 'enum';
-            preg_match_all("/'((?:[^']|'')*)'/", $args, $vm);
-            $out['values'] = $vm[1];
-        } elseif (preg_match('/^(date|datetime|timestamp|time)( with(out)? time zone)?$/', $base)) {
-            $out['family'] = 'date';
-            $out['size'] = $args !== '' ? (int) $args : ($driver === 'pgsql' && $base !== 'date' ? 6 : 0);
-        } elseif ($base === 'json' || $base === 'jsonb') {
-            $out['family'] = 'json';
-        }
-        return $out;
     }
 }

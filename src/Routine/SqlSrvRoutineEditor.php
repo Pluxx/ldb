@@ -113,86 +113,102 @@ final class SqlSrvRoutineEditor extends RoutineEditor
             }
             break;
         }
-        $headStart = $k;
-        // first top-level AS that ends the header
-        $as = null;
-        for ($i = $k; $i < $n; $i++) {
-            $t = $tok[$i];
-            if ($t[0] !== 'w' || $t[1] !== 'AS' || $t[4] !== 0) {
+        $as = self::findBodyStart($tok, $k);
+        if ($as === null) {
+            return null;
+        }
+        if ($kind === 'FUNCTION') {
+            $header = self::functionHeader($def, $tok, $k, $as);
+        } elseif ($kind === 'TRIGGER') {
+            $start = $tok[$k][2] ?? 0;
+            $header = ['params' => trim(substr($def, $start, $tok[$as][2] - $start)), 'returns' => null, 'options' => ''];
+        } else {
+            $header = self::procedureHeader($def, $tok, $k, $as);
+        }
+        if ($header === null) {
+            return null;
+        }
+        $body = ltrim(substr($def, $tok[$as][3]), " \t");
+        return $header + ['body' => (string) preg_replace('/^\r?\n/', '', $body), 'head' => trim(substr($def, 0, $tok[$as][2]))];
+    }
+
+    /** Index of the first top-level AS that ends the header (not the one of EXECUTE AS or "@p AS type"). */
+    private static function findBodyStart(array $tok, int $from): ?int
+    {
+        for ($i = $from; $i < count($tok); $i++) {
+            if (!self::isTopLevelWord($tok[$i], ['AS'])) {
                 continue;
             }
             $prev = $tok[$i - 1] ?? null;
             if ($prev !== null && $prev[0] === 'w' && ($prev[1] === 'EXECUTE' || $prev[1] === 'EXEC' || $prev[1][0] === '@')) {
                 continue;
             }
-            $as = $i;
-            break;
+            return $i;
         }
-        if ($as === null) {
-            return null;
-        }
-        $body = ltrim(substr($def, $tok[$as][3]), " \t");
-        $body = (string) preg_replace('/^\r?\n/', '', $body);
+        return null;
+    }
+
+    /**
+     * (parameters) RETURNS type [WITH options], up to the AS at token $as.
+     * @return array{params:string,returns:?string,options:string}|null null when the parentheses do not match
+     */
+    private static function functionHeader(string $def, array $tok, int $k, int $as): ?array
+    {
         $params = '';
-        $returns = null;
-        $options = '';
-        if ($kind === 'FUNCTION') {
-            if (isset($tok[$headStart]) && $tok[$headStart][1] === '(') {
-                $close = null;
-                for ($i = $headStart + 1; $i < $as; $i++) {
-                    if ($tok[$i][0] === 'p' && $tok[$i][1] === ')' && $tok[$i][4] === 0) {
-                        $close = $i;
-                        break;
-                    }
-                }
-                if ($close === null) {
-                    return null;
-                }
-                $params = trim(substr($def, $tok[$headStart][3], $tok[$close][2] - $tok[$headStart][3]));
-                $headStart = $close + 1;
+        if ($tok[$k][1] === '(') {
+            $close = $k + 1;
+            while ($close < $as && !($tok[$close][0] === 'p' && $tok[$close][1] === ')' && $tok[$close][4] === 0)) {
+                $close++;
             }
-            $with = null;
-            $ret = null;
-            for ($i = $headStart; $i < $as; $i++) {
-                if ($tok[$i][0] === 'w' && $tok[$i][4] === 0) {
-                    if ($tok[$i][1] === 'RETURNS' && $ret === null) {
-                        $ret = $i;
-                    } elseif ($tok[$i][1] === 'WITH' && $ret !== null && $with === null) {
-                        $with = $i;
-                    }
-                }
+            if ($close === $as) {
+                return null;
             }
-            if ($ret !== null) {
-                $end = $with ?? $as;
-                $returns = trim(substr($def, $tok[$ret][3], $tok[$end][2] - $tok[$ret][3]));
-            }
-            if ($with !== null) {
-                $options = trim(substr($def, $tok[$with][3], $tok[$as][2] - $tok[$with][3]));
-            }
-        } elseif ($kind === 'TRIGGER') {
-            $params = trim(substr($def, $tok[$headStart][2] ?? 0, $tok[$as][2] - ($tok[$headStart][2] ?? 0)));
-        } else {
-            $end = $as;
-            $with = null;
-            for ($i = $headStart; $i < $as; $i++) {
-                if ($tok[$i][0] === 'w' && $tok[$i][4] === 0 && ($tok[$i][1] === 'WITH' || $tok[$i][1] === 'FOR')) {
-                    $with = $i;
-                    break;
-                }
-            }
-            if ($with !== null) {
-                $end = $with;
-                $options = trim(substr($def, $tok[$with][3], $tok[$as][2] - $tok[$with][3]));
-            }
-            if ($end > $headStart) {
-                $params = trim(substr($def, $tok[$headStart][2], $tok[$end][2] - $tok[$headStart][2]));
-                if ($params !== '' && $params[0] === '(' && substr($params, -1) === ')') {
-                    $params = trim(substr($params, 1, -1));
-                }
+            $params = self::between($def, $tok[$k], $tok[$close]);
+            $k = $close + 1;
+        }
+        $returns = self::findWord($tok, ['RETURNS'], $k, $as);
+        $with = $returns !== null ? self::findWord($tok, ['WITH'], $returns, $as) : null;
+        return [
+            'params' => $params,
+            'returns' => $returns !== null ? self::between($def, $tok[$returns], $tok[$with ?? $as]) : null,
+            'options' => $with !== null ? self::between($def, $tok[$with], $tok[$as]) : '',
+        ];
+    }
+
+    /**
+     * [(]parameters[)] [WITH options | FOR REPLICATION], up to the AS at token $as.
+     * @return array{params:string,returns:null,options:string}
+     */
+    private static function procedureHeader(string $def, array $tok, int $k, int $as): array
+    {
+        $with = self::findWord($tok, ['WITH', 'FOR'], $k, $as);
+        $params = trim(substr($def, $tok[$k][2], $tok[$with ?? $as][2] - $tok[$k][2]));
+        if ($params !== '' && $params[0] === '(' && substr($params, -1) === ')') {
+            $params = trim(substr($params, 1, -1));
+        }
+        return ['params' => $params, 'returns' => null, 'options' => $with !== null ? self::between($def, $tok[$with], $tok[$as]) : ''];
+    }
+
+    /** Index of the first of $words outside parentheses in [$from, $to), or null. */
+    private static function findWord(array $tok, array $words, int $from, int $to): ?int
+    {
+        for ($i = $from; $i < $to; $i++) {
+            if (self::isTopLevelWord($tok[$i], $words)) {
+                return $i;
             }
         }
-        return ['params' => $params, 'returns' => $returns, 'options' => $options, 'body' => $body,
-            'head' => trim(substr($def, 0, $tok[$as][2]))];
+        return null;
+    }
+
+    private static function isTopLevelWord(array $token, array $words): bool
+    {
+        return $token[0] === 'w' && $token[4] === 0 && in_array($token[1], $words, true);
+    }
+
+    /** Text between two tokens. */
+    private static function between(string $def, array $after, array $before): string
+    {
+        return trim(substr($def, $after[3], $before[2] - $after[3]));
     }
 
     /** @return array<string,array{default:?string,readonly:bool}> keyed by lower-case @name */

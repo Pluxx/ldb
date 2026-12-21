@@ -8,7 +8,7 @@ import {
   Activity, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Binary, Bookmark, BookmarkPlus,
   Braces, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsLeft,
   ChevronsRight, CircleAlert, CircleCheck, CircleX, Clock, Code, Columns3, Command, Copy, CopyPlus,
-  CornerDownLeft, Database, Download, Ellipsis, EllipsisVertical, Eraser, ExternalLink, Eye, EyeOff,
+  Database, Download, Ellipsis, Eraser, ExternalLink, Eye, EyeOff,
   FileCode, FileDown, FileText, FileUp, Filter, FilterX, Gauge, GripVertical, HardDrive, Hash,
   History, Info, Key, KeyRound, Languages, Layers, Link, ListFilter, LoaderCircle, Lock, LogOut,
   Maximize2, Menu, Minus, Monitor, Moon, Network, PanelLeft, Pause, Pencil, Pin, PinOff, Play, Plug, Plus, RefreshCw, ChartLine,
@@ -27,8 +27,8 @@ const ICONS = {
   'chart-line': ChartLine, 'chevron-up': ChevronUp, 'chevrons-left': ChevronsLeft, 'chevrons-right': ChevronsRight,
   'circle-alert': CircleAlert, 'circle-check': CircleCheck, 'circle-x': CircleX, clock: Clock,
   code: Code, columns: Columns3, command: Command, copy: Copy, 'copy-plus': CopyPlus,
-  'corner-down-left': CornerDownLeft, database: Database, download: Download, ellipsis: Ellipsis,
-  'ellipsis-vertical': EllipsisVertical, eraser: Eraser, 'external-link': ExternalLink, eye: Eye, 'eye-off': EyeOff,
+  database: Database, download: Download, ellipsis: Ellipsis,
+  eraser: Eraser, 'external-link': ExternalLink, eye: Eye, 'eye-off': EyeOff,
   'file-code': FileCode, 'file-down': FileDown, 'file-text': FileText, 'file-up': FileUp,
   filter: Filter, 'filter-x': FilterX, logo: Database, gauge: Gauge, grip: GripVertical,
   'hard-drive': HardDrive, hash: Hash, history: History, info: Info, key: Key, 'key-round': KeyRound,
@@ -44,7 +44,7 @@ const ICONS = {
 };
 
 /** Icons that point in a reading direction and must be mirrored in RTL layouts. */
-const DIRECTIONAL = new Set(['arrow-left', 'arrow-right', 'chevron-left', 'chevron-right', 'chevrons-left', 'chevrons-right', 'corner-down-left', 'log-out', 'external-link']);
+const DIRECTIONAL = new Set(['arrow-left', 'arrow-right', 'chevron-left', 'chevron-right', 'chevrons-left', 'chevrons-right', 'log-out', 'external-link']);
 
 /**
  * Create an inline SVG icon (decorative: aria-hidden). Directional icons get
@@ -64,5 +64,3 @@ export function icon(name, className = '') {
   return el;
 }
 
-/** Names of all registered icons (for docs / debugging). */
-export const iconNames = () => Object.keys(ICONS);

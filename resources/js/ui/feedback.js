@@ -18,13 +18,13 @@ export function spinner(o = {}) {
 }
 
 /**
- * Skeleton placeholder lines.
- * @param {{rows?: number, className?: string}} [o]
+ * Skeleton placeholder lines. They fade in after a moment, so quick loads do not flash.
+ * @param {{rows?: number, className?: string, now?: boolean}} [o]  now: the caller has waited already
  * @returns {HTMLElement}
  */
 export function skeleton(o = {}) {
   const rows = o.rows ?? 6;
-  return h('div', { class: cls('space-y-2.5 p-4', o.className), 'aria-busy': 'true', 'aria-label': t('common.loading') },
+  return h('div', { class: cls(!o.now && 'late', 'space-y-2.5 p-4', o.className), 'aria-busy': 'true', 'aria-label': t('common.loading') },
     Array.from({ length: rows }, (_, i) => h('div', { class: 'skeleton h-4', style: { width: `${90 - ((i * 17) % 40)}%` } })));
 }
 

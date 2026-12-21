@@ -36,7 +36,7 @@ const isBinary = (v) => v !== null && typeof v === 'object' && v.$binary !== und
  * (backslashes doubled), because a plain '…' would end early at "\'" where the pasted SQL runs with
  * standard_conforming_strings = off; E'' reads the same with either setting.
  */
-export function stringLiteral(s, dialect) {
+function stringLiteral(s, dialect) {
   let x = String(s).replace(/'/g, "''");
   if (dialect === 'mysql') x = x.replace(/\\/g, '\\\\').replace(/\0/g, '\\0');
   if (dialect === 'pgsql' && x.includes('\\')) return `E'${x.replace(/\\/g, '\\\\')}'`;

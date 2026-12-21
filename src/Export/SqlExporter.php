@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ldb\Export;
 
+use Ldb\Support\DependencyOrder;
+
 class SqlExporter extends AbstractExporter
 {
     public function mimeType(): string
@@ -82,7 +84,7 @@ class SqlExporter extends AbstractExporter
                 $this->writeStructure($out, $name, $isView);
             }
             if ($data && !$isView) {
-                $this->writeData($out, $src, $structure);
+                $this->writeData($out, $src);
             }
         }
 
@@ -155,24 +157,8 @@ class SqlExporter extends AbstractExporter
                 return $sources;
             }
         }
-        $out = [];
-        $done = [];
-        $visit = function (string $n) use (&$visit, &$out, &$done, $byName, $deps): void {
-            if (isset($done[$n])) {
-                return;
-            }
-            $done[$n] = true; // also marks "in progress", which breaks cycles
-            foreach (array_keys($deps[$n]) as $d) {
-                if (isset($byName[$d])) {
-                    $visit((string) $d);
-                }
-            }
-            $out[] = $byName[$n];
-        };
-        foreach (array_keys($byName) as $n) {
-            $visit((string) $n);
-        }
-        return $out;
+        $order = DependencyOrder::sort(array_map('strval', array_keys($byName)), array_map('array_keys', $deps));
+        return array_map(static fn(string $n): array => $byName[$n], $order);
     }
 
     private function oneLine(string $s): string
@@ -268,51 +254,15 @@ class SqlExporter extends AbstractExporter
      * @param resource $out
      * @param array    $src
      */
-    private function writeData($out, array $src, bool $structure): void
+    private function writeData($out, array $src): void
     {
-        $id = $this->driverId;
-        $style = (string) $this->opt('insert_style', 'insert');
-        $per = $this->opt('extended_inserts', 100);
-        if (is_bool($per)) {
-            $per = $per ? 100 : 1;
-        }
-        $per = max(1, (int) $per);
-        if ($id === 'sqlsrv') {
-            $per = min($per, 1000);
-        }
-
-        $verb = 'INSERT INTO';
-        $suffix = '';
-        if ($style === 'insert_ignore') {
-            if ($id === 'mysql') {
-                $verb = 'INSERT IGNORE INTO';
-            } elseif ($id === 'sqlite') {
-                $verb = 'INSERT OR IGNORE INTO';
-            } elseif ($id === 'pgsql') {
-                $suffix = ' ON CONFLICT DO NOTHING';
-            }
-        } elseif ($style === 'replace') {
-            if ($id === 'mysql') {
-                $verb = 'REPLACE INTO';
-            } elseif ($id === 'sqlite') {
-                $verb = 'INSERT OR REPLACE INTO';
-            }
-        }
-
+        [$verb, $suffix] = $this->insertSyntax();
+        $per = $this->rowsPerInsert();
         $target = $src['table'] !== null ? $this->dumpTable($src['table']) : $this->db->quoteIdentifier('query');
-        $identity = false;
-        if ($id === 'sqlsrv' && $src['table'] !== null) {
-            $info = $this->tableInfoSafe($src['table']);
-            foreach (($info['columns'] ?? []) as $c) {
-                if (!empty($c['auto_increment'])) {
-                    $identity = true;
-                }
-            }
-        }
+        $identity = $this->driverId === 'sqlsrv' && $src['table'] !== null && $this->hasIdentity($src['table']);
 
         $head = '';
         $pending = [];
-        $count = 0;
         $flush = function () use (&$pending, &$head, $out, $suffix) {
             if (!$pending) {
                 return;
@@ -332,13 +282,12 @@ class SqlExporter extends AbstractExporter
                 $this->write($out, 'SET IDENTITY_INSERT ' . $target . " ON;\n");
             }
             $started = true;
-        }, function (array $row) use (&$pending, &$count, $per, $flush) {
+        }, function (array $row) use (&$pending, $per, $flush) {
             $vals = [];
             foreach ($row as $v) {
                 $vals[] = $this->sqlValue($v);
             }
             $pending[] = '(' . implode(', ', $vals) . ')';
-            $count++;
             if (count($pending) >= $per) {
                 $flush();
             }
@@ -347,6 +296,50 @@ class SqlExporter extends AbstractExporter
         if ($started && $identity) {
             $this->write($out, 'SET IDENTITY_INSERT ' . $target . " OFF;\n");
         }
+    }
+
+    /** @return array{0:string,1:string} [INSERT verb, suffix after the rows] for the chosen insert_style */
+    private function insertSyntax(): array
+    {
+        $style = (string) $this->opt('insert_style', 'insert');
+        if ($style === 'insert_ignore') {
+            switch ($this->driverId) {
+                case 'mysql':
+                    return ['INSERT IGNORE INTO', ''];
+                case 'sqlite':
+                    return ['INSERT OR IGNORE INTO', ''];
+                case 'pgsql':
+                    return ['INSERT INTO', ' ON CONFLICT DO NOTHING'];
+            }
+        } elseif ($style === 'replace') {
+            switch ($this->driverId) {
+                case 'mysql':
+                    return ['REPLACE INTO', ''];
+                case 'sqlite':
+                    return ['INSERT OR REPLACE INTO', ''];
+            }
+        }
+        return ['INSERT INTO', ''];
+    }
+
+    private function rowsPerInsert(): int
+    {
+        $per = $this->opt('extended_inserts', 100);
+        if (is_bool($per)) {
+            $per = $per ? 100 : 1;
+        }
+        $per = max(1, (int) $per);
+        return $this->driverId === 'sqlsrv' ? min($per, 1000) : $per;
+    }
+
+    private function hasIdentity(string $table): bool
+    {
+        foreach (($this->tableInfoSafe($table)['columns'] ?? []) as $c) {
+            if (!empty($c['auto_increment'])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** @param mixed $v */
@@ -395,35 +388,7 @@ class SqlExporter extends AbstractExporter
     /** @param resource $out */
     private function writeObjects($out): void
     {
-        $id = $this->driverId;
         $drop = $this->flag('drop_table', false);
-        $mysql = $id === 'mysql';
-
-        $emit = function (string $label, string $dropSql, string $name, string $type) use ($out, $mysql, $id) {
-            try {
-                $sql = rtrim($this->db->createStatement($name, $type), "; \t\r\n");
-            } catch (\Throwable $e) {
-                $this->write($out, '-- Could not export ' . $label . ' ' . $this->oneLine($name) . ': ' . $this->oneLine($e->getMessage()) . "\n");
-                return;
-            }
-            $this->write($out, "\n-- " . ucfirst($label) . ' ' . $this->oneLine($name) . "\n");
-            if ($mysql) {
-                $this->write($out, "DELIMITER \$\$\n");
-                if ($dropSql !== '') {
-                    $this->write($out, $dropSql . "\$\$\n");
-                }
-                $this->write($out, $sql . "\$\$\nDELIMITER ;\n");
-            } elseif ($id === 'sqlsrv') {
-                // CREATE VIEW/PROCEDURE/FUNCTION/TRIGGER must be alone in a batch; bodies contain ";"
-                $this->write($out, "GO\n" . ($dropSql !== '' ? $dropSql . "\nGO\n" : '') . $sql . "\nGO\n");
-            } else {
-                if ($dropSql !== '') {
-                    $this->write($out, $dropSql . ";\n");
-                }
-                $this->write($out, $sql . ";\n");
-            }
-        };
-
         $caps = [];
         try {
             $caps = $this->db->capabilities();
@@ -435,7 +400,7 @@ class SqlExporter extends AbstractExporter
                 foreach ($this->db->listRoutines() as $r) {
                     $type = strtoupper((string) ($r['type'] ?? 'FUNCTION'));
                     $n = (string) $r['name'];
-                    $emit(strtolower($type), $drop ? 'DROP ' . $type . ' IF EXISTS ' . $this->db->quoteIdentifier($n) : '', $n, strtolower($type));
+                    $this->writeObject($out, strtolower($type), $drop ? 'DROP ' . $type . ' IF EXISTS ' . $this->db->quoteIdentifier($n) : '', $n, strtolower($type));
                 }
             } catch (\Throwable $e) {
                 $this->write($out, '-- Could not list routines: ' . $this->oneLine($e->getMessage()) . "\n");
@@ -445,7 +410,7 @@ class SqlExporter extends AbstractExporter
             try {
                 foreach ($this->db->listTriggers() as $t) {
                     $n = (string) $t['name'];
-                    $emit('trigger', $drop && $mysql ? 'DROP TRIGGER IF EXISTS ' . $this->db->quoteIdentifier($n) : '', $n, 'trigger');
+                    $this->writeObject($out, 'trigger', $drop && $this->driverId === 'mysql' ? 'DROP TRIGGER IF EXISTS ' . $this->db->quoteIdentifier($n) : '', $n, 'trigger');
                 }
             } catch (\Throwable $e) {
                 $this->write($out, '-- Could not list triggers: ' . $this->oneLine($e->getMessage()) . "\n");
@@ -455,11 +420,41 @@ class SqlExporter extends AbstractExporter
             try {
                 foreach ($this->db->listEvents() as $ev) {
                     $n = (string) $ev['name'];
-                    $emit('event', $drop ? 'DROP EVENT IF EXISTS ' . $this->db->quoteIdentifier($n) : '', $n, 'event');
+                    $this->writeObject($out, 'event', $drop ? 'DROP EVENT IF EXISTS ' . $this->db->quoteIdentifier($n) : '', $n, 'event');
                 }
             } catch (\Throwable $e) {
                 $this->write($out, '-- Could not list events: ' . $this->oneLine($e->getMessage()) . "\n");
             }
+        }
+    }
+
+    /**
+     * One routine, trigger or event; a definition that cannot be read leaves a comment.
+     * @param resource $out
+     */
+    private function writeObject($out, string $label, string $dropSql, string $name, string $type): void
+    {
+        try {
+            $sql = rtrim($this->db->createStatement($name, $type), "; \t\r\n");
+        } catch (\Throwable $e) {
+            $this->write($out, '-- Could not export ' . $label . ' ' . $this->oneLine($name) . ': ' . $this->oneLine($e->getMessage()) . "\n");
+            return;
+        }
+        $this->write($out, "\n-- " . ucfirst($label) . ' ' . $this->oneLine($name) . "\n");
+        if ($this->driverId === 'mysql') {
+            $this->write($out, "DELIMITER \$\$\n");
+            if ($dropSql !== '') {
+                $this->write($out, $dropSql . "\$\$\n");
+            }
+            $this->write($out, $sql . "\$\$\nDELIMITER ;\n");
+        } elseif ($this->driverId === 'sqlsrv') {
+            // CREATE VIEW/PROCEDURE/FUNCTION/TRIGGER must be alone in a batch; bodies contain ";"
+            $this->write($out, "GO\n" . ($dropSql !== '' ? $dropSql . "\nGO\n" : '') . $sql . "\nGO\n");
+        } else {
+            if ($dropSql !== '') {
+                $this->write($out, $dropSql . ";\n");
+            }
+            $this->write($out, $sql . ";\n");
         }
     }
 }

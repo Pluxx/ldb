@@ -66,15 +66,23 @@ src/Db/DriverInterface.php      ← CONTRACT (written, do not change signatures 
 src/Db/AbstractPdoDriver.php    shared PDO plumbing (+ serverVersion()/versionSupport())
 src/Db/ServerVersion.php        version parsing/comparison, supported minimum per engine
 src/Db/{MySqlDriver,PgSqlDriver,SqliteDriver,SqlSrvDriver}.php
+src/Db/*Catalog.php             per engine: tables, columns, indexes, foreign keys, routines, triggers from the system catalogs
+src/Db/*TableDdl.php            per engine: CREATE / ALTER TABLE (AbstractTableDdl: shared fragments; PgSqlShowCreate: DDL of existing objects)
+src/Db/{BrowseFilter,RowChangeBatch,ForeignKeyValues,PortableLike}.php   browse WHERE clause, table.applyChanges, table.fkValues, LIKE on any engine
+src/Db/{MySqlDatabaseCopy,SqliteTableRebuild,SqliteCreateTableParser,DatabaseChanges}.php   db.copy, SQLite ALTER by rebuild, db.alter input
 src/Db/DriverFactory.php
-src/Sql/{SqlSplitter,SqlFormatter}.php
+src/Sql/{SqlSplitter,BlockTracker,SqlFormatter}.php   (BlockTracker: compound statements such as CREATE PROCEDURE bodies)
 src/Sql/{SqlLexer,ReadOnlyGuard,TransactionPolicy,ScriptRunner,RunRegistry}.php   editor guards, tx modes, cancel
 src/Support/PrivateDir.php   private (0700, owner-checked) state dirs (rate limiter, run registry)
+src/Support/DependencyOrder.php   dependency sort (migration planner, SQL export)
 src/Controller/*Controller.php
 src/Stats/{TableStats,MySqlTableStats,PgSqlTableStats,SqliteTableStats,SqlSrvTableStats}.php   table.health / table.profile per engine
 src/Stats/{ColumnKinds,ProfileSql,Histogram,Headroom,HealthRules}.php   pure: aggregates per type, sampling SQL, buckets, headroom, warnings
 src/Export/{ExporterInterface,SqlExporter,CsvExporter,JsonExporter,XmlExporter,MarkdownExporter,ExcelXmlExporter}.php
-src/Import/{SqlImporter,CsvImporter}.php
+src/Import/{SqlImporter,CsvImporter,CsvReader,BatchInserter}.php
+src/Diff/{SchemaReader,SchemaSnapshot,SchemaComparer,Normalizer,ColumnType}.php   read, normalize and compare two schemas
+src/Diff/{MigrationPlanner,TablePlanner,ConstraintPlanner,ObjectPlanner}.php   changes → ordered SQL (MigrationPlanner: order of the phases)
+src/Diff/{ChangeSelection,TargetDefinitions,MigrationScript,PlanExecutor}.php   planner input, source DDL adapted to the target, output, execution
 src/Insights/IndexHealth.php    pure index-health rules (duplicates, redundant prefixes, unused, no PK, unindexed FKs, DROP text)
 resources/js/app.js, api.js, router.js, store.js, ui/*.js, views/*.js, sql/*.js
 tests/Unit, tests/Integration   PHPUnit 9 (php 7.4 compatible); integration uses docker DBs
@@ -332,7 +340,12 @@ MySQL `CALL p(?, @ldb_pN)` + `SELECT @ldb_pN` for OUT/INOUT, PG `SELECT * FROM f
   where `ctx = {conn, db, schema, table, tab, params, caps}`.
 - `ui/` contains shared components: `dom.js` (`h()` hyperscript helper), `toast.js`,
   `modal.js` (confirm/prompt/form dialogs), `datagrid.js`, `sqleditor.js`, `tabs.js`,
-  `icons.js` (inline SVG), `palette.js` (Ctrl/Cmd+K command palette), `menu.js` (context menus).
+  `icons.js` (inline SVG), `palette.js` (Ctrl/Cmd+K command palette, items in `palette-items.js`), `menu.js` (context menus),
+  `rowform.js` / `recordview.js` (row dialogs).
+- Modules named `_<name>.js` are private parts of the module or view next to them: `ui/_grid-*` (datagrid), `ui/_sqled-*`
+  (SQL editor), `layout/_tree-*` (sidebar), `views/_browse-*`, `_sql-*`, `_import-*`, `_structure-*`, `_table-stats-*`,
+  `_erd-*`, `_diff-*`, `_routine-*`, `_privileges-*`, `_database-*`, `_insights-*`, `_admin-*`, `_monitor-*`. A view's
+  `render()` wires these parts; each part owns its own state.
 - Theming: light/dark/system via `data-theme` on `<html>` (Tailwind `dark:` variant); semantic colors as `@theme` CSS variables (bg, surface, border, fg, muted, accent, danger, success, warning). Visual style: clean, dense-but-airy, Linear/Supabase-studio-like; Inter/system font stack, JetBrains Mono/ui-monospace for data & SQL.
 - Persisted per-browser in localStorage (wrapped in try/catch): insights growth history (`insights.growth.<driver>:<server>|<db>[@schema]`,
   plus the day marker `insights.growthDay.<same>` for the database overview's once-a-day recording; one size snapshot per day, ≤ 90 days, ≤ 200 tables, compact columnar JSON, shrunk on quota errors; `views/_insights-growth.js`), theme, query history (last 200),

@@ -1,0 +1,513 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ldb\Db;
+
+use Ldb\Http\ApiException;
+
+/** Reads tables, indexes, foreign keys and stored objects of the current schema from pg_catalog. */
+final class PgSqlCatalog
+{
+    private PgSqlDriver $db;
+
+    public function __construct(PgSqlDriver $db)
+    {
+        $this->db = $db;
+    }
+
+    public function listTables(): array
+    {
+        $rows = $this->db->fetchAll(
+            "SELECT c.relname AS name, c.relkind,
+                    CASE WHEN c.relkind IN ('r','p','m') AND c.reltuples >= 0 THEN c.reltuples::bigint END AS rows,
+                    CASE WHEN c.relkind IN ('r','p','m') THEN pg_table_size(c.oid) END AS data_size,
+                    CASE WHEN c.relkind IN ('r','p','m') THEN pg_indexes_size(c.oid) END AS index_size,
+                    obj_description(c.oid, 'pg_class') AS comment,
+                    GREATEST(s.last_vacuum, s.last_autovacuum, s.last_analyze, s.last_autoanalyze) AS updated
+             FROM pg_class c
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+             LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
+             WHERE n.nspname = ? AND c.relkind IN ('r','p','v','m','f') AND NOT c.relispartition
+             ORDER BY c.relname",
+            [$this->db->schemaName()],
+        );
+        $kinds = ['p' => 'partitioned', 'm' => 'materialized view', 'f' => 'foreign table'];
+        $out = [];
+        foreach ($rows as $r) {
+            $kind = (string) $r['relkind'];
+            $out[] = [
+                'name' => $r['name'],
+                'type' => in_array($kind, ['v', 'm'], true) ? 'view' : 'table',
+                'rows' => $r['rows'] === null ? null : (int) $r['rows'],
+                'data_size' => $r['data_size'] === null ? null : (int) $r['data_size'],
+                'index_size' => $r['index_size'] === null ? null : (int) $r['index_size'],
+                'free_size' => null, // needs the pgstattuple extension (full scan)
+                'engine' => $kinds[$kind] ?? null,
+                'collation' => null,
+                'comment' => $r['comment'],
+                'auto_increment' => null,
+                'updated' => $r['updated'],
+            ];
+        }
+        return $out;
+    }
+
+    public function indexCatalog(): array
+    {
+        $schema = $this->db->schemaName();
+        $tables = [];
+        foreach ($this->db->fetchAll(
+            "SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = ? AND c.relkind IN ('r','p') AND NOT c.relispartition ORDER BY c.relname",
+            [$schema],
+        ) as $r) {
+            $tables[(string) $r['name']] = ['name' => (string) $r['name'], 'indexes' => [], 'foreign_keys' => []];
+        }
+        $cols = "CASE WHEN ix.indkey[s.i - 1] <> 0
+                      THEN (SELECT attname FROM pg_attribute WHERE attrelid = ix.indrelid AND attnum = ix.indkey[s.i - 1])
+                      ELSE pg_get_indexdef(ix.indexrelid, s.i, true) END";
+        foreach ($this->db->fetchAll(
+            "SELECT t.relname AS tbl, i.relname AS name, ix.indisunique AS uniq, ix.indisprimary AS prim, am.amname AS method,
+                    pg_get_expr(ix.indpred, ix.indrelid, true) AS predicate,
+                    EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = ix.indexrelid AND k.conrelid = ix.indrelid
+                                                          AND k.contype IN ('p','u','x')) AS is_constraint,
+                    (SELECT json_agg($cols ORDER BY s.i) FROM generate_series(1, ix.indnkeyatts) AS s(i)) AS cols,
+                    (SELECT json_agg((ix.indoption[s.i - 1] & 1) = 1 ORDER BY s.i) FROM generate_series(1, ix.indnkeyatts) AS s(i)) AS descs,
+                    (SELECT json_agg($cols ORDER BY s.i) FROM generate_series(ix.indnkeyatts + 1, ix.indnatts) AS s(i)) AS incl
+             FROM pg_index ix
+             JOIN pg_class t ON t.oid = ix.indrelid
+             JOIN pg_namespace n ON n.oid = t.relnamespace
+             JOIN pg_class i ON i.oid = ix.indexrelid
+             JOIN pg_am am ON am.oid = i.relam
+             WHERE n.nspname = ? AND t.relkind IN ('r','p') AND NOT t.relispartition
+             ORDER BY t.relname, i.relname",
+            [$schema],
+        ) as $r) {
+            $t = (string) $r['tbl'];
+            if (!isset($tables[$t])) {
+                continue;
+            }
+            $tables[$t]['indexes'][] = [
+                'name' => (string) $r['name'],
+                'columns' => array_map('strval', self::jsonList($r['cols'])),
+                'desc' => array_map('boolval', self::jsonList($r['descs'])),
+                'include' => array_map('strval', self::jsonList($r['incl'])),
+                'unique' => (bool) $r['uniq'],
+                'primary' => (bool) $r['prim'],
+                'constraint' => (bool) $r['is_constraint'],
+                'type' => (string) $r['method'],
+                'predicate' => $r['predicate'] === null ? null : (string) $r['predicate'],
+            ];
+        }
+        foreach ($this->db->fetchAll(
+            "SELECT t.relname AS tbl, c.conname AS name, rt.relname AS ref_table,
+                    (SELECT json_agg(a.attname ORDER BY k.ord) FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
+                     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS cols
+             FROM pg_constraint c
+             JOIN pg_class t ON t.oid = c.conrelid
+             JOIN pg_namespace n ON n.oid = t.relnamespace
+             JOIN pg_class rt ON rt.oid = c.confrelid
+             WHERE c.contype = 'f' AND n.nspname = ? AND NOT t.relispartition
+             ORDER BY t.relname, c.conname",
+            [$schema],
+        ) as $r) {
+            $t = (string) $r['tbl'];
+            if (isset($tables[$t])) {
+                $tables[$t]['foreign_keys'][] = [
+                    'name' => (string) $r['name'],
+                    'columns' => array_map('strval', self::jsonList($r['cols'])),
+                    'ref_table' => (string) $r['ref_table'],
+                ];
+            }
+        }
+        return array_values($tables);
+    }
+
+    /**
+     * pg_stat_user_indexes.idx_scan; the window starts at pg_stat_database.stats_reset (null = never reset).
+     * The cumulative statistics survive clean restarts.
+     */
+    public function indexUsage(): array
+    {
+        try {
+            $track = strtolower((string) $this->db->fetchValue("SELECT current_setting('track_counts')"));
+            if ($track === 'off') {
+                return PgSqlDriver::indexUsageResult(false, 'disabled', 'pg_stat_user_indexes');
+            }
+            $rows = $this->db->fetchAll(
+                'SELECT relname AS t, indexrelname AS i, idx_scan AS n FROM pg_stat_user_indexes WHERE schemaname = ?',
+                [$this->db->schemaName()],
+            );
+            $reset = $this->db->fetchValue(
+                "SELECT to_char(stats_reset AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
+                 FROM pg_stat_database WHERE datname = current_database()",
+            );
+        } catch (\PDOException $e) {
+            return PgSqlDriver::indexUsageResult(false, 'no_privilege', 'pg_stat_user_indexes');
+        }
+        $out = [];
+        foreach ($rows as $r) {
+            $out[] = ['table' => (string) $r['t'], 'index' => (string) $r['i'], 'scans' => (int) $r['n']];
+        }
+        return PgSqlDriver::indexUsageResult(true, null, 'pg_stat_user_indexes', $reset === null ? null : (string) $reset, false, $out);
+    }
+
+    public function listRoutines(): array
+    {
+        $kindExpr = $this->db->pgVersion() >= 110000
+            ? "p.prokind"
+            : "CASE WHEN p.proisagg THEN 'a' WHEN p.proiswindow THEN 'w' ELSE 'f' END";
+        $rows = $this->db->fetchAll(
+            "SELECT p.proname AS name, $kindExpr AS kind,
+                    pg_get_function_identity_arguments(p.oid) AS args,
+                    pg_get_function_result(p.oid) AS returns,
+                    pg_get_userbyid(p.proowner) AS definer,
+                    l.lanname AS language
+             FROM pg_proc p
+             JOIN pg_namespace n ON n.oid = p.pronamespace
+             JOIN pg_language l ON l.oid = p.prolang
+             WHERE n.nspname = ?
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
+                               AND d.objid = p.oid AND d.deptype = 'e')
+             ORDER BY p.proname, 3",
+            [$this->db->schemaName()],
+        );
+        $out = [];
+        foreach ($rows as $r) {
+            if (!in_array($r['kind'], ['f', 'p'], true)) {
+                continue; // aggregates / window functions
+            }
+            $out[] = [
+                'name' => $r['name'],
+                'type' => $r['kind'] === 'p' ? 'PROCEDURE' : 'FUNCTION',
+                'returns' => $r['kind'] === 'p' ? null : $r['returns'],
+                'definer' => $r['definer'],
+                'arguments' => $r['args'],
+                'signature' => $r['name'] . '(' . $r['args'] . ')',
+                'language' => $r['language'],
+            ];
+        }
+        return $out;
+    }
+
+    public function listTriggers(): array
+    {
+        $rows = $this->db->fetchAll(
+            'SELECT t.tgname AS name, c.relname AS tbl, t.tgtype, pg_get_triggerdef(t.oid, true) AS def
+             FROM pg_trigger t
+             JOIN pg_class c ON c.oid = t.tgrelid
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = ? AND NOT t.tgisinternal
+             ORDER BY c.relname, t.tgname',
+            [$this->db->schemaName()],
+        );
+        $out = [];
+        foreach ($rows as $r) {
+            $t = self::decodeTrigger((int) $r['tgtype']);
+            $out[] = [
+                'name' => $r['name'],
+                'table' => $r['tbl'],
+                'timing' => $t['timing'],
+                'event' => $t['event'],
+                'statement' => $r['def'],
+            ];
+        }
+        return $out;
+    }
+
+    public function tableInfo(string $table): array
+    {
+        $rel = $this->relation($table);
+        $oid = $rel['oid'];
+        $indexes = $this->indexes($oid);
+        $columns = $this->columns($oid, PgSqlDriver::primaryKeyOf(['indexes' => $indexes, 'columns' => []]));
+        $meta = $this->db->fetchOne(
+            "SELECT obj_description(c.oid, 'pg_class') AS comment,
+                    CASE WHEN c.reltuples >= 0 THEN c.reltuples::bigint END AS rows
+             FROM pg_class c WHERE c.oid = ?",
+            [$oid],
+        ) ?? [];
+        $kinds = ['r' => 'table', 'p' => 'table', 'f' => 'table', 'v' => 'view', 'm' => 'view'];
+        return [
+            'name' => $table,
+            'type' => $kinds[$rel['relkind']] ?? 'table',
+            'columns' => $columns,
+            'indexes' => $indexes,
+            'foreign_keys' => $this->foreignKeys($oid, false),
+            'referenced_by' => $this->foreignKeys($oid, true),
+            'triggers' => $this->triggers($oid),
+            'options' => [
+                'engine' => null,
+                'collation' => null,
+                'comment' => $meta['comment'] ?? null,
+                'rows' => isset($meta['rows']) ? (int) $meta['rows'] : null,
+                'auto_increment' => $this->nextAutoIncrement($table, $columns),
+            ],
+        ];
+    }
+
+    private function indexes(int $oid): array
+    {
+        $nkey = $this->db->pgVersion() >= 110000 ? 'ix.indnkeyatts' : 'ix.indnatts';
+        $indexes = [];
+        foreach ($this->db->fetchAll(
+            "SELECT i.relname AS name, ix.indisunique AS uniq, ix.indisprimary AS prim, am.amname AS method,
+                    (SELECT json_agg(CASE WHEN ix.indkey[s.i - 1] <> 0
+                                          THEN (SELECT attname FROM pg_attribute WHERE attrelid = ix.indrelid AND attnum = ix.indkey[s.i - 1])
+                                          ELSE pg_get_indexdef(ix.indexrelid, s.i, true) END ORDER BY s.i)
+                     FROM generate_series(1, $nkey) AS s(i)) AS cols
+             FROM pg_index ix
+             JOIN pg_class i ON i.oid = ix.indexrelid
+             JOIN pg_am am ON am.oid = i.relam
+             WHERE ix.indrelid = ?
+             ORDER BY ix.indisprimary DESC, i.relname",
+            [$oid],
+        ) as $r) {
+            $indexes[] = [
+                'name' => $r['name'],
+                'columns' => self::jsonList($r['cols']),
+                'unique' => (bool) $r['uniq'],
+                'primary' => (bool) $r['prim'],
+                'type' => strtoupper((string) $r['method']),
+            ];
+        }
+        return $indexes;
+    }
+
+    /** @param string[] $pkCols */
+    private function columns(int $oid, array $pkCols): array
+    {
+        $columns = [];
+        foreach ($this->rawColumns($oid) as $r) {
+            [$type, $length] = self::splitType((string) $r['full_type']);
+            $identity = (string) $r['identity'];
+            $gen = (string) $r['generated'];
+            $expr = $r['default_expr'];
+            $isSerial = self::isSerialDefault($expr);
+            $extra = null;
+            $generated = null;
+            if ($identity === 'a') {
+                $extra = 'GENERATED ALWAYS AS IDENTITY';
+            } elseif ($identity === 'd') {
+                $extra = 'GENERATED BY DEFAULT AS IDENTITY';
+            } elseif ($isSerial) {
+                $extra = 'serial: ' . $expr;
+            }
+            if ($gen === 's') {
+                $generated = $expr;
+                $expr = null;
+                $extra = 'GENERATED ALWAYS AS (' . $generated . ') STORED';
+            }
+            [$kind, $default] = ($isSerial || $identity !== '') ? ['none', null] : self::classifyDefault($expr);
+            if ($kind === 'expression') {
+                $default = $expr;
+            }
+            $columns[] = [
+                'name' => $r['name'],
+                'type' => $type,
+                'full_type' => $r['full_type'],
+                'length' => $length,
+                'unsigned' => false,
+                'nullable' => !$r['notnull'],
+                'default' => $default,
+                'default_kind' => $kind,
+                'auto_increment' => $identity !== '' || $isSerial,
+                'primary' => in_array($r['name'], $pkCols, true),
+                'comment' => $r['comment'],
+                'collation' => $r['collation'],
+                'extra' => $extra,
+                'generated' => $generated,
+            ];
+        }
+        return $columns;
+    }
+
+    /** Foreign keys of the table, or with $incoming those of other tables that reference it. */
+    private function foreignKeys(int $oid, bool $incoming): array
+    {
+        $fks = [];
+        foreach ($this->db->fetchAll(
+            "SELECT con.conname AS name, con.confupdtype, con.confdeltype,
+                    rn.nspname AS ref_schema, rc.relname AS ref_table,
+                    sn.nspname AS src_schema, sc.relname AS src_table,
+                    (SELECT json_agg(a.attname ORDER BY k.ord) FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+                     JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum) AS cols,
+                    (SELECT json_agg(a.attname ORDER BY k.ord) FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+                     JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum) AS ref_cols
+             FROM pg_constraint con
+             JOIN pg_class rc ON rc.oid = con.confrelid JOIN pg_namespace rn ON rn.oid = rc.relnamespace
+             JOIN pg_class sc ON sc.oid = con.conrelid JOIN pg_namespace sn ON sn.oid = sc.relnamespace
+             WHERE con.contype = 'f' AND con." . ($incoming ? 'confrelid' : 'conrelid') . " = ?
+             ORDER BY con.conname",
+            [$oid],
+        ) as $r) {
+            $fk = [
+                'name' => $r['name'],
+                'columns' => self::jsonList($r['cols']),
+                'ref_schema' => $r['ref_schema'],
+                'ref_table' => $r['ref_table'],
+                'ref_columns' => self::jsonList($r['ref_cols']),
+                'on_delete' => self::actionName($r['confdeltype']),
+                'on_update' => self::actionName($r['confupdtype']),
+            ];
+            if ($incoming) {
+                $fk['table'] = $r['src_table'];
+                $fk['schema'] = $r['src_schema'];
+            }
+            $fks[] = $fk;
+        }
+        return $fks;
+    }
+
+    private function triggers(int $oid): array
+    {
+        $triggers = [];
+        foreach ($this->db->fetchAll(
+            'SELECT tgname, tgtype, pg_get_triggerdef(oid, true) AS def FROM pg_trigger
+             WHERE tgrelid = ? AND NOT tgisinternal ORDER BY tgname',
+            [$oid],
+        ) as $r) {
+            $t = self::decodeTrigger((int) $r['tgtype']);
+            $triggers[] = ['name' => $r['tgname'], 'timing' => $t['timing'], 'event' => $t['event'], 'statement' => $r['def']];
+        }
+        return $triggers;
+    }
+
+    /** Next value of the first identity/serial column; null without one or without privileges on its sequence. */
+    private function nextAutoIncrement(string $table, array $columns): ?int
+    {
+        $index = array_search(true, array_column($columns, 'auto_increment'), true);
+        if ($index === false) {
+            return null;
+        }
+        try {
+            $seq = $this->db->fetchValue('SELECT pg_get_serial_sequence(?, ?)', [$this->db->quoteTable($table), $columns[$index]['name']]);
+            if ($seq === null) {
+                return null;
+            }
+            $state = $this->db->fetchOne('SELECT last_value, is_called FROM ' . self::sequenceIdentifier((string) $seq));
+            return $state === null ? null : (int) $state['last_value'] + ($state['is_called'] ? 1 : 0);
+        } catch (\PDOException $e) {
+            return null;
+        }
+    }
+
+    /** oid of a relation in the current schema, or not_found. */
+    public function relation(string $table): array
+    {
+        $row = $this->db->fetchOne(
+            'SELECT c.oid, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = ? AND c.relname = ?',
+            [$this->db->schemaName(), $table],
+        );
+        if ($row === null) {
+            throw ApiException::notFound('Table "' . $table . '" not found in schema "' . $this->db->schemaName() . '"');
+        }
+        return ['oid' => (int) $row['oid'], 'relkind' => (string) $row['relkind']];
+    }
+
+    /** Raw column rows from pg_attribute. */
+    public function rawColumns(int $oid): array
+    {
+        $generated = $this->db->pgVersion() >= 120000 ? 'a.attgenerated' : "''::text";
+        return $this->db->fetchAll(
+            "SELECT a.attnum, a.attname AS name, format_type(a.atttypid, a.atttypmod) AS full_type,
+                    t.typname, t.typtype, a.attnotnull AS notnull, pg_get_expr(d.adbin, d.adrelid) AS default_expr,
+                    a.attidentity AS identity, $generated AS generated,
+                    col_description(a.attrelid, a.attnum) AS comment,
+                    CASE WHEN a.attcollation <> t.typcollation THEN co.collname END AS collation
+             FROM pg_attribute a
+             JOIN pg_type t ON t.oid = a.atttypid
+             LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+             LEFT JOIN pg_collation co ON co.oid = a.attcollation
+             WHERE a.attrelid = ? AND a.attnum > 0 AND NOT a.attisdropped
+             ORDER BY a.attnum",
+            [$oid],
+        );
+    }
+
+    public static function isSerialDefault(?string $expr): bool
+    {
+        return $expr !== null && stripos($expr, 'nextval(') === 0;
+    }
+
+    /** Classify a pg default expression into [kind, value]. */
+    private static function classifyDefault(?string $expr): array
+    {
+        if ($expr === null) {
+            return ['none', null];
+        }
+        if (preg_match('/^NULL(::[\w\s".\[\]()]+)?$/i', $expr)) {
+            return ['null', null];
+        }
+        if (preg_match("/^'((?:[^']|'')*)'(::[\\w\\s\".\\[\\]()]+)?$/s", $expr, $m)) {
+            return ['value', str_replace("''", "'", $m[1])];
+        }
+        if (preg_match('/^\(?(-?\d+(\.\d+)?)\)?(::[\w\s".]+)?$/', $expr, $m)) {
+            return ['value', $m[1]];
+        }
+        if (preg_match('/^(true|false)$/i', $expr)) {
+            return ['value', strtolower($expr)];
+        }
+        return ['expression', $expr];
+    }
+
+    /** Split "character varying(20)[]" into ["character varying[]", "20"]. */
+    private static function splitType(string $fullType): array
+    {
+        if (preg_match('/^(.*?)\(([^)]*)\)(.*)$/', $fullType, $m)) {
+            $type = trim(preg_replace('/\s+/', ' ', $m[1] . $m[3]));
+            $type = str_replace(' [', '[', $type);
+            return [$type, $m[2]];
+        }
+        return [$fullType, null];
+    }
+
+    private static function actionName(?string $code): ?string
+    {
+        $map = ['a' => 'NO ACTION', 'r' => 'RESTRICT', 'c' => 'CASCADE', 'n' => 'SET NULL', 'd' => 'SET DEFAULT'];
+        return $code !== null && isset($map[$code]) ? $map[$code] : null;
+    }
+
+    /** Decode pg_trigger.tgtype bit mask. */
+    private static function decodeTrigger(int $type): array
+    {
+        $timing = ($type & 2) ? 'BEFORE' : (($type & 64) ? 'INSTEAD OF' : 'AFTER');
+        $events = [];
+        if ($type & 4) {
+            $events[] = 'INSERT';
+        }
+        if ($type & 16) {
+            $events[] = 'UPDATE';
+        }
+        if ($type & 8) {
+            $events[] = 'DELETE';
+        }
+        if ($type & 32) {
+            $events[] = 'TRUNCATE';
+        }
+        return ['timing' => $timing, 'event' => implode(' OR ', $events), 'level' => ($type & 1) ? 'ROW' : 'STATEMENT'];
+    }
+
+    /**
+     * pg_get_serial_sequence() returns an already quoted, qualified name; it is still re-validated
+     * before use in a FROM clause.
+     */
+    private static function sequenceIdentifier(string $seq): string
+    {
+        if (!preg_match('/^("([^"]|"")+"|[a-z_][a-z0-9_$]*)(\.("([^"]|"")+"|[a-z_][a-z0-9_$]*))?$/', $seq)) {
+            throw new ApiException('Unexpected sequence name', 'internal', 500);
+        }
+        return $seq;
+    }
+
+    public static function jsonList($value): array
+    {
+        if ($value === null || $value === '') {
+            return [];
+        }
+        $d = json_decode((string) $value, true);
+        return is_array($d) ? $d : [];
+    }
+}

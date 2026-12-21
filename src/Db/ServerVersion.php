@@ -25,15 +25,6 @@ final class ServerVersion
         'sqlite' => '3.22.0',  // 2018-01
     ];
 
-    /** Product names used in messages. */
-    public const PRODUCT = [
-        'mysql' => 'MySQL',
-        'mariadb' => 'MariaDB',
-        'pgsql' => 'PostgreSQL',
-        'sqlsrv' => 'SQL Server',
-        'sqlite' => 'SQLite',
-    ];
-
     /**
      * Numeric version from a server version string, e.g.
      *  "8.0.11" → "8.0.11", "10.3.39-MariaDB-1:10.3.39+maria~ubu2004" → "10.3.39",

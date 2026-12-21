@@ -94,4 +94,51 @@ test.describe('SQL editor', () => {
     await done;
     await expect(results(page)).toContainText('3 rows affected');
   });
+
+  test('suggestions: Tab completes, Enter keeps a finished word or alias', async ({ page, conn }) => {
+    await openEditor(page, conn);
+    const ed = editor(page);
+    const list = page.getByRole('listbox', { name: 'Suggestions' });
+    await ed.fill('');
+    await ed.pressSequentially('SELECT * FROM ');
+    await expect(list.getByRole('option', { name: /^notes/ })).toBeVisible(); // tables right after FROM
+    await ed.press('Tab');
+    await expect(ed).toHaveValue('SELECT * FROM notes');
+    await ed.pressSequentially(' n');
+    await ed.press('Enter'); // the alias stays, Enter is a line break
+    await expect(ed).toHaveValue('SELECT * FROM notes n\n');
+    await ed.pressSequentially('WHERE n.bo');
+    await expect(list.getByRole('option')).toHaveCount(1);
+    await ed.press('Escape');
+    await expect(list).toBeHidden();
+    await ed.press('Tab'); // list closed: Tab still completes the word …
+    await expect(ed).toHaveValue('SELECT * FROM notes n\nWHERE n.body');
+    await ed.press('Tab'); // … and indents when there is nothing to complete
+    await expect(ed).toHaveValue('SELECT * FROM notes n\nWHERE n.body  ');
+  });
+
+  test('suggestions include a table created in the editor', async ({ page, conn }) => {
+    await openEditor(page, conn);
+    const reloaded = waitForApi(page, 'sql.completions');
+    await run(page, 'CREATE TABLE fresh_table (id INT PRIMARY KEY, colour VARCHAR(9))');
+    await reloaded;
+    const ed = editor(page);
+    await ed.fill('');
+    await ed.pressSequentially('SELECT * FROM fre');
+    await expect(page.getByRole('option', { name: /^fresh_table/ })).toBeVisible();
+  });
+
+  test('the highlighted copy follows edits line by line', async ({ page, conn }) => {
+    await openEditor(page, conn);
+    const ed = editor(page);
+    const lines = () => page.locator('.sqled-line').allTextContents();
+    await ed.fill("SELECT 1;\n\nSELECT 'a\nb';\nSELECT 3;");
+    await expect.poll(lines).toEqual(['SELECT 1;', '', "SELECT 'a", "b';", 'SELECT 3;']);
+    await ed.evaluate((x) => x.setSelectionRange(9, 11));
+    await ed.press('Backspace');
+    await expect.poll(lines).toEqual(["SELECT 1;SELECT 'a", "b';", 'SELECT 3;']);
+    await ed.press('ControlOrMeta+a');
+    await ed.press('Backspace');
+    await expect.poll(lines).toEqual(['']);
+  });
 });

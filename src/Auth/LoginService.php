@@ -61,11 +61,6 @@ final class LoginService
         );
     }
 
-    public function limiter(): RateLimiter
-    {
-        return $this->limiter;
-    }
-
     /**
      * Validate, connect and store a connection. Failures count against $rateKey.
      *

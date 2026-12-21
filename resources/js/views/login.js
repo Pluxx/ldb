@@ -18,10 +18,147 @@ import { setAuth, changeLocale } from '../session.js';
 import { sanitizeNext, swapConn, serverHint } from '../share.js';
 import { navigate, href } from '../router.js';
 import { setTheme, themeIcon } from '../ui/theme.js';
-import { codeField, codeErrorMessage } from './_twofa-code.js';
+import { createCodeStep } from './_login-code-step.js';
 
 const DEFAULT_PORTS = { mysql: 3306, pgsql: 5432, sqlsrv: 1433 };
 const DRIVER_ICON = { mysql: 'database', pgsql: 'database', sqlite: 'hard-drive', sqlsrv: 'server' };
+
+/** Labelled form field. */
+function field(label, input) {
+  const id = input.id || uid('lg');
+  input.id = id;
+  return h('div', { class: 'min-w-0' }, h('label', { class: 'label', for: id }, label), input);
+}
+
+const presetLabel = (p) => p.label || `${p.driver} · ${p.host}`;
+
+/**
+ * Driver and preset selected at first: a share link's server (?srv), else the last login, else
+ * the first usable one.
+ * @param {object} o
+ * @param {object[]} o.drivers
+ * @param {object[]} o.presets
+ * @param {boolean} o.presetOnly
+ * @param {boolean} o.sqliteFree  a plain SQLite file is offered next to the presets
+ * @param {{driver?: string, preset?: string}} o.last
+ * @param {{preset?: object, driver?: object}} o.hint
+ * @returns {{driver: string, preset: string}} preset '' = none
+ */
+function initialTarget({ drivers, presets, presetOnly, sqliteFree, last, hint }) {
+  const usable = drivers.filter((d) => d.available);
+  const target = { driver: usable.some((d) => d.id === last.driver) ? last.driver : (usable[0]?.id || 'mysql'), preset: '' };
+  if (presets.some((p) => p.id === last.preset)) target.preset = last.preset;
+  else if (presetOnly && !(sqliteFree && (last.driver === 'sqlite' || !presets.length))) target.preset = presets[0]?.id || '';
+  if (sqliteFree && !target.preset) target.driver = 'sqlite';
+  if (hint.preset) target.preset = hint.preset.id;
+  else if (hint.driver) {
+    target.driver = hint.driver.id;
+    if (!presetOnly) target.preset = '';
+  }
+  return target;
+}
+
+/** Password input with a show / hide button. */
+function createPasswordInput() {
+  const input = h('input', { class: 'input pe-10', name: 'password', type: 'password', autocomplete: 'current-password', dir: 'ltr' });
+  const toggle = h('button', {
+    type: 'button', class: 'absolute end-1 top-1/2 -translate-y-1/2 btn btn-ghost btn-sm btn-icon', 'aria-label': t('login.showPassword'), 'aria-pressed': 'false',
+    onClick: () => {
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      toggle.setAttribute('aria-pressed', String(show));
+      toggle.replaceChildren(icon(show ? 'eye-off' : 'eye'));
+    },
+  }, icon('eye'));
+  input.id = uid('lg');
+  return { input, el: h('div', {}, h('label', { class: 'label', for: input.id }, t('login.password')), h('div', { class: 'relative' }, input, toggle)) };
+}
+
+/**
+ * Driver cards (radio group; arrow keys move between the available drivers).
+ * @param {object[]} drivers
+ * @param {(id: string) => void} onPick  clicked or reached by keyboard
+ */
+function createDriverCards(drivers, onPick) {
+  const el = h('div', { class: 'grid grid-cols-2 gap-2', role: 'radiogroup', 'aria-label': t('login.driver') });
+
+  function onKeydown(e, selected) {
+    const fwd = ['ArrowRight', 'ArrowDown'];
+    const back = ['ArrowLeft', 'ArrowUp'];
+    if (![...fwd, ...back].includes(e.key)) return;
+    e.preventDefault();
+    const avail = drivers.filter((x) => x.available);
+    const i = avail.findIndex((x) => x.id === selected);
+    const rtl = document.documentElement.dir === 'rtl';
+    let dirn = fwd.includes(e.key) ? 1 : -1;
+    if (rtl && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) dirn = -dirn;
+    onPick(avail[(i + dirn + avail.length) % avail.length].id);
+    el.querySelector('[aria-checked="true"]')?.focus();
+  }
+
+  return {
+    el,
+    draw(selected) {
+      el.replaceChildren(...drivers.map((d) => {
+        const checked = d.id === selected;
+        return h('button', {
+          type: 'button', role: 'radio', 'aria-checked': String(checked), disabled: !d.available,
+          tabindex: checked ? '0' : '-1',
+          class: cls('flex min-h-14 items-center gap-2.5 rounded-lg border p-2.5 text-start transition-colors',
+            checked ? 'border-accent bg-accent-soft ring-1 ring-accent' : 'border-border bg-surface hover:border-border-strong',
+            !d.available && 'opacity-55'),
+          onClick: () => onPick(d.id),
+          onKeydown: (e) => onKeydown(e, selected),
+        },
+        h('span', { class: cls('flex size-8 shrink-0 items-center justify-center rounded-md', checked ? 'bg-accent text-accent-fg' : 'bg-surface-2 text-muted') }, icon(DRIVER_ICON[d.id] || 'database')),
+        h('span', { class: 'min-w-0' },
+          h('span', { class: 'block truncate text-[13px] font-medium' }, d.label),
+          !d.available ? h('span', { class: 'block truncate text-[11px] text-warning' }, t('login.unavailable')) : null));
+      }));
+    },
+  };
+}
+
+/**
+ * Read-only checkbox: the user may opt in; a read_only preset or the global config forces it
+ * (checked + disabled).
+ */
+function createReadOnlyOption(initial) {
+  let choice = initial;
+  const input = h('input', { type: 'checkbox', class: 'checkbox mt-0.5', name: 'read_only', checked: initial });
+  input.addEventListener('change', () => { if (!input.disabled) choice = input.checked; });
+  const help = h('span', { class: 'help mt-0.5 block' });
+  return {
+    el: h('label', { class: 'flex cursor-pointer items-start gap-2' }, input,
+      h('span', { class: 'min-w-0' }, h('span', { class: 'inline-flex items-center gap-1 font-medium' }, icon('lock', 'size-3.5 text-muted'), t('readonly.loginOption')), help)),
+    isChecked: () => input.checked,
+    /** What the user chose, whether or not it is forced now. */
+    choice: () => choice,
+    force(forced) {
+      input.disabled = forced;
+      input.checked = forced || choice;
+      help.textContent = forced ? t('readonly.loginForced') : t('readonly.loginHelp');
+    },
+  };
+}
+
+/** Notice for a link into a connection that isn't open (?next): connect, or use one that is. */
+function reconnectNotice(next, serverName, existing) {
+  return callout('info', h('div', { class: 'space-y-2' },
+    h('div', { class: 'font-medium' }, t('share.reconnect.title')),
+    h('p', {}, serverName ? t('share.reconnect.body', { server: serverName }) : t('share.reconnect.bodyGeneric')),
+    existing.length ? h('div', { class: 'flex flex-wrap gap-2' }, existing.map((c) => h('a', { class: 'btn btn-sm', href: swapConn(next, c.id) || href.server(c.id) }, icon('plug'), t('share.reconnect.useExisting', { name: c.label || c.id })))) : null,
+    existing.length ? h('p', { class: 'text-xs text-muted' }, t('share.reconnect.orConnect')) : null));
+}
+
+/** Language and theme menus in the corner of the page. */
+function cornerControls() {
+  const langBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm gap-1.5', title: t('lang.label') }, icon('languages'), h('span', { class: 'sr-only' }, t('lang.label')), LOCALES.find((l) => l.code === locale())?.name);
+  bindMenu(langBtn, () => LOCALES.map((l) => ({ label: l.name, lang: l.code, checked: l.code === locale(), onSelect: () => changeLocale(l.code) })), { align: 'end' });
+  const themeBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('theme.label') }, icon(themeIcon(appStore.get().theme)));
+  bindMenu(themeBtn, () => ['light', 'dark', 'system'].map((p) => ({ label: t(`theme.${p}`), icon: themeIcon(p), checked: appStore.get().theme === p, onSelect: () => { setTheme(p); themeBtn.replaceChildren(icon(themeIcon(p))); } })), { align: 'end' });
+  return [langBtn, themeBtn];
+}
 
 export default {
   title: () => t('login.title'),
@@ -47,35 +184,15 @@ export default {
     // Preset-only login (no free host) still offers a plain SQLite file when SQLite is usable
     // (sqlite_paths configured, not only_presets) and no SQLite preset already provides it.
     const sqliteFree = presetOnly && drivers.some((d) => d.id === 'sqlite' && d.available) && !presets.some((p) => p.driver === 'sqlite');
-    const state = {
-      driver: last.driver && drivers.some((d) => d.id === last.driver && d.available) ? last.driver : (drivers.find((d) => d.available)?.id || 'mysql'),
-      preset: presets.some((p) => p.id === last.preset) ? last.preset : (presetOnly && !(sqliteFree && (last.driver === 'sqlite' || !presets.length)) ? presets[0]?.id || '' : ''),
-    };
-    if (sqliteFree && !state.preset) state.driver = 'sqlite';
     const hintPreset = srv ? presets.find((p) => p.id === srv) : null;
     const hintDriver = srv && !hintPreset ? drivers.find((d) => d.id === srv && d.available) : null;
-    if (hintPreset) state.preset = hintPreset.id;
-    else if (hintDriver) { state.driver = hintDriver.id; state.preset = presetOnly ? state.preset : ''; }
+    const state = initialTarget({ drivers, presets, presetOnly, sqliteFree, last, hint: { preset: hintPreset, driver: hintDriver } });
 
     // ----- fields
-    const field = (label, input, extra) => {
-      const id = input.id || uid('lg');
-      input.id = id;
-      return h('div', { class: cls('min-w-0', extra) }, h('label', { class: 'label', for: id }, label), input);
-    };
     const hostIn = h('input', { class: 'input', name: 'host', autocomplete: 'off', spellcheck: 'false', dir: 'ltr', value: last.host || 'localhost' });
     const portIn = h('input', { class: 'input', name: 'port', inputmode: 'numeric', dir: 'ltr', placeholder: String(DEFAULT_PORTS[state.driver] || ''), value: last.port || '' });
     const userIn = h('input', { class: 'input', name: 'username', autocomplete: 'username', spellcheck: 'false', dir: 'auto', value: last.user || '' });
-    const passIn = h('input', { class: 'input pe-10', name: 'password', type: 'password', autocomplete: 'current-password', dir: 'ltr' });
-    const showPass = h('button', {
-      type: 'button', class: 'absolute end-1 top-1/2 -translate-y-1/2 btn btn-ghost btn-sm btn-icon', 'aria-label': t('login.showPassword'), 'aria-pressed': 'false',
-      onClick: () => {
-        const show = passIn.type === 'password';
-        passIn.type = show ? 'text' : 'password';
-        showPass.setAttribute('aria-pressed', String(show));
-        showPass.replaceChildren(icon(show ? 'eye-off' : 'eye'));
-      },
-    }, icon('eye'));
+    const password = createPasswordInput();
     const dbIn = h('input', { class: 'input', name: 'database', spellcheck: 'false', dir: 'auto', placeholder: t('login.databaseOptional') });
     const fileIn = h('input', { class: 'input font-mono', name: 'file', spellcheck: 'false', dir: 'ltr', placeholder: '/var/lib/ldb/app.sqlite', value: last.file || '' });
     const labelIn = h('input', { class: 'input', name: 'label', dir: 'auto', placeholder: t('login.labelPlaceholder') });
@@ -89,41 +206,15 @@ export default {
       },
     },
     presetOnly ? null : h('option', { value: '' }, t('login.customServer')),
-    presets.map((p) => h('option', { value: p.id, selected: p.id === state.preset }, p.label || `${p.driver} · ${p.host}`)),
+    presets.map((p) => h('option', { value: p.id, selected: p.id === state.preset }, presetLabel(p))),
     sqliteFree ? h('option', { value: SQLITE_OPT, selected: !state.preset && state.driver === 'sqlite' }, t('login.sqliteOption')) : null) : null;
 
-    const driverCards = h('div', { class: 'grid grid-cols-2 gap-2', role: 'radiogroup', 'aria-label': t('login.driver') });
-    function renderDrivers() {
-      driverCards.replaceChildren(...drivers.map((d) => {
-        const checked = d.id === state.driver;
-        return h('button', {
-          type: 'button', role: 'radio', 'aria-checked': String(checked), disabled: !d.available,
-          tabindex: checked ? '0' : '-1',
-          class: cls('flex min-h-14 items-center gap-2.5 rounded-lg border p-2.5 text-start transition-colors',
-            checked ? 'border-accent bg-accent-soft ring-1 ring-accent' : 'border-border bg-surface hover:border-border-strong',
-            !d.available && 'opacity-55'),
-          onClick: () => { state.driver = d.id; state.preset = ''; if (presetSel) presetSel.value = ''; sync(); },
-          onKeydown: (e) => {
-            const avail = drivers.filter((x) => x.available);
-            const i = avail.findIndex((x) => x.id === state.driver);
-            const fwd = ['ArrowRight', 'ArrowDown'];
-            const back = ['ArrowLeft', 'ArrowUp'];
-            if (![...fwd, ...back].includes(e.key)) return;
-            e.preventDefault();
-            const rtl = document.documentElement.dir === 'rtl';
-            let dirn = fwd.includes(e.key) ? 1 : -1;
-            if (rtl && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) dirn = -dirn;
-            state.driver = avail[(i + dirn + avail.length) % avail.length].id;
-            sync();
-            driverCards.querySelector('[aria-checked="true"]')?.focus();
-          },
-        },
-        h('span', { class: cls('flex size-8 shrink-0 items-center justify-center rounded-md', checked ? 'bg-accent text-accent-fg' : 'bg-surface-2 text-muted') }, icon(DRIVER_ICON[d.id] || 'database')),
-        h('span', { class: 'min-w-0' },
-          h('span', { class: 'block truncate text-[13px] font-medium' }, d.label),
-          !d.available ? h('span', { class: 'block truncate text-[11px] text-warning' }, t('login.unavailable')) : null));
-      }));
-    }
+    const driverCards = createDriverCards(drivers, (id) => {
+      state.driver = id;
+      state.preset = '';
+      if (presetSel) presetSel.value = '';
+      sync();
+    });
 
     function applyPreset() {
       const p = presets.find((x) => x.id === state.preset);
@@ -138,33 +229,30 @@ export default {
     const userRow = field(t('login.user'), userIn);
     const credRows = h('div', { class: 'grid gap-3' },
       userRow,
-      h('div', {}, h('label', { class: 'label', for: passIn.id || (passIn.id = uid('lg')) }, t('login.password')), h('div', { class: 'relative' }, passIn, showPass)));
+      password.el);
     const dbRow = field(t('login.database'), dbIn);
     const fileRow = field(t('login.sqliteFile'), fileIn);
-    const fileHelp = h('p', { class: 'help' }, t('login.sqliteHelp'));
-    fileRow.appendChild(fileHelp);
-    // Read-only: user may opt in; a read_only preset or the global config forces it (checked + disabled).
-    const roIn = h('input', { type: 'checkbox', class: 'checkbox mt-0.5', name: 'read_only', checked: !!last.readOnly });
-    const roHelp = h('span', { class: 'help mt-0.5 block' });
-    const roRow = h('label', { class: 'flex cursor-pointer items-start gap-2' }, roIn,
-      h('span', { class: 'min-w-0' }, h('span', { class: 'inline-flex items-center gap-1 font-medium' }, icon('lock', 'size-3.5 text-muted'), t('readonly.loginOption')), roHelp));
-    let roUserChoice = !!last.readOnly;
-    roIn.addEventListener('change', () => { if (!roIn.disabled) roUserChoice = roIn.checked; });
+    fileRow.appendChild(h('p', { class: 'help' }, t('login.sqliteHelp')));
+    const readOnlyOption = createReadOnlyOption(!!last.readOnly);
     const more = h('details', { class: 'group text-[13px]' },
       h('summary', { class: 'cursor-pointer list-none text-muted hover:text-fg [&::-webkit-details-marker]:hidden' },
         h('span', { class: 'inline-flex items-center gap-1' }, icon('chevron-right', 'size-3.5 transition-transform group-open:rotate-90 rtl:group-open:-rotate-90'), t('login.moreOptions'))),
-      h('div', { class: 'mt-3 grid gap-3' }, field(t('login.label'), labelIn), roRow));
+      h('div', { class: 'mt-3 grid gap-3' }, field(t('login.label'), labelIn), readOnlyOption.el));
 
     const errorBox = h('div', { hidden: true });
+    function showError(message) {
+      errorBox.replaceChildren(callout('danger', message));
+      errorBox.hidden = false;
+    }
     const cardBody = h('div', {});
     const submitBtn = h('button', { type: 'submit', class: 'btn btn-primary h-10 w-full' }, icon('plug'), t('login.connect'));
 
     function sync() {
       const p = presets.find((x) => x.id === state.preset);
       if (p) state.driver = p.driver;
-      renderDrivers();
+      driverCards.draw(state.driver);
       const sqlite = state.driver === 'sqlite';
-      driverCards.hidden = presetOnly;
+      driverCards.el.hidden = presetOnly;
       if (sqliteFree && presetSel) presetSel.value = state.preset || (state.driver === 'sqlite' ? SQLITE_OPT : '');
       serverRow.hidden = sqlite || presetOnly || !!p;
       // SQLite has no users; the password is the server-wide sqlite_password_hash (if required)
@@ -174,10 +262,29 @@ export default {
       dbRow.hidden = sqlite;
       portIn.placeholder = String(DEFAULT_PORTS[state.driver] || '');
       const forced = settings.read_only === true || !!p?.read_only;
-      roIn.disabled = forced;
-      roIn.checked = forced || roUserChoice;
-      roHelp.textContent = forced ? t('readonly.loginForced') : t('readonly.loginHelp');
+      readOnlyOption.force(forced);
       if (forced) more.open = true;
+    }
+
+    /** Parameters of auth.login. */
+    function credentials() {
+      const params = { driver: state.driver };
+      if (state.preset) params.preset = state.preset;
+      if (state.driver === 'sqlite') {
+        params.file = fileIn.value.trim();
+        if (settings.sqlite_password !== false) params.password = password.input.value;
+      } else {
+        if (!state.preset) {
+          params.host = hostIn.value.trim();
+          if (portIn.value.trim()) params.port = Number(portIn.value.trim());
+        }
+        params.user = userIn.value;
+        params.password = password.input.value;
+        if (dbIn.value.trim()) params.database = dbIn.value.trim();
+      }
+      if (labelIn.value.trim()) params.label = labelIn.value.trim();
+      if (readOnlyOption.isChecked()) params.read_only = true;
+      return params;
     }
 
     const form = h('form', {
@@ -186,27 +293,12 @@ export default {
         e.preventDefault();
         errorBox.hidden = true;
         const sqlite = state.driver === 'sqlite';
-        const params = { driver: state.driver };
-        if (state.preset) params.preset = state.preset;
-        if (sqlite) {
-          params.file = fileIn.value.trim();
-          if (settings.sqlite_password !== false) params.password = passIn.value;
-        } else {
-          if (!state.preset) {
-            params.host = hostIn.value.trim();
-            if (portIn.value.trim()) params.port = Number(portIn.value.trim());
-          }
-          params.user = userIn.value;
-          params.password = passIn.value;
-          if (dbIn.value.trim()) params.database = dbIn.value.trim();
-        }
-        if (labelIn.value.trim()) params.label = labelIn.value.trim();
-        if (roIn.checked) params.read_only = true;
+        const params = credentials();
         submitBtn.disabled = true;
         submitBtn.replaceChildren(icon('loader', 'spin'), t('login.connecting'));
         try {
           const res = await api('auth.login', params, { silentAuth: true });
-          storage.set('login.last', { driver: state.driver, preset: state.preset, host: hostIn.value.trim(), port: portIn.value.trim(), user: userIn.value, file: sqlite ? params.file : last.file, readOnly: roUserChoice });
+          storage.set('login.last', { driver: state.driver, preset: state.preset, host: hostIn.value.trim(), port: portIn.value.trim(), user: userIn.value, file: sqlite ? params.file : last.file, readOnly: readOnlyOption.choice() });
           if (res.twofa_required) {
             setAuth(res);
             showCodeStep();
@@ -214,11 +306,9 @@ export default {
           }
           finish(res);
         } catch (err) {
-          const msg = err.code === 'rate_limited' ? t('login.rateLimited') : err.code === 'network' ? t('login.networkError') : err.message;
-          errorBox.replaceChildren(callout('danger', msg));
-          errorBox.hidden = false;
-          passIn.value = '';
-          (sqlite ? fileIn : passIn).focus();
+          showError(err.code === 'rate_limited' ? t('login.rateLimited') : err.code === 'network' ? t('login.networkError') : err.message);
+          password.input.value = '';
+          (sqlite ? fileIn : password.input).focus();
         } finally {
           submitBtn.disabled = false;
           submitBtn.replaceChildren(icon('plug'), t('login.connect'));
@@ -226,7 +316,7 @@ export default {
       },
     },
     presetSel ? field(presetOnly ? t('login.server') : t('login.preset'), presetSel) : null,
-    driverCards, serverRow, credRows, dbRow, fileRow, more, errorBox, submitBtn);
+    driverCards.el, serverRow, credRows, dbRow, fileRow, more, errorBox, submitBtn);
 
     function finish(res) {
       setAuth(res);
@@ -235,74 +325,28 @@ export default {
       else navigate((next && swapConn(next, newConn)) || href.server(newConn));
     }
 
-    // ----- second factor (TOTP / recovery code)
     function showCodeStep() {
-      const intro = h('p', { class: 'text-[13px] text-muted' });
-      const field = codeField({ recovery: true, onComplete: () => stepForm.requestSubmit() });
-      const verifyBtn = h('button', { type: 'submit', class: 'btn btn-primary h-10 w-full' }, icon('shield-check'), t('twofa.verify'));
-      const syncIntro = () => { intro.textContent = field.isRecovery() ? t('twofa.login.bodyRecovery') : t('twofa.login.body'); };
-      field.el.querySelector('button')?.addEventListener('click', syncIntro);
-      syncIntro();
-      let busy = false;
-      const back = (msg) => {
-        cardBody.replaceChildren(form);
-        if (msg) { errorBox.replaceChildren(callout('danger', msg)); errorBox.hidden = false; }
-        setTimeout(() => passIn.focus(), 0);
-      };
-      const stepForm = h('form', {
-        class: 'grid gap-4', novalidate: true, 'aria-labelledby': 'twofa-step-title',
-        onSubmit: async (e) => {
-          e.preventDefault();
-          if (busy) return;
-          const params = field.params();
-          if (!params) { field.error(t('twofa.invalid')); field.focus(); return; }
-          busy = true;
-          verifyBtn.disabled = true;
-          verifyBtn.replaceChildren(icon('loader', 'spin'), t('twofa.verifying'));
-          try {
-            finish(await api('auth.verify2fa', params, { silentAuth: true }));
-          } catch (err) {
-            if (err.code === 'twofa_expired') { back(codeErrorMessage(err)); return; }
-            field.clear();
-            field.error(codeErrorMessage(err));
-            field.focus();
-          } finally {
-            busy = false;
-            verifyBtn.disabled = false;
-            verifyBtn.replaceChildren(icon('shield-check'), t('twofa.verify'));
-          }
+      const step = createCodeStep({
+        onVerified: finish,
+        onBack: (message) => {
+          cardBody.replaceChildren(form);
+          if (message) showError(message);
+          setTimeout(() => password.input.focus(), 0);
         },
-      },
-      h('div', { class: 'flex items-start gap-3' },
-        h('span', { class: 'flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent' }, icon('shield-check', 'size-5')),
-        h('div', { class: 'min-w-0' }, h('h2', { id: 'twofa-step-title', class: 'text-[15px] font-semibold' }, t('twofa.heading')), intro)),
-      field.el, verifyBtn,
-      h('button', { type: 'button', class: 'inline-flex items-center justify-center gap-1 text-[13px] text-muted hover:text-fg', onClick: () => back() }, icon('arrow-left', 'size-3.5'), t('twofa.login.back')));
-      cardBody.replaceChildren(stepForm);
-      setTimeout(() => field.focus(), 0);
+      });
+      cardBody.replaceChildren(step.el);
+      setTimeout(() => step.focus(), 0);
     }
 
-    // ----- reconnect notice (share links)
     let reconnectBox = null;
     if (next) {
-      const serverName = hintPreset ? (hintPreset.label || `${hintPreset.driver} · ${hintPreset.host}`) : hintDriver?.label || null;
-      const existing = (status.connections || []).filter((c) => srv && serverHint(c) === srv);
-      reconnectBox = callout('info', h('div', { class: 'space-y-2' },
-        h('div', { class: 'font-medium' }, t('share.reconnect.title')),
-        h('p', {}, serverName ? t('share.reconnect.body', { server: serverName }) : t('share.reconnect.bodyGeneric')),
-        existing.length ? h('div', { class: 'flex flex-wrap gap-2' }, existing.map((c) => h('a', { class: 'btn btn-sm', href: swapConn(next, c.id) || href.server(c.id) }, icon('plug'), t('share.reconnect.useExisting', { name: c.label || c.id })))) : null,
-        existing.length ? h('p', { class: 'text-xs text-muted' }, t('share.reconnect.orConnect')) : null));
+      const serverName = hintPreset ? presetLabel(hintPreset) : hintDriver?.label || null;
+      reconnectBox = reconnectNotice(next, serverName, (status.connections || []).filter((c) => srv && serverHint(c) === srv));
     }
-
-    // ----- corner controls (language / theme)
-    const langBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm gap-1.5', title: t('lang.label') }, icon('languages'), h('span', { class: 'sr-only' }, t('lang.label')), LOCALES.find((l) => l.code === locale())?.name);
-    bindMenu(langBtn, () => LOCALES.map((l) => ({ label: l.name, lang: l.code, checked: l.code === locale(), onSelect: () => changeLocale(l.code) })), { align: 'end' });
-    const themeBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('theme.label') }, icon(themeIcon(appStore.get().theme)));
-    bindMenu(themeBtn, () => ['light', 'dark', 'system'].map((p) => ({ label: t(`theme.${p}`), icon: themeIcon(p), checked: appStore.get().theme === p, onSelect: () => { setTheme(p); themeBtn.replaceChildren(icon(themeIcon(p))); } })), { align: 'end' });
 
     el.className = 'view min-h-dvh overflow-auto bg-bg';
     el.replaceChildren(
-      h('div', { class: 'flex justify-end gap-1 p-3 pt-[max(0.75rem,env(safe-area-inset-top))]' }, langBtn, themeBtn),
+      h('div', { class: 'flex justify-end gap-1 p-3 pt-[max(0.75rem,env(safe-area-inset-top))]' }, cornerControls()),
       h('main', { class: 'mx-auto flex w-full max-w-[420px] flex-col px-4 pb-16 pt-2 sm:pt-8' },
         h('div', { class: 'mb-6 flex flex-col items-center text-center' },
           h('span', { class: 'mb-3 flex size-12 items-center justify-center rounded-2xl bg-accent text-accent-fg shadow-pop' }, icon('logo', 'size-7')),
@@ -318,7 +362,7 @@ export default {
     sync();
     if (status.twofa_pending && (!status.authenticated || adding)) { showCodeStep(); return; }
     cardBody.replaceChildren(form);
-    const focusTarget = state.driver === 'sqlite' ? fileIn : (userIn.value ? passIn : (serverRow.hidden ? userIn : hostIn));
+    const focusTarget = state.driver === 'sqlite' ? fileIn : (userIn.value ? password.input : (serverRow.hidden ? userIn : hostIn));
     setTimeout(() => focusTarget.focus(), 0);
   },
 };

@@ -98,18 +98,10 @@ final class DriverFactory
      */
     public function resolveLogin(array $input, ?bool $allowArbitrary = null): array
     {
-        $preset = null;
-        $presetId = isset($input['preset']) && $input['preset'] !== '' ? (string) $input['preset'] : null;
-        if ($presetId !== null) {
-            foreach ($this->config->arr('servers') as $i => $p) {
-                if (is_array($p) && (string) ($p['id'] ?? $i) === $presetId) {
-                    $preset = $p;
-                    break;
-                }
-            }
-            if ($preset === null) {
-                throw ApiException::badRequest('Unknown server preset');
-            }
+        $presetId = self::presetId($input);
+        $preset = $this->findPreset($presetId);
+        if ($presetId !== null && $preset === null) {
+            throw ApiException::badRequest('Unknown server preset');
         }
 
         $driver = (string) ($preset['driver'] ?? $input['driver'] ?? 'mysql');
@@ -137,20 +129,40 @@ final class DriverFactory
         $params['options']['query_timeout'] = $this->config->int('query_timeout', 30);
         $params['options']['connect_timeout'] = $this->config->int('connect_timeout', 10);
 
-        if ($driver === 'sqlite') {
-            // Path allow-list + password protect SQLite, so no preset / allow_arbitrary_server is
-            // needed; only_presets without a SQLite preset is refused by isAvailable() above.
-            $this->checkSqlitePassword(is_scalar($input['password'] ?? null) ? (string) $input['password'] : '');
-            $file = self::optString($input['file'] ?? ($input['database'] ?? null));
-            if ($file === null) {
-                throw ApiException::badRequest('Missing SQLite database file');
-            }
-            $params['file'] = $this->checkSqlitePath($file);
-            $params['database'] = null;
-            $params['server'] = basename($params['file']);
-            return $params;
-        }
+        return $driver === 'sqlite'
+            ? $this->resolveSqliteFile($params, $input)
+            : $this->resolveServer($params, $input, $preset, $allowArbitrary);
+    }
 
+    /**
+     * Path allow-list + password protect SQLite, so no preset / allow_arbitrary_server is
+     * needed; only_presets without a SQLite preset is refused by isAvailable() before.
+     * @param array<string,mixed> $params
+     * @param array<string,mixed> $input
+     * @return array<string,mixed> $params with file and server
+     */
+    private function resolveSqliteFile(array $params, array $input): array
+    {
+        $this->checkSqlitePassword(is_scalar($input['password'] ?? null) ? (string) $input['password'] : '');
+        $file = self::optString($input['file'] ?? ($input['database'] ?? null));
+        if ($file === null) {
+            throw ApiException::badRequest('Missing SQLite database file');
+        }
+        $params['file'] = $this->checkSqlitePath($file);
+        $params['database'] = null;
+        $params['server'] = basename($params['file']);
+        return $params;
+    }
+
+    /**
+     * Host and port: from the preset, or from the input when arbitrary servers are allowed.
+     * @param array<string,mixed> $params
+     * @param array<string,mixed> $input
+     * @param array<string,mixed>|null $preset
+     * @return array<string,mixed> $params with host, port and server
+     */
+    private function resolveServer(array $params, array $input, ?array $preset, ?bool $allowArbitrary): array
+    {
         if ($preset !== null) {
             $params['host'] = isset($preset['host']) ? (string) $preset['host'] : 'localhost';
             $params['port'] = isset($preset['port']) ? (int) $preset['port'] : null;
@@ -166,7 +178,7 @@ final class DriverFactory
             $params['port'] = is_numeric($port) && (int) $port > 0 && (int) $port < 65536 ? (int) $port : null;
         }
         if ($params['port'] === null) {
-            $class = self::DRIVERS[$driver];
+            $class = self::DRIVERS[$params['driver']];
             $params['port'] = $class::defaultPort();
         }
         if (preg_match('/[\x00-\x1F;=]/', (string) $params['host'])) {
@@ -175,6 +187,26 @@ final class DriverFactory
         }
         $params['server'] = $params['host'] . ($params['port'] !== null ? ':' . $params['port'] : '');
         return $params;
+    }
+
+    /** Preset id in login input or stored connection data. @param array<string,mixed> $data */
+    private static function presetId(array $data): ?string
+    {
+        return isset($data['preset']) && $data['preset'] !== '' ? (string) $data['preset'] : null;
+    }
+
+    /** Raw preset from the config, or null. @return array<string,mixed>|null */
+    private function findPreset(?string $id): ?array
+    {
+        if ($id === null) {
+            return null;
+        }
+        foreach ($this->config->arr('servers') as $i => $p) {
+            if (is_array($p) && (string) ($p['id'] ?? $i) === $id) {
+                return $p;
+            }
+        }
+        return null;
     }
 
     /** Whether SQLite logins must supply the configured password. */
@@ -240,15 +272,8 @@ final class DriverFactory
         if (!empty($conn['read_only']) || $this->config->bool('read_only')) {
             return true;
         }
-        $presetId = isset($conn['preset']) && $conn['preset'] !== '' ? (string) $conn['preset'] : null;
-        if ($presetId !== null) {
-            foreach ($this->config->arr('servers') as $i => $p) {
-                if (is_array($p) && (string) ($p['id'] ?? $i) === $presetId) {
-                    return !empty($p['read_only']);
-                }
-            }
-        }
-        return false;
+        $preset = $this->findPreset(self::presetId($conn));
+        return $preset !== null && !empty($preset['read_only']);
     }
 
     /** Environment tags a preset may carry (`'env' => 'production'`); drives the UI colour cue. */
@@ -261,16 +286,8 @@ final class DriverFactory
      */
     public function env(array $conn): ?string
     {
-        $presetId = isset($conn['preset']) && $conn['preset'] !== '' ? (string) $conn['preset'] : null;
-        if ($presetId === null) {
-            return null;
-        }
-        foreach ($this->config->arr('servers') as $i => $p) {
-            if (is_array($p) && (string) ($p['id'] ?? $i) === $presetId) {
-                return self::normalizeEnv($p['env'] ?? null);
-            }
-        }
-        return null;
+        $preset = $this->findPreset(self::presetId($conn));
+        return $preset === null ? null : self::normalizeEnv($preset['env'] ?? null);
     }
 
     /** @param mixed $env */

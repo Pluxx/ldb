@@ -51,11 +51,6 @@ final class TwoFactor
         return $this->store !== null;
     }
 
-    public function store(): ?TwoFactorStore
-    {
-        return $this->store;
-    }
-
     public function now(): int
     {
         return ($this->clock)();

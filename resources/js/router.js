@@ -21,7 +21,6 @@
  */
 import { h } from './ui/dom.js';
 import { skeleton, errorState } from './ui/feedback.js';
-import { t } from './i18n/index.js';
 
 const enc = (s) => encodeURIComponent(String(s)).replace(/@/g, '%40');
 const qs = (params) => {
@@ -83,7 +82,7 @@ const dec = (s) => { try { return decodeURIComponent(s); } catch { return s; } }
  * @returns {{name: string, conn?: string, db?: string, schema?: string, table?: string, tab?: string,
  *   params: Record<string,string>, layout: boolean, load: Function, path: string}|null}
  */
-export function parseHash(hash) {
+function parseHash(hash) {
   let path = String(hash || '').replace(/^#\/?/, '');
   let query = '';
   const qi = path.indexOf('?');
@@ -142,6 +141,16 @@ export function setLeaveGuard(fn) {
 export function startRouter(h) {
   hooks = h;
   window.addEventListener('hashchange', () => handle());
+  // Load a view's code when a link is about to be used (hover, focus, touch), so the click shows it at once.
+  let hovered = null;
+  const prefetch = (e) => {
+    const a = e.target.closest?.('a[href^="#/"]');
+    if (!a || a === hovered) return;
+    hovered = a;
+    const route = parseHash(a.getAttribute('href'));
+    route?.load().then((m) => m.default.prefetch?.(route)).catch(() => {}); // a real error shows on navigation
+  };
+  for (const type of ['pointerover', 'focusin']) document.addEventListener(type, prefetch, { passive: true });
   handle();
 }
 
@@ -195,7 +204,7 @@ async function handle() {
   current = route;
   const outlet = await hooks.mount(route);
   if (token !== seq) return;
-  const loadingTimer = setTimeout(() => { if (token === seq) outlet.replaceChildren(skeleton({ rows: 8 })); }, 120);
+  const loadingTimer = setTimeout(() => { if (token === seq) outlet.replaceChildren(skeleton({ rows: 8, now: true })); }, 200);
 
   let mod;
   let ctx;
@@ -212,7 +221,8 @@ async function handle() {
 
   const view = mod.default;
   const fullCtx = { conn: route.conn, db: route.db, schema: route.schema, table: route.table, tab: route.tab, params: route.params, name: route.name, kind: route.kind, object: route.object, ...ctx };
-  const container = h('div', { class: 'view flex h-full min-h-0 flex-col', 'data-view': route.name });
+  // the table view keeps its header steady between tabs and fades only the tab content
+  const container = h('div', { class: `view flex h-full min-h-0 flex-col${route.name === 'table' ? '' : ' view-enter'}`, 'data-view': route.name });
   const hadFocusInside = outlet.contains(document.activeElement);
   outlet.replaceChildren(container);
   currentView = view;
@@ -228,11 +238,9 @@ async function handle() {
   }
   if (token !== seq) return;
   hooks.after?.(route, fullCtx);
+  if (container.contains(document.activeElement)) return; // the view placed the focus
   if (hadFocusInside || document.activeElement === document.body) {
     const target = container.querySelector('[data-autofocus]') || outlet;
     target.focus?.({ preventScroll: true });
   }
 }
-
-/** Translated label of a table tab id. */
-export const tabLabel = (tab) => t(`table.tab.${tab}`);

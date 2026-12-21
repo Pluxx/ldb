@@ -42,20 +42,13 @@ final class PgSqlPrivilegePlanner extends AbstractPrivilegePlanner
 
     public function catalog(): array
     {
-        $map = static function (array $a): array {
-            $out = [];
-            foreach ($a as $name => $group) {
-                $out[] = ['name' => $name, 'group' => $group];
-            }
-            return $out;
-        };
         return [
             'global' => [],
-            'database' => $map(self::DATABASE),
-            'schema' => $map(self::SCHEMA),
-            'table' => $map($this->table()),
-            'sequence' => $map(self::SEQUENCE),
-            'column' => $map(array_fill_keys(self::COLUMN, 'data')),
+            'database' => self::catalogLevel(self::DATABASE),
+            'schema' => self::catalogLevel(self::SCHEMA),
+            'table' => self::catalogLevel($this->table()),
+            'sequence' => self::catalogLevel(self::SEQUENCE),
+            'column' => self::catalogLevel(array_fill_keys(self::COLUMN, 'data')),
         ];
     }
 
@@ -83,80 +76,104 @@ final class PgSqlPrivilegePlanner extends AbstractPrivilegePlanner
     public function plan(string $user, ?string $host, array $changes, ?array $current = null): array
     {
         $this->checkKeys($changes);
-        $role = $this->ident($user, 'role name');
-        $self = !empty($current['self']);
-        $st = [];
-        $lockout = [];
-        $warnings = [];
-        $cat = $this->catalog();
-        $wl = static fn(string $lvl): array => array_column($cat[$lvl], 'name');
+        $plan = new PrivilegePlan($this->ident($user, 'role name'), $current);
+        $this->planAttributes($plan, $this->requestedAttributes($changes));
+        $this->planMemberships($plan, $user, $this->section($changes, 'roles'));
+        $this->planDatabases($plan, $this->entries($changes, 'databases'));
+        $this->planSchemas($plan, $this->entries($changes, 'schemas'));
+        $this->planTables($plan, $this->entries($changes, 'tables'));
+        $this->planColumns($plan, $this->entries($changes, 'columns'));
+        $this->planRename($plan, $user, $this->section($changes, 'rename'));
+        return $plan->toArray();
+    }
 
-        // attributes → one ALTER ROLE
+    /** The attributes section with account lock/unlock turned into NOLOGIN/LOGIN. */
+    private function requestedAttributes(array $changes): array
+    {
         $attrs = $this->section($changes, 'attributes');
         $account = $this->section($changes, 'account');
-        foreach (array_keys($account) as $k) {
-            if (!in_array($k, ['lock', 'unlock'], true)) {
-                throw ApiException::badRequest('Unknown account option: ' . $k);
-            }
-        }
-        // lock/unlock = NOLOGIN/LOGIN
+        self::checkOptions($account, ['lock', 'unlock'], 'account');
         if ($this->optBool($account, 'lock') === true) {
             $attrs['login'] = false;
         } elseif ($this->optBool($account, 'unlock') === true) {
             $attrs['login'] = true;
         }
-        $curAttr = $current['account']['attributes'] ?? null;
+        return $attrs;
+    }
+
+    /** One ALTER ROLE with every changed attribute. */
+    private function planAttributes(PrivilegePlan $plan, array $attrs): void
+    {
         $opts = [];
-        foreach ($attrs as $k => $v) {
+        foreach (array_keys($attrs) as $k) {
             if (in_array($k, self::ATTRIBUTES, true)) {
-                $b = $this->optBool($attrs, $k);
-                if ($b === null || ($curAttr !== null && array_key_exists($k, $curAttr) && (bool) $curAttr[$k] === $b)) {
-                    continue;
-                }
-                $opts[] = ($b ? '' : 'NO') . strtoupper($k);
-                if ($self && !$b && in_array($k, ['superuser', 'createrole', 'login'], true)) {
-                    $lockout[] = 'revoke_' . $k;
-                }
+                $opts[] = $this->flagOption($plan, $attrs, $k);
             } elseif ($k === 'connection_limit') {
-                $n = $this->optInt($attrs, $k, -1, 2147483647);
-                if ($n === null || ($curAttr !== null && (int) ($curAttr['connection_limit'] ?? -2) === $n)) {
-                    continue;
-                }
-                $opts[] = 'CONNECTION LIMIT ' . $n;
-                if ($self && $n >= 0 && $n < 2) {
-                    $lockout[] = 'limit_self';
-                }
+                $opts[] = $this->connectionLimitOption($plan, $attrs);
             } elseif ($k === 'valid_until') {
-                $v = $v === null || $v === '' ? 'infinity' : $v;
-                if (!is_string($v) || !preg_match('/^(infinity|\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?)?( ?(Z|[+-]\d{2}(:?\d{2})?))?)$/i', $v)) {
-                    throw ApiException::badRequest('valid_until must be a date/time (YYYY-MM-DD[ HH:MM[:SS]][±TZ]) or empty');
-                }
-                $curV = $curAttr['valid_until'] ?? null;
-                if ($curAttr !== null && (($curV === null && strtolower($v) === 'infinity') || (string) $curV === $v)) {
-                    continue;
-                }
-                // validated above: digits, '-', ':', '.', ' ', 'T', 'Z', '+' only → a plain literal is safe
-                $opts[] = "VALID UNTIL '" . $v . "'";
-                if ($self && strtolower($v) !== 'infinity') {
-                    $lockout[] = 'expire_self';
-                }
+                $opts[] = $this->validUntilOption($plan, $attrs[$k]);
             } else {
                 throw ApiException::badRequest('Unknown role attribute: ' . $k);
             }
         }
+        $opts = array_filter($opts);
         if ($opts) {
-            $st[] = self::stmt('ALTER ROLE ' . $role . ' WITH ' . implode(' ', $opts));
+            $plan->add('ALTER ROLE ' . $plan->grantee . ' WITH ' . implode(' ', $opts));
         }
+    }
 
-        // memberships
-        $roles = $this->section($changes, 'roles');
-        foreach (array_keys($roles) as $k) {
-            if (!in_array($k, ['add', 'remove'], true)) {
-                throw ApiException::badRequest('Unknown roles option: ' . $k);
-            }
+    /** SUPERUSER / NOSUPERUSER …; null when unchanged. */
+    private function flagOption(PrivilegePlan $plan, array $attrs, string $k): ?string
+    {
+        $on = $this->optBool($attrs, $k);
+        $now = $plan->current['account']['attributes'] ?? null;
+        if ($on === null || ($now !== null && array_key_exists($k, $now) && (bool) $now[$k] === $on)) {
+            return null;
         }
-        $available = $current['roles']['available'] ?? null;
-        $granted = $current['roles']['granted'] ?? null;
+        if (!$on && in_array($k, ['superuser', 'createrole', 'login'], true)) {
+            $plan->lockoutRisk('revoke_' . $k);
+        }
+        return ($on ? '' : 'NO') . strtoupper($k);
+    }
+
+    private function connectionLimitOption(PrivilegePlan $plan, array $attrs): ?string
+    {
+        $n = $this->optInt($attrs, 'connection_limit', -1, 2147483647);
+        $now = $plan->current['account']['attributes'] ?? null;
+        if ($n === null || ($now !== null && (int) ($now['connection_limit'] ?? -2) === $n)) {
+            return null;
+        }
+        if ($n >= 0 && $n < 2) {
+            $plan->lockoutRisk('limit_self');
+        }
+        return 'CONNECTION LIMIT ' . $n;
+    }
+
+    /** @param mixed $v date/time string; null and '' = no expiry */
+    private function validUntilOption(PrivilegePlan $plan, $v): ?string
+    {
+        $v = $v === null || $v === '' ? 'infinity' : $v;
+        if (!is_string($v) || !preg_match('/^(infinity|\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?)?( ?(Z|[+-]\d{2}(:?\d{2})?))?)$/i', $v)) {
+            throw ApiException::badRequest('valid_until must be a date/time (YYYY-MM-DD[ HH:MM[:SS]][±TZ]) or empty');
+        }
+        $never = strtolower($v) === 'infinity';
+        $attrs = $plan->current['account']['attributes'] ?? null;
+        $now = $attrs['valid_until'] ?? null;
+        if ($attrs !== null && (($now === null && $never) || (string) $now === $v)) {
+            return null;
+        }
+        if (!$never) {
+            $plan->lockoutRisk('expire_self');
+        }
+        // validated above: digits, '-', ':', '.', ' ', 'T', 'Z', '+' only → a plain literal is safe
+        return "VALID UNTIL '" . $v . "'";
+    }
+
+    private function planMemberships(PrivilegePlan $plan, string $user, array $roles): void
+    {
+        self::checkOptions($roles, ['add', 'remove'], 'roles');
+        $available = $plan->current['roles']['available'] ?? null;
+        $granted = $plan->current['roles']['granted'] ?? null;
         $add = [];
         $remove = [];
         foreach ((array) ($roles['add'] ?? []) as $r) {
@@ -178,104 +195,96 @@ final class PgSqlPrivilegePlanner extends AbstractPrivilegePlanner
             }
         }
         if ($remove) {
-            $st[] = self::stmt('REVOKE ' . implode(', ', array_unique($remove)) . ' FROM ' . $role);
+            $plan->add('REVOKE ' . implode(', ', array_unique($remove)) . ' FROM ' . $plan->grantee);
         }
         if ($add) {
-            $st[] = self::stmt('GRANT ' . implode(', ', array_unique($add)) . ' TO ' . $role);
+            $plan->add('GRANT ' . implode(', ', array_unique($add)) . ' TO ' . $plan->grantee);
         }
+    }
 
-        // databases (cluster-wide catalog, run anywhere)
-        foreach ($this->entries($changes, 'databases') as $e) {
+    /** Database privileges live in the cluster-wide catalog: the statements run anywhere. */
+    private function planDatabases(PrivilegePlan $plan, array $entries): void
+    {
+        $whitelist = $this->whitelist('database');
+        foreach ($entries as $e) {
             $db = $this->nameField($e, 'db', 63);
-            $ar = $this->addRemove($e, $wl('database'), 'database ' . $db, self::ALIASES);
-            $ar = self::effective($ar, self::findPrivs($current['databases'] ?? null, ['db' => $db]));
-            if ($self && in_array('CONNECT', $ar['remove'], true)) {
-                $lockout[] = 'revoke_connect';
+            $ar = $this->addRemove($e, $whitelist, 'database ' . $db, self::ALIASES);
+            $ar = self::effective($ar, self::findPrivs($plan->current['databases'] ?? null, ['db' => $db]));
+            if (in_array('CONNECT', $ar['remove'], true)) {
+                $plan->lockoutRisk('revoke_connect');
             }
-            $st = array_merge($st, $this->grantRevoke('DATABASE ' . $this->ident($db, 'database name'), $ar, $role, null));
+            $this->grantRevoke($plan, 'DATABASE ' . $this->ident($db, 'database name'), $ar, null);
         }
+    }
 
-        // schemas
-        foreach ($this->entries($changes, 'schemas') as $e) {
+    private function planSchemas(PrivilegePlan $plan, array $entries): void
+    {
+        $whitelist = $this->whitelist('schema');
+        foreach ($entries as $e) {
             $db = $this->nameField($e, 'db', 63);
             $schema = $this->nameField($e, 'schema', 63);
-            $ar = $this->addRemove($e, $wl('schema'), 'schema ' . $schema, self::ALIASES);
-            $ar = self::effective($ar, self::findPrivs($current['schemas'] ?? null, ['db' => $db, 'schema' => $schema]));
-            if ($self && in_array('USAGE', $ar['remove'], true)) {
-                $lockout[] = 'revoke_usage';
+            $ar = $this->addRemove($e, $whitelist, 'schema ' . $schema, self::ALIASES);
+            $ar = self::effective($ar, self::findPrivs($plan->current['schemas'] ?? null, ['db' => $db, 'schema' => $schema]));
+            if (in_array('USAGE', $ar['remove'], true)) {
+                $plan->lockoutRisk('revoke_usage');
             }
-            $st = array_merge($st, $this->grantRevoke('SCHEMA ' . $this->ident($schema, 'schema name'), $ar, $role, $db));
+            $this->grantRevoke($plan, 'SCHEMA ' . $this->ident($schema, 'schema name'), $ar, $db);
         }
+    }
 
-        // tables / sequences
-        foreach ($this->entries($changes, 'tables') as $e) {
+    /** Tables, views and sequences. */
+    private function planTables(PrivilegePlan $plan, array $entries): void
+    {
+        foreach ($entries as $e) {
             $db = $this->nameField($e, 'db', 63);
             [$schema, $table, $q] = $this->rel($e);
-            $isSeq = ($e['kind'] ?? 'table') === 'sequence';
-            $ar = $this->addRemove($e, $wl($isSeq ? 'sequence' : 'table'), ($isSeq ? 'sequence ' : 'table ') . $table, self::ALIASES);
-            $ar = self::effective($ar, self::findPrivs($current['tables'] ?? null, ['db' => $db, 'schema' => $schema, 'table' => $table]));
-            $st = array_merge($st, $this->grantRevoke(($isSeq ? 'SEQUENCE ' : 'TABLE ') . $q, $ar, $role, $db));
+            $kind = ($e['kind'] ?? 'table') === 'sequence' ? 'sequence' : 'table';
+            $ar = $this->addRemove($e, $this->whitelist($kind), $kind . ' ' . $table, self::ALIASES);
+            $ar = self::effective($ar, self::findPrivs($plan->current['tables'] ?? null, ['db' => $db, 'schema' => $schema, 'table' => $table]));
+            $this->grantRevoke($plan, strtoupper($kind) . ' ' . $q, $ar, $db);
         }
+    }
 
-        // columns grouped per table
+    private function planColumns(PrivilegePlan $plan, array $entries): void
+    {
         $byTable = [];
-        foreach ($this->entries($changes, 'columns') as $e) {
+        foreach ($entries as $e) {
             $db = $this->nameField($e, 'db', 63);
             [$schema, $table, $q] = $this->rel($e);
             $col = $this->nameField($e, 'column', 63);
             $this->ident($col, 'column name');
             $ar = $this->addRemove($e, self::COLUMN, 'column ' . $col, self::ALIASES);
-            $ar = self::effective($ar, self::findPrivs($current['columns'] ?? null, ['db' => $db, 'schema' => $schema, 'table' => $table, 'column' => $col]));
+            $ar = self::effective($ar, self::findPrivs($plan->current['columns'] ?? null, ['db' => $db, 'schema' => $schema, 'table' => $table, 'column' => $col]));
             $key = $db . "\0" . $q;
             $byTable[$key]['db'] = $db;
-            $byTable[$key]['on'] = $q;
+            $byTable[$key]['on'] = 'TABLE ' . $q;
             foreach (['add', 'remove'] as $op) {
                 foreach ($ar[$op] as $p) {
                     $byTable[$key][$op][$p][] = $col;
                 }
             }
         }
-        foreach ($byTable as $t) {
-            foreach (['remove' => ['REVOKE', ' FROM '], 'add' => ['GRANT', ' TO ']] as $op => [$verb, $prep]) {
-                if (empty($t[$op])) {
-                    continue;
-                }
-                $list = [];
-                foreach (self::COLUMN as $p) {
-                    if (!empty($t[$op][$p])) {
-                        $list[] = $p . ' (' . implode(', ', array_map(fn($c) => $this->ident($c), array_values(array_unique($t[$op][$p])))) . ')';
-                    }
-                }
-                $st[] = self::stmt($verb . ' ' . implode(', ', $list) . ' ON TABLE ' . $t['on'] . $prep . $role, $t['db']);
-            }
-        }
-
-        // rename
-        $rename = $this->section($changes, 'rename');
-        if ($rename) {
-            $new = isset($rename['user']) && is_string($rename['user']) ? $rename['user'] : '';
-            if ($new !== '' && $new !== $user) {
-                $st[] = self::stmt('ALTER ROLE ' . $role . ' RENAME TO ' . $this->ident($new, 'role name'));
-                $warnings[] = 'pg_rename_md5';
-                if ($self) {
-                    $lockout[] = 'rename_self';
-                }
-            }
-        }
-
-        return ['statements' => $st, 'warnings' => $warnings, 'self_lockout' => array_values(array_unique($lockout))];
+        $this->planColumnGrants($plan, $byTable, self::COLUMN);
     }
 
-    private function grantRevoke(string $on, array $ar, string $role, ?string $db): array
+    private function planRename(PrivilegePlan $plan, string $user, array $rename): void
     {
-        $out = [];
+        $new = isset($rename['user']) && is_string($rename['user']) ? $rename['user'] : '';
+        if ($new !== '' && $new !== $user) {
+            $plan->add('ALTER ROLE ' . $plan->grantee . ' RENAME TO ' . $this->ident($new, 'role name'));
+            $plan->warn('pg_rename_md5');
+            $plan->lockoutRisk('rename_self');
+        }
+    }
+
+    private function grantRevoke(PrivilegePlan $plan, string $on, array $ar, ?string $db): void
+    {
         if ($ar['remove']) {
-            $out[] = self::stmt('REVOKE ' . implode(', ', $ar['remove']) . ' ON ' . $on . ' FROM ' . $role, $db);
+            $plan->add('REVOKE ' . implode(', ', $ar['remove']) . ' ON ' . $on . ' FROM ' . $plan->grantee, $db);
         }
         if ($ar['add']) {
-            $out[] = self::stmt('GRANT ' . implode(', ', $ar['add']) . ' ON ' . $on . ' TO ' . $role, $db);
+            $plan->add('GRANT ' . implode(', ', $ar['add']) . ' ON ' . $on . ' TO ' . $plan->grantee, $db);
         }
-        return $out;
     }
 
     public function createRole(string $name, bool $login = false): array

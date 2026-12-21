@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ldb\Tests\Integration;
 
+use Ldb\Db\ForeignKeyValues;
 use Ldb\Db\SqliteDriver;
 use Ldb\Http\ApiException;
 use PHPUnit\Framework\TestCase;
@@ -126,7 +127,7 @@ final class SqliteDriverTest extends TestCase
         $this->assertSame(['table' => 'books', 'primary_key' => ['id']], $q['editable']);
         $this->assertSame([['value' => '1', 'label' => 'Ann'], ['value' => '2', 'label' => 'Bob']], array_map(function ($r) {
             return ['value' => (string) $r['value'], 'label' => $r['label']];
-        }, $this->d->fkValues('books', 'author_id', null)));
+        }, (new ForeignKeyValues($this->d))->find('books', 'author_id', null)));
         $this->assertTrue($this->d->explain('SELECT * FROM books WHERE id = 3')['is_result_set']);
 
         // ON DELETE CASCADE works -> foreign keys are on

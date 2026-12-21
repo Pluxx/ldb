@@ -11,7 +11,7 @@
  */
 
 export const MAX_DAYS = 90;
-export const MAX_TABLES = 200;
+const MAX_TABLES = 200;
 const DAY_MS = 86400000;
 
 /** Local calendar date 'YYYY-MM-DD' of a Date / timestamp. */

@@ -111,217 +111,123 @@ class CsvImporter
             throw new \RuntimeException('Import file not readable');
         }
 
-        $delim = (string) $this->opt('delimiter', ',');
-        if ($delim === '\\t' || strtolower($delim) === 'tab') {
-            $delim = "\t";
-        }
-        $delim = $delim === '' ? ',' : $delim[0];
-        $enclosure = (string) $this->opt('enclosure', '"');
-        $enclosure = $enclosure === '' ? '"' : $enclosure[0];
-        $escape = (string) $this->opt('escape', '');
-        $escape = $escape === '' ? '' : $escape[0];
         $header = $this->bool('header', true);
         $skipRows = max(0, (int) $this->opt('skip_rows', 0));
-        $nullAs = $this->opt('null_as', '\\N');
-        $emptyAsNull = $this->bool('empty_as_null', false);
         $batchSize = max(1, (int) ($this->options['batch_size'] ?? $this->options['batch'] ?? 500));
         $maxErrors = max(1, (int) $this->opt('max_errors', 50));
+        $tableCols = $this->tableColumns($table);
 
-        $info = $this->db->tableInfo($table);
-        $tableCols = [];
-        foreach (($info['columns'] ?? []) as $c) {
-            $tableCols[strtolower((string) $c['name'])] = (string) $c['name'];
-        }
-        if (!$tableCols) {
-            throw new \RuntimeException('Table has no columns: ' . $table);
-        }
-
-        $fh = $this->openStream($path);
-        $line = 0;
-        $read = function () use ($fh, $delim, $enclosure, $escape, &$line) {
-            $r = fgetcsv($fh, 0, $delim, $enclosure, $escape);
-            if ($r !== false) {
-                $line++;
-            }
-            return $r;
-        };
-
+        $csv = new CsvReader(
+            $path,
+            (string) $this->opt('encoding', 'UTF-8'),
+            (string) $this->opt('delimiter', ','),
+            (string) $this->opt('enclosure', '"'),
+            (string) $this->opt('escape', ''),
+        );
         try {
             for ($i = 0; $i < $skipRows; $i++) {
-                if ($read() === false) {
+                if ($csv->read() === false) {
                     break;
                 }
             }
-
-            // file column index => table column (or null = ignore)
-            $mapping = [];
-            $explicit = $this->opt('columns', null);
-            if (is_array($explicit) && $explicit) {
-                if ($header) {
-                    $read();
-                }
-                foreach (array_values($explicit) as $i => $name) {
-                    $mapping[$i] = $this->resolveColumn($name, $tableCols);
-                }
-            } elseif ($header) {
-                $h = $read();
-                if ($h === false) {
-                    return $this->result(0, [], false, $start);
-                }
-                $unknown = [];
-                foreach ($h as $i => $name) {
-                    $name = trim($this->convert((string) $name));
-                    if ($name === '') {
-                        $mapping[$i] = null;
-                        continue;
-                    }
-                    $col = $tableCols[strtolower($name)] ?? null;
-                    if ($col === null) {
-                        $unknown[] = $name;
-                    }
-                    $mapping[$i] = $col;
-                }
-                if ($unknown) {
-                    throw new \RuntimeException('Unknown column(s) in CSV header: ' . implode(', ', $unknown));
-                }
-            } else {
-                foreach (array_values($tableCols) as $i => $name) {
-                    $mapping[$i] = $name;
-                }
+            $mapping = $this->columnMapping($csv, $header, $tableCols);
+            if ($mapping === null) {
+                return $this->result(0, [], false, $start);
             }
-
-            $insertCols = [];
-            foreach ($mapping as $i => $col) {
-                if ($col !== null) {
-                    $insertCols[] = $col;
-                }
-            }
-            if (!$insertCols) {
+            $mapped = array_filter($mapping, static fn($c) => $c !== null);
+            if (!$mapped) {
                 throw new \RuntimeException('No CSV column maps to a table column');
             }
-            $nc = count($insertCols);
-            $mappedIdx = array_keys(array_filter($mapping, function ($c) {
-                return $c !== null;
-            }));
-            $expectedFields = $header && !is_array($explicit) ? count($mapping) : max(array_keys($mapping)) + 1;
 
             if ($this->bool('truncate_first', false)) {
                 $this->db->truncateTable($table);
             }
 
-            $id = $this->db::id();
-            $paramLimit = $id === 'sqlite' ? 999 : ($id === 'sqlsrv' ? 2000 : 60000);
-            $batchSize = max(1, min($batchSize, intdiv($paramLimit, $nc)));
-
-            $pdo = $this->db->pdo();
-            $prefix = 'INSERT INTO ' . $this->db->quoteTable($table) . ' ('
-                . implode(', ', array_map(function ($c) {
-                    return $this->db->quoteIdentifier($c);
-                }, $insertCols)) . ') VALUES ';
-            $ph = '(' . implode(', ', array_fill(0, $nc, '?')) . ')';
-            $stmts = [];
-            $prepare = function (int $n) use (&$stmts, $pdo, $prefix, $ph) {
-                if (!isset($stmts[$n])) {
-                    if (count($stmts) > 4) {
-                        $stmts = [];
-                    }
-                    $stmts[$n] = $pdo->prepare($prefix . implode(', ', array_fill(0, $n, $ph)));
-                }
-                return $stmts[$n];
-            };
-
-            $rows = 0;
-            $errors = [];
-            $aborted = false;
-            $batch = [];
-
-            $flush = function () use (&$batch, &$rows, &$errors, &$stmts, $pdo, $prepare, $maxErrors, &$aborted) {
-                if (!$batch) {
-                    return;
-                }
-                $own = !$pdo->inTransaction();
-                try {
-                    $flat = [];
-                    foreach ($batch as $b) {
-                        foreach ($b[1] as $v) {
-                            $flat[] = $v;
-                        }
-                    }
-                    if ($own) {
-                        $pdo->beginTransaction();
-                    }
-                    $prepare(count($batch))->execute($flat);
-                    if ($own) {
-                        $pdo->commit();
-                    }
-                    $rows += count($batch);
-                } catch (\Throwable $e) {
-                    unset($stmts[count($batch)]); // PHP 8.4 pdo_sqlite: a failed statement cannot be re-executed
-                    if ($own && $pdo->inTransaction()) {
-                        $pdo->rollBack();
-                    }
-                    if (count($batch) === 1) {
-                        $errors[] = ['line' => $batch[0][0], 'message' => $e->getMessage()];
-                    } else {
-                        foreach ($batch as $b) {
-                            try {
-                                $prepare(1)->execute($b[1]);
-                                $rows++;
-                            } catch (\Throwable $e2) {
-                                unset($stmts[1]); // PHP 8.4 pdo_sqlite: a statement that failed cannot be re-executed
-                                $errors[] = ['line' => $b[0], 'message' => $e2->getMessage()];
-                                if (count($errors) >= $maxErrors) {
-                                    $aborted = true;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-                if (count($errors) >= $maxErrors) {
-                    $aborted = true;
-                }
-                $batch = [];
-            };
-
-            while (($rec = $read()) !== false) {
-                if ($rec === [null]) {
-                    continue; // blank line
-                }
-                $n = count($rec);
-                if ($n !== $expectedFields) {
-                    $errors[] = ['line' => $line, 'message' => 'Expected ' . $expectedFields . ' fields, got ' . $n];
-                    if (count($errors) >= $maxErrors) {
-                        $aborted = true;
-                        break;
-                    }
-                    continue;
-                }
-                $vals = [];
-                foreach ($mappedIdx as $i) {
-                    $v = $rec[$i];
-                    if ($v !== null) {
-                        $v = $this->convert((string) $v);
-                    }
-                    if ($v === null || ($nullAs !== null && $v === (string) $nullAs) || ($emptyAsNull && $v === '')) {
-                        $v = null;
-                    }
-                    $vals[] = $v;
-                }
-                $batch[] = [$line, $vals];
-                if (count($batch) >= $batchSize) {
-                    $flush();
-                    if ($aborted) {
-                        break;
-                    }
-                }
-            }
-            if (!$aborted) {
-                $flush();
-            }
-            return $this->result($rows, $errors, $aborted, $start);
+            $inserter = new BatchInserter($this->db, $table, array_values($mapped), $batchSize, $maxErrors);
+            $this->insertRecords($csv, $inserter, count($mapping), array_keys($mapped));
+            return $this->result($inserter->rows(), $inserter->errors(), $inserter->aborted(), $start);
         } finally {
-            fclose($fh);
+            $csv->close();
+        }
+    }
+
+    /** @return array<string,string> lower-case name => name */
+    private function tableColumns(string $table): array
+    {
+        $cols = [];
+        foreach (($this->db->tableInfo($table)['columns'] ?? []) as $c) {
+            $cols[strtolower((string) $c['name'])] = (string) $c['name'];
+        }
+        if (!$cols) {
+            throw new \RuntimeException('Table has no columns: ' . $table);
+        }
+        return $cols;
+    }
+
+    /**
+     * Table column of every CSV field, null = ignore the field: from the `columns` option, else
+     * the header line, else the table's column order. Reads the header line if there is one.
+     * @param array<string,string> $tableCols
+     * @return array<int,?string>|null null when the file ends before the header
+     */
+    private function columnMapping(CsvReader $csv, bool $header, array $tableCols): ?array
+    {
+        $first = $header ? $csv->read() : null;
+        $explicit = $this->opt('columns', null);
+        if (is_array($explicit) && $explicit) {
+            return array_map(fn($name) => $this->resolveColumn($name, $tableCols), array_values($explicit));
+        }
+        if (!$header) {
+            return array_values($tableCols);
+        }
+        if ($first === false) {
+            return null;
+        }
+        $mapping = [];
+        $unknown = [];
+        foreach ($first as $name) {
+            $name = trim($this->convert((string) $name));
+            $col = $tableCols[strtolower($name)] ?? null;
+            if ($name !== '' && $col === null) {
+                $unknown[] = $name;
+            }
+            $mapping[] = $name === '' ? null : $col;
+        }
+        if ($unknown) {
+            throw new \RuntimeException('Unknown column(s) in CSV header: ' . implode(', ', $unknown));
+        }
+        return $mapping;
+    }
+
+    /** @param int[] $fields indexes of the fields to insert, in column order */
+    private function insertRecords(CsvReader $csv, BatchInserter $inserter, int $expectedFields, array $fields): void
+    {
+        $nullAs = $this->opt('null_as', '\\N');
+        $emptyAsNull = $this->bool('empty_as_null', false);
+        while (!$inserter->aborted() && ($rec = $csv->read()) !== false) {
+            if ($rec === [null]) {
+                continue; // blank line
+            }
+            $n = count($rec);
+            if ($n !== $expectedFields) {
+                $inserter->reject($csv->line(), 'Expected ' . $expectedFields . ' fields, got ' . $n);
+                continue;
+            }
+            $vals = [];
+            foreach ($fields as $i) {
+                $v = $rec[$i];
+                if ($v !== null) {
+                    $v = $this->convert((string) $v);
+                }
+                if (($nullAs !== null && $v === (string) $nullAs) || ($emptyAsNull && $v === '')) {
+                    $v = null;
+                }
+                $vals[] = $v;
+            }
+            $inserter->add($csv->line(), $vals);
+        }
+        if (!$inserter->aborted()) {
+            $inserter->flush();
         }
     }
 
@@ -365,66 +271,5 @@ class CsvImporter
             return $s;
         }
         return (string) mb_convert_encoding($s, 'UTF-8', 'UTF-8');
-    }
-
-    /** @return resource */
-    private function openStream(string $path)
-    {
-        $plain = fopen($path, 'rb');
-        if ($plain === false) {
-            throw new \RuntimeException('Cannot open import file');
-        }
-        $magic = (string) fread($plain, 2);
-        fclose($plain);
-        $uri = strncmp($magic, "\x1f\x8b", 2) === 0 ? 'compress.zlib://' . $path : $path;
-
-        $fh = fopen($uri, 'rb');
-        if ($fh === false) {
-            throw new \RuntimeException('Cannot open import file');
-        }
-        $enc = (string) $this->opt('encoding', 'UTF-8');
-        $iconv = self::iconvName($enc);
-        $isUtf16 = stripos($iconv, 'UTF-16') === 0;
-
-        $head = (string) fread($fh, 3);
-        $skip = 0;
-        if ($isUtf16) {
-            $b2 = substr($head, 0, 2);
-            if ($b2 === "\xFF\xFE") {
-                $skip = 2;
-                if ($iconv === 'UTF-16') {
-                    $iconv = 'UTF-16LE';
-                }
-            } elseif ($b2 === "\xFE\xFF") {
-                $skip = 2;
-                if ($iconv === 'UTF-16') {
-                    $iconv = 'UTF-16BE';
-                }
-            } elseif ($iconv === 'UTF-16') {
-                $iconv = 'UTF-16LE';
-            }
-        } elseif ($head === "\xEF\xBB\xBF") {
-            $skip = 3;
-        }
-        fseek($fh, $skip, SEEK_SET);
-        if ($fh && ftell($fh) !== $skip) {
-            // non-seekable edge case: re-open and discard
-            fclose($fh);
-            $fh = fopen($uri, 'rb');
-            if ($skip > 0) {
-                fread($fh, $skip);
-            }
-        }
-
-        if (strcasecmp($iconv, 'UTF-8') !== 0 && strcasecmp($iconv, 'UTF8') !== 0) {
-            if (!function_exists('iconv')) {
-                throw new \RuntimeException('The iconv extension is required for encoding conversion');
-            }
-            $f = @stream_filter_append($fh, 'convert.iconv.' . $iconv . '/UTF-8', STREAM_FILTER_READ);
-            if ($f === false) {
-                throw new \RuntimeException('Unsupported encoding: ' . $enc);
-            }
-        }
-        return $fh;
     }
 }

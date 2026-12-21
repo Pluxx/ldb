@@ -15,6 +15,48 @@ import { getTableInfo } from '../data.js';
 const TEXTY = /char|text|clob|json|uuid|xml|citext|string/i;
 const memo = new Map();
 
+const opLabel = (op) => (WORD_OPS[op] ? t(WORD_OPS[op]) : op);
+
+/** Values of an ENUM / SET column, else null. */
+const enumValues = (c) => {
+  const m = /^(?:enum|set)\s*\((.*)\)$/i.exec(c.full_type || '');
+  return m ? [...m[1].matchAll(/'((?:[^']|'')*)'/g)].map((x) => x[1].replace(/''/g, "'")) : null;
+};
+
+/** Value input(s) for the operator of a row; keeps r.value in the shape the operator needs. */
+function valueControl(c, r) {
+  if (NO_VALUE.has(r.op)) return h('span', { class: 'text-xs text-subtle' }, '—');
+  const label = t('tableSearch.valueFor', { column: c.name });
+  if (r.op === 'BETWEEN') {
+    const [a, b] = Array.isArray(r.value) ? r.value : ['', ''];
+    r.value = [a, b];
+    return h('div', { class: 'flex min-w-0 items-center gap-1.5' },
+      h('input', { class: 'input input-sm min-w-0', value: a, dir: 'auto', 'aria-label': `${label} · ${t('filter.from')}`, placeholder: t('filter.from'), onInput: (e) => { r.value[0] = e.target.value; } }),
+      h('span', { class: 'text-xs text-muted' }, t('filter.and')),
+      h('input', { class: 'input input-sm min-w-0', value: b, dir: 'auto', 'aria-label': `${label} · ${t('filter.to')}`, placeholder: t('filter.to'), onInput: (e) => { r.value[1] = e.target.value; } }));
+  }
+  if (Array.isArray(r.value)) r.value = r.value.join(', ');
+  const ev = enumValues(c);
+  if (ev && (r.op === '=' || r.op === '!=')) {
+    return h('select', { class: 'select input-sm', 'aria-label': label, onChange: (e) => { r.value = e.target.value; } },
+      h('option', { value: '' }, ''), ev.map((v) => h('option', { value: v, selected: v === r.value }, v)));
+  }
+  return h('input', {
+    class: 'input input-sm min-w-0', value: r.value, dir: 'auto', 'aria-label': label,
+    placeholder: r.op === 'IN' || r.op === 'NOT IN' ? t('filter.listPlaceholder') : '',
+    onInput: (e) => { r.value = e.target.value; },
+  });
+}
+
+/** Filters for the Browse tab: the rows with a value (or an operator that needs none). */
+function filters(rows) {
+  return rows.filter((r) => NO_VALUE.has(r.op) || (Array.isArray(r.value) ? r.value.some((x) => x !== '') : String(r.value ?? '') !== '')).map((r) => {
+    if (NO_VALUE.has(r.op)) return { column: r.column, op: r.op };
+    if (r.op === 'IN' || r.op === 'NOT IN') return { column: r.column, op: r.op, value: String(r.value).split(',').map((x) => x.trim()).filter((x) => x !== '') };
+    return { column: r.column, op: r.op, value: r.value };
+  });
+}
+
 export default {
   title: (ctx) => t('table.title.search', { table: ctx.table }),
 
@@ -37,36 +79,6 @@ export default {
     let state = memo.get(key) || fresh();
     if (state.rows.length !== columns.length) state = fresh();
     memo.set(key, state);
-
-    const opLabel = (op) => (WORD_OPS[op] ? t(WORD_OPS[op]) : op);
-    const enumValues = (c) => {
-      const m = /^(?:enum|set)\s*\((.*)\)$/i.exec(c.full_type || '');
-      return m ? [...m[1].matchAll(/'((?:[^']|'')*)'/g)].map((x) => x[1].replace(/''/g, "'")) : null;
-    };
-
-    function valueControl(c, r) {
-      if (NO_VALUE.has(r.op)) return h('span', { class: 'text-xs text-subtle' }, '—');
-      const label = t('tableSearch.valueFor', { column: c.name });
-      if (r.op === 'BETWEEN') {
-        const [a, b] = Array.isArray(r.value) ? r.value : ['', ''];
-        r.value = [a, b];
-        return h('div', { class: 'flex min-w-0 items-center gap-1.5' },
-          h('input', { class: 'input input-sm min-w-0', value: a, dir: 'auto', 'aria-label': `${label} · ${t('filter.from')}`, placeholder: t('filter.from'), onInput: (e) => { r.value[0] = e.target.value; } }),
-          h('span', { class: 'text-xs text-muted' }, t('filter.and')),
-          h('input', { class: 'input input-sm min-w-0', value: b, dir: 'auto', 'aria-label': `${label} · ${t('filter.to')}`, placeholder: t('filter.to'), onInput: (e) => { r.value[1] = e.target.value; } }));
-      }
-      if (Array.isArray(r.value)) r.value = r.value.join(', ');
-      const ev = enumValues(c);
-      if (ev && (r.op === '=' || r.op === '!=')) {
-        return h('select', { class: 'select input-sm', 'aria-label': label, onChange: (e) => { r.value = e.target.value; } },
-          h('option', { value: '' }, ''), ev.map((v) => h('option', { value: v, selected: v === r.value }, v)));
-      }
-      return h('input', {
-        class: 'input input-sm min-w-0', value: r.value, dir: 'auto', 'aria-label': label,
-        placeholder: r.op === 'IN' || r.op === 'NOT IN' ? t('filter.listPlaceholder') : '',
-        onInput: (e) => { r.value = e.target.value; },
-      });
-    }
 
     const list = h('div', { class: 'divide-y divide-border', role: 'list' });
     const allBox = h('input', { type: 'checkbox', class: 'checkbox', 'aria-label': t('tableSearch.showAll'), onChange: () => { state.rows.forEach((r) => { r.show = allBox.checked; }); draw(); } });
@@ -96,18 +108,11 @@ export default {
     const dirSel = h('select', { class: 'select input-sm w-auto', 'aria-label': t('tableSearch.direction'), onChange: (e) => { state.dir = e.target.value; } },
       ['ASC', 'DESC'].map((d) => h('option', { value: d, selected: d === state.dir }, t(`tableSearch.dir.${d}`))));
 
-    function filters() {
-      return state.rows.filter((r) => NO_VALUE.has(r.op) || (Array.isArray(r.value) ? r.value.some((x) => x !== '') : String(r.value ?? '') !== '')).map((r) => {
-        if (NO_VALUE.has(r.op)) return { column: r.column, op: r.op };
-        if (r.op === 'IN' || r.op === 'NOT IN') return { column: r.column, op: r.op, value: String(r.value).split(',').map((x) => x.trim()).filter((x) => x !== '') };
-        return { column: r.column, op: r.op, value: r.value };
-      });
-    }
     function submit(e) {
       e.preventDefault();
       const shown = state.rows.filter((r) => r.show).map((r) => r.column);
       if (!shown.length) { allBox.focus(); return; }
-      const f = filters();
+      const f = filters(state.rows);
       navigate(href.table(conn, db, schema, table, 'browse', {
         where: f.length ? JSON.stringify(f) : undefined,
         order: state.order ? JSON.stringify([{ column: state.order, dir: state.dir }]) : undefined,

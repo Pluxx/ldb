@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ldb\Tests\Integration;
 
+use Ldb\Db\ForeignKeyValues;
 use Ldb\Db\SqlSrvDriver;
 use Ldb\Export\SqlExporter;
 use Ldb\Http\ApiException;
@@ -206,7 +207,7 @@ final class SqlSrvDriverTest extends TestCase
         $this->assertSame('Alpha 2 ✓', $row['rows'][0][2]);
         $this->assertSame(1, $d->deleteRows('books', [['id' => $id]]));
 
-        $fk = $d->fkValues('books', 'author_id', '山田');
+        $fk = (new ForeignKeyValues($d))->find('books', 'author_id', '山田');
         $this->assertSame('山田 太郎', $fk[0]['label']);
     }
 
@@ -247,6 +248,22 @@ final class SqlSrvDriverTest extends TestCase
         }
         $this->assertSame('All authors', $d->tableInfo('authors')['options']['comment']);
         $d->select(self::$db, 'dbo');
+    }
+
+    public function testCreateStatementKeepsCommentsOfComputedColumns(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec('CREATE TABLE dbo.computed_note (a int NOT NULL, twice AS (a * 2))');
+        $d->pdo()->exec("EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'Double of a', @level0type = N'SCHEMA', @level0name = N'dbo', "
+            . "@level1type = N'TABLE', @level1name = N'computed_note', @level2type = N'COLUMN', @level2name = N'twice'");
+        $ddl = $d->createStatement('computed_note');
+        $d->pdo()->exec('DROP TABLE dbo.computed_note');
+        foreach (array_filter(array_map('trim', explode(";\n", $ddl))) as $stmt) {
+            $d->pdo()->exec(rtrim($stmt, ';'));
+        }
+        $columns = array_column($d->tableInfo('computed_note')['columns'], 'comment', 'name');
+        $this->assertSame('Double of a', $columns['twice']);
+        $d->dropTable('computed_note');
     }
 
     public function testAlterTable(): void
@@ -319,7 +336,7 @@ final class SqlSrvDriverTest extends TestCase
     public function testViewsRoutinesTriggers(): void
     {
         $d = self::$d;
-        $d->pdo()->exec('CREATE VIEW v_books AS SELECT id, book_title FROM dbo.books');
+        $d->pdo()->exec('CREATE VIEW v_books AS SELECT id, author_id FROM dbo.books');
         $d->pdo()->exec('CREATE FUNCTION dbo.fn_one() RETURNS int AS BEGIN RETURN 1; END');
         $d->pdo()->exec('CREATE TRIGGER dbo.trg_authors ON dbo.authors AFTER INSERT AS BEGIN SET NOCOUNT ON; END');
         $tables = array_column($d->listTables(), 'type', 'name');

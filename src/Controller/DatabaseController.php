@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ldb\Controller;
 
 use Ldb\Db\DriverInterface;
+use Ldb\Db\PortableLike;
 use Ldb\Http\ApiException;
 use Ldb\Insights\IndexHealth;
 
@@ -186,7 +187,7 @@ final class DatabaseController extends AbstractController
             $conds = [];
             $sums = [];
             foreach ($columns as $i => $col) {
-                $cond = sprintf($operator, self::textExpr($db, $db->quoteIdentifier($col)));
+                $cond = sprintf($operator, PortableLike::textExpr($db, $db->quoteIdentifier($col)));
                 $conds[] = $cond;
                 $sums[] = 'SUM(CASE WHEN ' . $cond . ' THEN 1 ELSE 0 END) AS ' . $db->quoteIdentifier('m' . $i);
             }
@@ -301,8 +302,7 @@ final class DatabaseController extends AbstractController
                     throw ApiException::unsupported('Regular expression search is not supported by this driver');
             }
         }
-        $like = $driver === 'pgsql' ? 'ILIKE' : 'LIKE';
-        return ["%s $like ? ESCAPE '!'", '%' . self::likeEscape($term) . '%'];
+        return [PortableLike::condition($db, '%s'), PortableLike::pattern($term)];
     }
 
     /** Swallow 'unsupported' errors for optional object lists. */

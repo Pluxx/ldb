@@ -3,11 +3,11 @@
  * Esc/backdrop dismissal, focus restoration, and a full-screen sheet layout on phones.
  * @module ui/modal
  */
-import { h, focusables, uid, cls, copyText } from './dom.js';
+import { h, focusables, uid, cls, copyText, leave } from './dom.js';
 import { toast } from './toast.js';
 import { icon } from './icons.js';
 import { t } from '../i18n/index.js';
-import { highlightSql, highlightJson } from '../sql/highlight.js';
+import { highlightSql, highlightJson, prettyJson } from '../sql/highlight.js';
 
 const SIZES = { sm: 'sm:max-w-sm', md: 'sm:max-w-lg', lg: 'sm:max-w-2xl', xl: 'sm:max-w-4xl', full: 'sm:max-w-[min(1200px,95vw)]' };
 
@@ -70,7 +70,7 @@ export function openModal(o) {
     if (!dismissible) e.preventDefault();
   });
   dialog.addEventListener('close', () => {
-    dialog.remove();
+    leave(dialog);
     o.onClose?.(result);
     resolveClosed(result);
     if (previous && previous.isConnected && typeof previous.focus === 'function') previous.focus();
@@ -293,7 +293,7 @@ export function viewerDialog(o) {
   let text = o.text;
   let content;
   if (o.language === 'json') {
-    try { text = JSON.stringify(JSON.parse(o.text), null, 2); } catch { /* keep raw */ }
+    text = prettyJson(o.text);
     content = highlightJson(text);
   } else if (o.language === 'sql') {
     content = highlightSql(text);

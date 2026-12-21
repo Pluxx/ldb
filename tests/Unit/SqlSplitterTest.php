@@ -144,14 +144,14 @@ final class SqlSplitterTest extends TestCase
         ];
     }
 
-    public function testSplitStream(): void
+    public function testSplitReader(): void
     {
         $fh = fopen('php://memory', 'w+b');
         $this->assertIsResource($fh);
         fwrite($fh, str_repeat("INSERT INTO t VALUES (1, 'a;b');\n", 100));
         rewind($fh);
         $count = 0;
-        foreach ((new SqlSplitter())->splitStream($fh, 10) as $stmt) {
+        foreach ((new SqlSplitter())->splitReader(static fn(int $bytes) => fread($fh, $bytes), 16) as $stmt) {
             $this->assertSame("INSERT INTO t VALUES (1, 'a;b')", $stmt);
             $count++;
         }

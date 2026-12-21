@@ -3,7 +3,7 @@
  * outside-click dismissal, viewport clamping, RTL-aware alignment, touch long-press.
  * @module ui/menu
  */
-import { h, cls, on } from './dom.js';
+import { h, cls, on, leave } from './dom.js';
 import { icon } from './icons.js';
 
 /**
@@ -25,7 +25,7 @@ import { icon } from './icons.js';
 let current = null;
 
 /** Close the currently open menu, if any. */
-export function closeMenu() {
+function closeMenu() {
   current?.close();
 }
 
@@ -43,7 +43,7 @@ export function openMenu(anchor, items, opts = {}) {
   const hasChecks = items.some((it) => it.checked !== undefined);
   const buttons = [];
   const menu = h('div', {
-    class: 'popover fixed z-[90] max-h-[min(70dvh,480px)] overflow-auto p-1 text-[13px]',
+    class: 'popover menu fixed z-[90] max-h-[min(70dvh,480px)] overflow-auto p-1 text-[13px]',
     role: 'menu',
     'aria-label': opts.label,
     tabindex: '-1',
@@ -130,7 +130,7 @@ export function openMenu(anchor, items, opts = {}) {
     if (closed) return;
     closed = true;
     offs.forEach((off) => off());
-    menu.remove();
+    leave(menu);
     if (anchorEl) anchorEl.setAttribute('aria-expanded', 'false');
     // return focus: to the trigger on dismiss; after a choice only if the action didn't move it
     const back = anchorEl || previous;
@@ -167,6 +167,9 @@ function position(menu, anchor, align) {
   y = Math.max(8, Math.min(y, vh - mh - 8));
   menu.style.left = `${x}px`;
   menu.style.top = `${y}px`;
+  // grow out of the trigger / pointer
+  const from = anchor instanceof Element ? anchor.getBoundingClientRect() : { left: anchor.x, right: anchor.x, top: anchor.y };
+  menu.style.transformOrigin = `${Math.max(0, Math.min(mw, (from.left + from.right) / 2 - x))}px ${y < from.top ? '100%' : '0'}`;
 }
 
 /**

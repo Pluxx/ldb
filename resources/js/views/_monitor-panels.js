@@ -44,8 +44,48 @@ function openSql(conn, r) {
   navigate(href.sql(conn, { db: r.db || undefined }));
 }
 
+function sortRows(rows, { key, dir }) {
+  return rows.slice().sort((a, b) => {
+    const x = a[key];
+    const y = b[key];
+    const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''));
+    return dir === 'asc' ? c : -c;
+  });
+}
+
+/** Sortable table of statements; columns without any value are left out. */
+function statementTable(allRows, { conn, caps, isPg }) {
+  const colsDef = [
+    ['text', 'query'], ['db', 'db'], ['count', 'count', true], ['total_ms', 'total', true], ['avg_ms', 'avg', true], ['max_ms', 'max', true],
+    ['rows_examined', isPg ? 'blocks' : 'examined', true], ['rows_sent', 'sent', true], ['no_index', 'noIndex', true],
+  ].filter(([k]) => allRows.some((r) => r[k] !== null && r[k] !== undefined));
+  const row = (r) => h('tr', {}, colsDef.map(([k, , isNum]) => {
+    if (k === 'text') {
+      return h('td', { class: 'max-w-[26rem]' }, h('button', { type: 'button', class: 'block max-w-full truncate text-start font-mono text-[12px] hover:text-accent', dir: 'ltr', title: r.text, onClick: () => viewerDialog({ title: t('monitor.top.col.query'), text: r.text || '', language: 'sql' }) }, r.text || '—'));
+    }
+    const v = r[k];
+    const shown = v === null || v === undefined ? '—' : /_ms$/.test(k) ? fmtDuration(v) : isNum ? fmtNumber(v) : v;
+    return h('td', { class: cls(isNum ? 'num whitespace-nowrap' : 'whitespace-nowrap', k === 'no_index' && v > 0 && 'text-warning'), dir: isNum ? null : 'auto' }, shown);
+  }),
+  h('td', { class: 'whitespace-nowrap text-end' },
+    h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', title: t('monitor.top.openSql'), 'aria-label': t('monitor.top.openSql'), onClick: () => openSql(conn, r) }, icon('terminal')),
+    caps.explain !== false ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', title: t('monitor.top.explain'), 'aria-label': t('monitor.top.explain'), disabled: !(r.sql && EXPLAINABLE.test(r.sql)), onClick: () => explain(conn, r) }, icon('workflow')) : null));
+  const table = h('table', { class: 'table-grid' });
+  const drawTable = () => {
+    const rows = state.sort ? sortRows(allRows, state.sort) : allRows;
+    setChildren(table,
+      h('thead', {}, h('tr', {}, colsDef.map(([k, label, isNum]) => h('th', { class: cls(isNum && 'num', 'whitespace-nowrap'), 'aria-sort': state.sort?.key === k ? (state.sort.dir === 'asc' ? 'ascending' : 'descending') : null },
+        h('button', { type: 'button', class: 'inline-flex items-center gap-1 hover:text-fg', onClick: () => { state.sort = { key: k, dir: state.sort?.key === k && state.sort.dir === 'desc' ? 'asc' : 'desc' }; drawTable(); } },
+          t(`monitor.top.col.${label}`), state.sort?.key === k ? icon(state.sort.dir === 'asc' ? 'arrow-up' : 'arrow-down', 'size-3') : null))),
+      h('th', {}, h('span', { class: 'sr-only' }, t('common.actions'))))),
+      h('tbody', {}, rows.map(row)));
+  };
+  drawTable();
+  return table;
+}
+
 export async function topQueries(topBox, pc) {
-  const { conn, caps, isPg, selectEl } = pc;
+  const { conn, selectEl } = pc;
   const loadTop = () => topQueries(topBox, pc);
   setChildren(topBox, skeleton({ rows: 3 }));
   let data;
@@ -57,34 +97,7 @@ export async function topQueries(topBox, pc) {
     h('div', { class: 'flex-1' }), refreshButton(loadTop));
   if (data.source === 'none') { setChildren(topBox, bar, callout('info', hintText(data.hint || 'mysql_enable'))); return; }
   if (!data.rows.length) { setChildren(topBox, bar, h('div', { class: 'card' }, emptyState({ icon: 'search', title: t('monitor.top.none') }))); return; }
-
-  const colsDef = [
-    ['text', 'query'], ['db', 'db'], ['count', 'count', true], ['total_ms', 'total', true], ['avg_ms', 'avg', true], ['max_ms', 'max', true],
-    ['rows_examined', isPg ? 'blocks' : 'examined', true], ['rows_sent', 'sent', true], ['no_index', 'noIndex', true],
-  ].filter(([k]) => data.rows.some((r) => r[k] !== null && r[k] !== undefined));
-  const table = h('table', { class: 'table-grid' });
-  const drawTable = () => {
-    const rows = data.rows.slice();
-    if (state.sort) rows.sort((a, b) => { const x = a[state.sort.key]; const y = b[state.sort.key]; const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? '')); return state.sort.dir === 'asc' ? c : -c; });
-    setChildren(table,
-      h('thead', {}, h('tr', {}, colsDef.map(([k, label, isNum]) => h('th', { class: cls(isNum && 'num', 'whitespace-nowrap'), 'aria-sort': state.sort?.key === k ? (state.sort.dir === 'asc' ? 'ascending' : 'descending') : null },
-        h('button', { type: 'button', class: 'inline-flex items-center gap-1 hover:text-fg', onClick: () => { state.sort = { key: k, dir: state.sort?.key === k && state.sort.dir === 'desc' ? 'asc' : 'desc' }; drawTable(); } },
-          t(`monitor.top.col.${label}`), state.sort?.key === k ? icon(state.sort.dir === 'asc' ? 'arrow-up' : 'arrow-down', 'size-3') : null))),
-      h('th', {}, h('span', { class: 'sr-only' }, t('common.actions'))))),
-      h('tbody', {}, rows.map((r) => h('tr', {}, colsDef.map(([k, , isNum]) => {
-        if (k === 'text') {
-          return h('td', { class: 'max-w-[26rem]' }, h('button', { type: 'button', class: 'block max-w-full truncate text-start font-mono text-[12px] hover:text-accent', dir: 'ltr', title: r.text, onClick: () => viewerDialog({ title: t('monitor.top.col.query'), text: r.text || '', language: 'sql' }) }, r.text || '—'));
-        }
-        const v = r[k];
-        const shown = v === null || v === undefined ? '—' : /_ms$/.test(k) ? fmtDuration(v) : isNum ? fmtNumber(v) : v;
-        return h('td', { class: cls(isNum ? 'num whitespace-nowrap' : 'whitespace-nowrap', k === 'no_index' && v > 0 && 'text-warning'), dir: isNum ? null : 'auto' }, shown);
-      }),
-      h('td', { class: 'whitespace-nowrap text-end' },
-        h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', title: t('monitor.top.openSql'), 'aria-label': t('monitor.top.openSql'), onClick: () => openSql(conn, r) }, icon('terminal')),
-        caps.explain !== false ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', title: t('monitor.top.explain'), 'aria-label': t('monitor.top.explain'), disabled: !(r.sql && EXPLAINABLE.test(r.sql)), onClick: () => explain(conn, r) }, icon('workflow')) : null)))));
-  };
-  drawTable();
-  setChildren(topBox, bar, h('div', { class: 'card overflow-x-auto' }, table));
+  setChildren(topBox, bar, h('div', { class: 'card overflow-x-auto' }, statementTable(data.rows, pc)));
 }
 
 // ---------------------------------------------------------------- advice

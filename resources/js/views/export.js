@@ -69,6 +69,77 @@ function postDownload(fields, onError) {
   form.remove();
 }
 
+function segmented(label, items, value, onPick) {
+  return h('div', { class: 'segmented max-w-full flex-wrap', role: 'radiogroup', 'aria-label': label },
+    items.map((it) => h('button', {
+      type: 'button', role: 'radio', 'aria-checked': String(it.id === value),
+      onClick: () => onPick(it.id),
+    }, it.icon ? icon(it.icon) : null, it.label)));
+}
+
+/** Control for one format option (bool / select / text). */
+function optionField(formatId, o, value, onChange) {
+  const id = uid('exo');
+  const label = optLabel(formatId, o);
+  if (o.type === 'bool') {
+    return h('label', { for: id, class: 'flex min-h-9 items-center gap-2 text-[13px]' },
+      h('input', { id, type: 'checkbox', class: 'checkbox', checked: !!value, onChange: (e) => onChange(e.target.checked) }), label);
+  }
+  const control = o.type === 'select'
+    ? h('select', { id, class: 'select', onChange: (e) => onChange(e.target.value) },
+      (o.choices || []).map((c) => h('option', { value: c.value, selected: c.value === value }, o.name === 'delimiter' && DELIMITER_LABEL[c.value] ? t(DELIMITER_LABEL[c.value]) : c.label)))
+    : h('input', { id, class: 'input font-mono', dir: 'ltr', spellcheck: 'false', value: value ?? '', onInput: (e) => onChange(e.target.value) });
+  return h('div', {}, h('label', { class: 'label', for: id }, label), control);
+}
+
+/**
+ * Checklist of tables and views with search, select all / none (of the matches) and a count.
+ * @param {object} o
+ * @param {{name: string, type?: string, rows?: number}[]} o.items
+ * @param {{selected: Set<string>, filter: string}} o.state  changed in place (the filter outlives this list)
+ * @param {() => void} o.onChange  the selection changed
+ */
+function createTableChecklist({ items, state, onChange }) {
+  const { selected } = state;
+  const el = h('div', { class: 'card overflow-hidden' });
+
+  function itemRow(x, updateCount) {
+    const id = uid('ext');
+    return h('li', {},
+      h('label', { for: id, class: 'flex min-h-10 cursor-pointer items-center gap-3 px-3 py-1.5 text-[13px] hover:bg-surface-2' },
+        h('input', {
+          id, type: 'checkbox', class: 'checkbox', checked: selected.has(x.name),
+          onChange: (e) => { if (e.target.checked) selected.add(x.name); else selected.delete(x.name); updateCount(); onChange(); },
+        }),
+        icon(x.type === 'view' ? 'eye' : 'table', 'text-muted'),
+        h('span', { class: 'min-w-0 flex-1 truncate', dir: 'auto' }, x.name),
+        x.type === 'view' ? h('span', { class: 'badge' }, t('db.view')) : null,
+        h('span', { class: 'shrink-0 text-xs text-muted tabular-nums' }, x.rows === null || x.rows === undefined ? '' : plural('export.rows', Number(x.rows)))));
+  }
+
+  function draw() {
+    const visible = items.filter((x) => !state.filter || x.name.toLowerCase().includes(state.filter));
+    const count = h('span', { class: 'me-auto text-[12.5px] text-muted', 'aria-live': 'polite' });
+    const updateCount = () => { count.textContent = t('export.selectedOf', { n: fmtNumber(selected.size), total: fmtNumber(items.length) }); };
+    updateCount();
+    const search = h('input', {
+      type: 'search', class: 'input input-sm w-full sm:w-56', placeholder: t('db.filter'), 'aria-label': t('db.filter'), value: state.filter,
+      onInput: debounce(() => { state.filter = search.value.trim().toLowerCase(); draw(); el.querySelector('input[type=search]')?.focus(); }, 120),
+    });
+    const setAll = (on) => { visible.forEach((x) => (on ? selected.add(x.name) : selected.delete(x.name))); draw(); onChange(); };
+    setChildren(el,
+      h('div', { class: 'flex flex-wrap items-center gap-2 border-b border-border bg-surface-2/40 px-3 py-2' },
+        count,
+        h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => setAll(true) }, t('export.selectAll')),
+        h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => setAll(false) }, t('export.selectNone')),
+        search),
+      h('ul', { class: 'max-h-80 divide-y divide-border overflow-auto', role: 'list' },
+        visible.length ? visible.map((x) => itemRow(x, updateCount)) : h('li', { class: 'px-3 py-4 text-center text-[13px] text-muted' }, t('sidebar.noMatches'))));
+  }
+  draw();
+  return el;
+}
+
 export default {
   title: () => t('nav.export'),
 
@@ -92,14 +163,16 @@ export default {
     const compressions = (meta.compression || ['none']).map((c) => (typeof c === 'string' ? c : c.id));
 
     const preTables = (params.tables || params.table || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const known = (list, ...wanted) => wanted.find((x) => list.includes(x));
+    const formatIds = formats.map((f) => f.id);
     const state = {
       db: params.db || ctx.db || '',
       schema: params.schema || ctx.schema || '',
       mode: params.query ? 'query' : preTables.length ? 'tables' : 'database',
       selected: new Set(preTables),
       query: params.query || '',
-      format: formats.some((f) => f.id === params.format) ? params.format : (formats.some((f) => f.id === storage.get('export.format')) ? storage.get('export.format') : formats[0]?.id),
-      compression: compressions.includes(storage.get('export.compression')) ? storage.get('export.compression') : 'none',
+      format: known(formatIds, params.format, storage.get('export.format')) ?? formatIds[0],
+      compression: known(compressions, storage.get('export.compression')) ?? 'none',
       options: {},
       objects: null,
       filter: '',
@@ -156,14 +229,6 @@ export default {
       refresh();
     }
 
-    function segmented(label, items, value, onPick) {
-      return h('div', { class: 'segmented max-w-full flex-wrap', role: 'radiogroup', 'aria-label': label },
-        items.map((it) => h('button', {
-          type: 'button', role: 'radio', 'aria-checked': String(it.id === value),
-          onClick: () => onPick(it.id),
-        }, it.icon ? icon(it.icon) : null, it.label)));
-    }
-
     function drawSource() {
       const dbId = uid('exdb');
       const scId = uid('exsc');
@@ -207,37 +272,7 @@ export default {
         return;
       }
       if (!items.length) { tablesBox.replaceChildren(emptyState({ icon: 'table', title: t('db.noTables') })); return; }
-      const visible = items.filter((x) => !state.filter || x.name.toLowerCase().includes(state.filter));
-      const list = h('ul', { class: 'max-h-80 divide-y divide-border overflow-auto', role: 'list' },
-        visible.map((x) => {
-          const id = uid('ext');
-          return h('li', {},
-            h('label', { for: id, class: 'flex min-h-10 cursor-pointer items-center gap-3 px-3 py-1.5 text-[13px] hover:bg-surface-2' },
-              h('input', {
-                id, type: 'checkbox', class: 'checkbox', checked: state.selected.has(x.name),
-                onChange: (e) => { if (e.target.checked) state.selected.add(x.name); else state.selected.delete(x.name); updateCount(); refresh(); },
-              }),
-              icon(x.type === 'view' ? 'eye' : 'table', 'text-muted'),
-              h('span', { class: 'min-w-0 flex-1 truncate', dir: 'auto' }, x.name),
-              x.type === 'view' ? h('span', { class: 'badge' }, t('db.view')) : null,
-              h('span', { class: 'shrink-0 text-xs text-muted tabular-nums' }, x.rows === null || x.rows === undefined ? '' : plural('export.rows', Number(x.rows)))));
-        }));
-      if (!visible.length) list.replaceChildren(h('li', { class: 'px-3 py-4 text-center text-[13px] text-muted' }, t('sidebar.noMatches')));
-      const count = h('span', { class: 'me-auto text-[12.5px] text-muted', 'aria-live': 'polite' });
-      const updateCount = () => { count.textContent = t('export.selectedOf', { n: fmtNumber(state.selected.size), total: fmtNumber(items.length) }); };
-      updateCount();
-      const search = h('input', {
-        type: 'search', class: 'input input-sm w-full sm:w-56', placeholder: t('db.filter'), 'aria-label': t('db.filter'), value: state.filter,
-        onInput: debounce(() => { state.filter = search.value.trim().toLowerCase(); drawTables(); tablesBox.querySelector('input[type=search]')?.focus(); }, 120),
-      });
-      const setAll = (on) => { visible.forEach((x) => (on ? state.selected.add(x.name) : state.selected.delete(x.name))); drawTables(); refresh(); };
-      tablesBox.replaceChildren(h('div', { class: 'card overflow-hidden' },
-        h('div', { class: 'flex flex-wrap items-center gap-2 border-b border-border bg-surface-2/40 px-3 py-2' },
-          count,
-          h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => setAll(true) }, t('export.selectAll')),
-          h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => setAll(false) }, t('export.selectNone')),
-          search),
-        list));
+      tablesBox.replaceChildren(createTableChecklist({ items, state, onChange: refresh }));
     }
 
     /* -------------------------------------------------------------- format + options */
@@ -260,22 +295,7 @@ export default {
 
     function drawOptions() {
       const f = fmt();
-      const fields = (f?.options || []).map((o) => {
-        const id = uid('exo');
-        const val = state.options[o.name];
-        const set = (v) => { state.options[o.name] = v; saveOptions(); refresh(); };
-        if (o.type === 'bool') {
-          return h('label', { for: id, class: 'flex min-h-9 items-center gap-2 text-[13px]' },
-            h('input', { id, type: 'checkbox', class: 'checkbox', checked: !!val, onChange: (e) => set(e.target.checked) }), optLabel(f.id, o));
-        }
-        if (o.type === 'select') {
-          return h('div', {}, h('label', { class: 'label', for: id }, optLabel(f.id, o)),
-            h('select', { id, class: 'select', onChange: (e) => set(e.target.value) },
-              (o.choices || []).map((c) => h('option', { value: c.value, selected: c.value === val }, o.name === 'delimiter' && DELIMITER_LABEL[c.value] ? t(DELIMITER_LABEL[c.value]) : c.label))));
-        }
-        return h('div', {}, h('label', { class: 'label', for: id }, optLabel(f.id, o)),
-          h('input', { id, class: 'input font-mono', dir: 'ltr', spellcheck: 'false', value: val ?? '', onInput: (e) => set(e.target.value) }));
-      });
+      const fields = (f?.options || []).map((o) => optionField(f.id, o, state.options[o.name], (v) => { state.options[o.name] = v; saveOptions(); refresh(); }));
       setChildren(optionsBox, fields.length ? fields : h('p', { class: 'text-[13px] text-muted' }, t('export.noOptions')));
       const reset = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => { storage.remove(`export.opts.${state.format}`); loadOptions(); drawOptions(); refresh(); } }, icon('refresh'), t('export.resetOptions'));
       optionsBox.appendChild(h('div', { class: 'sm:col-span-2' }, reset));
@@ -295,36 +315,44 @@ export default {
       exportBtn,
       h('div', { class: 'flex min-w-0 flex-1 items-center gap-2 text-muted' }, icon('file-down', 'shrink-0'), h('span', { class: 'sr-only' }, t('export.filename')), fileLabel));
 
+    /** Why nothing can be exported yet, or null. */
+    function missing() {
+      if (!fmt()) return t('export.noFormat');
+      if (state.mode === 'query') return state.query.trim() ? null : t('export.needQuery');
+      if (!state.db) return t('export.chooseDbHint');
+      return state.objects && !chosenTables().length ? t('export.needTables') : null;
+    }
+
     function refresh() {
       const f = fmt();
       const tables = chosenTables();
       const single = state.mode === 'query' ? 'query' : tables.length === 1 ? tables[0] : null;
       fileLabel.textContent = f ? fileName(state.db, single, f.extension, state.compression) : '';
       fileLabel.title = fileLabel.textContent;
-      let reason = null;
-      if (!f) reason = t('export.noFormat');
-      else if (state.mode === 'query' && !state.query.trim()) reason = t('export.needQuery');
-      else if (state.mode !== 'query' && !state.db) reason = t('export.chooseDbHint');
-      else if (state.mode !== 'query' && state.objects && !tables.length) reason = t('export.needTables');
+      const reason = missing();
       exportBtn.disabled = !!reason || (state.mode !== 'query' && !state.objects);
       exportBtn.title = reason || '';
       const multiCsv = f?.id === 'csv' && state.mode !== 'query' && tables.length > 1;
       setChildren(warnBox, multiCsv && !state.options.multi ? callout('info', t('export.csvMulti')) : null);
     }
 
+    /** Errors after the download started would only truncate the file: validate the query first. */
+    async function isQueryValid() {
+      exportBtn.disabled = true;
+      try {
+        await api('sql.explain', { conn, db: state.db || undefined, schema: state.schema || undefined, sql: state.query });
+      } catch (e) {
+        if (e.code === 'db_error' || e.code === 'bad_request') { toastError(e, t('export.failed')); return false; }
+      } finally {
+        refresh();
+      }
+      return true;
+    }
+
     async function submit() {
       const f = fmt();
       if (!f || exportBtn.disabled) return;
-      if (state.mode === 'query' && caps.explain !== false) {
-        // errors after the download started would only truncate the file: validate the query first
-        exportBtn.disabled = true;
-        try {
-          await api('sql.explain', { conn, db: state.db || undefined, schema: state.schema || undefined, sql: state.query });
-        } catch (e) {
-          if (e.code === 'db_error' || e.code === 'bad_request') { toastError(e, t('export.failed')); refresh(); return; }
-        }
-        refresh();
-      }
+      if (state.mode === 'query' && caps.explain !== false && !(await isQueryValid())) return;
       saveOptions();
       const options = { ...state.options, compression: state.compression };
       let tables = chosenTables();

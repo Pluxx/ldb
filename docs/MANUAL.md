@@ -617,7 +617,7 @@ On macOS, use Cmd instead of Ctrl.
 | Ctrl+/ | Toggle comment on the current line or selection |
 | Ctrl+Space | Show autocomplete suggestions (Ctrl, also on macOS) |
 | Up / Down, Enter or Tab, Esc | Choose, accept and dismiss a suggestion |
-| Tab / Shift+Tab | Indent / outdent |
+| Tab / Shift+Tab | Complete the word before the cursor, otherwise indent / outdent |
 | Esc, then Tab | Leave the editor (keyboard focus) |
 | Ctrl+Shift+S | Save the query as a saved query |
 
@@ -858,7 +858,11 @@ query preselected.
 ### 7.3 Autocomplete, format and comments
 
 Autocomplete suggests tables, columns, functions and keywords of the selected database and
-engine. It opens as you type; Ctrl+Space opens it on demand. **Format** (Ctrl+Shift+F) re-indents
+engine, depending on the position: tables after `FROM` or `JOIN`, columns of the tables in use (also
+through aliases) elsewhere. It opens as you type; Ctrl+Space opens it on demand. Tab accepts the
+highlighted suggestion, also when the list was closed. Enter accepts too, except where the text may
+already be complete (a finished word, a new alias); there it stays a line break until you choose with
+Up / Down. **Format** (Ctrl+Shift+F) re-indents
 the SQL. Ctrl+/ toggles comments.
 
 ### 7.4 Transaction modes

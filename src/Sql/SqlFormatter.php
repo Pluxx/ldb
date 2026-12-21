@@ -77,7 +77,7 @@ final class SqlFormatter
         $level = 0;            // indentation from sub-queries
         $parens = [];          // stack: true = sub-query parenthesis
         $clause = '';          // current clause keyword at this level
-        $prev = null;          // previous significant token: [type, text]
+        $prev = null;          // previous token: [type, text, opens an argument list (function / plain name)]
         $prevKeyword = '';
         $betweenPending = false;
         $pending = null;       // indentation string for a pending line break
@@ -95,25 +95,16 @@ final class SqlFormatter
             }
             $inSub = $parens === [] || end($parens) === true;
             $pad = str_repeat($this->indent, $level);
-            $prevText = $prev === null ? null : $prev[1];
 
             // Line breaks before clauses / conditions
             if ($isKeyword && $inSub && isset($clauses[$upper])) {
                 $isJoinPart = $upper === 'JOIN' || in_array($upper, self::JOIN_MODIFIERS, true);
                 $continuesJoin = $isJoinPart && in_array($prevKeyword, self::JOIN_MODIFIERS, true);
-                $skip = $continuesJoin
-                    || ($upper === 'SET' && $clause !== 'UPDATE')
-                    || ($upper === 'ON' && $clause !== 'JOIN')
-                    || ($upper === 'SELECT' && in_array($prevKeyword, ['UNION', 'ALL', 'EXCEPT', 'INTERSECT', 'DISTINCT'], true))
-                    || ($upper === 'SELECT' && $prevKeyword === 'INSERT')
-                    || ($upper === 'UPDATE' && in_array($prevKeyword, ['ON', 'KEY', 'FOR'], true))
-                    || ($upper === 'DELETE' && $prevKeyword === 'ON')
-                    || ($upper === 'FROM' && $prevKeyword === 'DELETE')
-                    || ($upper === 'ORDER' && $prevKeyword === 'BY');
+                $skip = $continuesJoin || self::continuesClause($upper, $clause, $prevKeyword);
                 if (!$skip && $out !== '') {
                     $pending = $upper === 'ON' ? $pad . $this->indent : $pad;
                 }
-                if (!$continuesJoin && $upper !== 'ON' && !$skip) {
+                if ($upper !== 'ON' && !$skip) {
                     $clause = $isJoinPart ? 'JOIN' : $upper;
                 }
             } elseif ($isKeyword && ($upper === 'AND' || $upper === 'OR') && $inSub
@@ -134,22 +125,9 @@ final class SqlFormatter
                 $pending = $pad;
             }
 
-            // Spacing
-            $space = $out !== '';
-            if (in_array($text, [',', ';', ')', '.', '::'], true) && $type !== self::T_STRING) {
-                $space = false;
-            }
-            if ($prevText === '(' || $prevText === '.' || $prevText === '::') {
-                $space = false;
-            }
-            if ($text === '(' && $prev !== null
-                && (($prev[0] === self::T_WORD && !isset($keywords[strtoupper($prev[1])])) || $prev[2])) {
-                $space = false;
-            }
-
             if ($pending !== null && $out !== '') {
                 $out = rtrim($out, ' ') . "\n" . $pending;
-            } elseif ($space) {
+            } elseif ($out !== '' && self::needsSpace($prev, $type, $text)) {
                 $out .= ' ';
             }
             $pending = null;
@@ -185,10 +163,47 @@ final class SqlFormatter
             } elseif ($type !== self::T_COMMENT_BLOCK && $type !== self::T_COMMENT_LINE) {
                 $prevKeyword = '';
             }
-            $prev = [$type, $text, $isFunction];
+            $prev = [$type, $text, $isFunction || ($type === self::T_WORD && !$isKeyword)];
         }
 
         return rtrim($out);
+    }
+
+    /** A clause keyword that belongs to the clause before it, e.g. DELETE FROM or UNION SELECT. */
+    private static function continuesClause(string $keyword, string $clause, string $prevKeyword): bool
+    {
+        switch ($keyword) {
+            case 'SET':
+                return $clause !== 'UPDATE';
+            case 'ON':
+                return $clause !== 'JOIN';
+            case 'SELECT':
+                return in_array($prevKeyword, ['UNION', 'ALL', 'EXCEPT', 'INTERSECT', 'DISTINCT', 'INSERT'], true);
+            case 'UPDATE':
+                return in_array($prevKeyword, ['ON', 'KEY', 'FOR'], true);
+            case 'DELETE':
+                return $prevKeyword === 'ON';
+            case 'FROM':
+                return $prevKeyword === 'DELETE';
+            case 'ORDER':
+                return $prevKeyword === 'BY';
+        }
+        return false;
+    }
+
+    /**
+     * Whether a token is separated from the one before it on the same line.
+     * @param array{0:int,1:string,2:bool}|null $prev [type, text, opens an argument list]
+     */
+    private static function needsSpace(?array $prev, int $type, string $text): bool
+    {
+        if ($type !== self::T_STRING && in_array($text, [',', ';', ')', '.', '::'], true)) {
+            return false;
+        }
+        if ($prev === null) {
+            return true;
+        }
+        return !in_array($prev[1], ['(', '.', '::'], true) && !($text === '(' && $prev[2]);
     }
 
     /** @param array<int,array{0:int,1:string}> $tokens */

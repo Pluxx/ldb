@@ -71,18 +71,7 @@ final class ScriptRunner
                 }
                 $start = microtime(true);
                 try {
-                    if ($readOnly) {
-                        // Re-assert the session mode before every statement (defence in depth).
-                        $db->setReadOnly(true);
-                    }
-                    $result = $db->query($statement, $limit);
-                    $result['sql'] = $statement;
-                    $result['time_ms'] = self::elapsedMs($start);
-                    $result += ['error' => null, 'editable' => null];
-                    if ($onResult !== null) {
-                        $result = $onResult($result, $statement);
-                    }
-                    $results[] = $result;
+                    $results[] = $this->execute($statement, $limit, $readOnly, $onResult);
                 } catch (\PDOException | ApiException $e) {
                     $isCancel = $this->isCancellation($e);
                     $results[] = [
@@ -133,6 +122,21 @@ final class ScriptRunner
             'cancelled' => $cancelled,
             'warnings' => $warnings,
         ];
+    }
+
+    /** QueryResult of a successful statement; throws on failure. */
+    private function execute(string $statement, int $limit, bool $readOnly, ?callable $onResult): array
+    {
+        $start = microtime(true);
+        if ($readOnly) {
+            // Re-assert the session mode before every statement (defence in depth).
+            $this->db->setReadOnly(true);
+        }
+        $result = $this->db->query($statement, $limit);
+        $result['sql'] = $statement;
+        $result['time_ms'] = self::elapsedMs($start);
+        $result += ['error' => null, 'editable' => null];
+        return $onResult !== null ? $onResult($result, $statement) : $result;
     }
 
     /** Whether one of the first $executed statements committed the transaction implicitly. */

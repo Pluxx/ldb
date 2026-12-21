@@ -12,10 +12,10 @@
 export const SAVED_KEY = 'sql.saved';
 export const LEGACY_SNIPPETS_KEY = 'sql.snippets';
 export const MAX_SAVED = 500;
-export const MAX_NAME = 120;
-export const MAX_SQL_CHARS = 200_000;
+const MAX_NAME = 120;
+const MAX_SQL_CHARS = 200_000;
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
-export const EXPORT_FORMAT = 'ldb.savedQueries';
+const EXPORT_FORMAT = 'ldb.savedQueries';
 
 /** Persistent unique id (not the per-page counter of ui/dom.js uid). */
 export function newId() {
@@ -64,7 +64,7 @@ export function uniqueName(name, taken) {
 }
 
 /** Normalise a stored list; drops invalid entries and duplicate ids; caps at MAX_SAVED. */
-export function normalizeList(raw) {
+function normalizeList(raw) {
   if (!Array.isArray(raw)) return [];
   const seen = new Set();
   const out = [];

@@ -32,18 +32,20 @@ use PDOStatement;
  *  - executeRaw(string $sql): PDOStatement      used by query() (MySQL: PS fallback)
  *  - beforeQuery()/afterQuery()                 e.g. MySQL unbuffered mode
  *  - lastInsertIdFor(string $table): ?string
- *  - renderDefaultClause(array $col): string    " DEFAULT …" for a ColumnDefinition
  *
  * Extra public API (not in DriverInterface, used by controllers):
- *  - fkValues(string $table, string $column, ?string $term): [{value,label}] (max 100)
  *  - completionWords(): {keywords:[string], functions:[string]}
  *  - applyRowChanges(string $table, array $changes, bool $preview): batched insert/update/delete
  *    in one transaction (table.applyChanges)
  *  - renderDisplaySql(string $sql, array $params): SQL with quoted literals, display only
+ *
+ * Bigger jobs live in collaborators that get the driver passed in: the engines' catalogs and
+ * TableDdl classes, BrowseFilter, RowChangeBatch, … The query, quoting and dialect helpers they
+ * need (fetchAll(), assertWord(), castToText(), …) are public for them, not for controllers.
  */
 abstract class AbstractPdoDriver implements DriverInterface
 {
-    /** Escape character used in LIKE patterns built by browse()/fkValues(). */
+    /** Escape character used in the LIKE patterns of browse(). */
     protected const LIKE_ESCAPE = '!';
 
     /** Largest integer that survives a JSON round-trip through JavaScript. */
@@ -58,7 +60,7 @@ abstract class AbstractPdoDriver implements DriverInterface
     protected ?string $schema = null;
     /** Session read-only mode (see setReadOnly()). */
     protected bool $readOnly = false;
-    /** @var array<string,array> per-instance TableInfo cache for browse/fkValues/query */
+    /** @var array<string,array> per-instance TableInfo cache for browse/query */
     protected array $tableInfoCache = [];
 
     // ------------------------------------------------------------------ connection
@@ -254,7 +256,7 @@ abstract class AbstractPdoDriver implements DriverInterface
     }
 
     /** Validate a bare SQL word (collation, engine, charset names) that cannot be quoted. */
-    protected function assertWord(string $word, string $what = 'name'): string
+    public function assertWord(string $word, string $what = 'name'): string
     {
         if (!preg_match('/^[A-Za-z0-9_$]+$/', $word)) {
             throw new ApiException('Invalid ' . $what . ': ' . $word, 'bad_request', 400);
@@ -262,10 +264,20 @@ abstract class AbstractPdoDriver implements DriverInterface
         return $word;
     }
 
+    /** Quoted, comma separated column list. */
+    public function columnList(array $cols): string
+    {
+        $out = [];
+        foreach ($cols as $c) {
+            $out[] = $this->quoteIdentifier((string) $c);
+        }
+        return implode(', ', $out);
+    }
+
     // ------------------------------------------------------------------ small helpers
 
     /** Prepare + execute with bound values. */
-    protected function run(string $sql, array $params = []): PDOStatement
+    public function run(string $sql, array $params = []): PDOStatement
     {
         $stmt = $this->pdo()->prepare($sql);
         $i = 1;
@@ -293,12 +305,12 @@ abstract class AbstractPdoDriver implements DriverInterface
         }
     }
 
-    protected function fetchAll(string $sql, array $params = []): array
+    public function fetchAll(string $sql, array $params = []): array
     {
         return $this->run($sql, $params)->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    protected function fetchOne(string $sql, array $params = []): ?array
+    public function fetchOne(string $sql, array $params = []): ?array
     {
         $stmt = $this->run($sql, $params);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -307,7 +319,7 @@ abstract class AbstractPdoDriver implements DriverInterface
     }
 
     /** @return mixed|null first column of first row */
-    protected function fetchValue(string $sql, array $params = [])
+    public function fetchValue(string $sql, array $params = [])
     {
         $stmt = $this->run($sql, $params);
         $v = $stmt->fetchColumn();
@@ -325,7 +337,7 @@ abstract class AbstractPdoDriver implements DriverInterface
      * indexUsage() result shape.
      * @param array<int,array{table:string,index:string,scans:int}> $rows
      */
-    protected static function indexUsageResult(
+    public static function indexUsageResult(
         bool $available,
         ?string $reason,
         ?string $source = null,
@@ -344,34 +356,34 @@ abstract class AbstractPdoDriver implements DriverInterface
     }
 
     /** ISO 8601 UTC timestamp `$seconds` ago (start of a counting window given as an uptime). */
-    protected static function isoSecondsAgo(int $seconds): string
+    public static function isoSecondsAgo(int $seconds): string
     {
         return gmdate('Y-m-d\\TH:i:s\\Z', time() - max(0, $seconds));
     }
 
-    protected function exec(string $sql): int
+    public function exec(string $sql): int
     {
         return (int) $this->pdo()->exec($sql);
     }
 
-    protected function unsupported(string $feature): ApiException
+    public function unsupported(string $feature): ApiException
     {
         return new ApiException($feature . ' is not supported by the ' . static::label() . ' driver', 'unsupported', 400);
     }
 
     /** 'unsupported' error for a feature this server version does not have yet. */
-    protected function needsVersion(string $feature, string $since): ApiException
+    public function needsVersion(string $feature, string $since): ApiException
     {
         return new ApiException($feature . ' needs ' . $since . ' or later (server version ' . $this->serverVersion() . ')', 'unsupported', 400);
     }
 
-    protected function notFound(string $what): ApiException
+    public function notFound(string $what): ApiException
     {
         return new ApiException($what . ' not found', 'not_found', 404);
     }
 
     /** TableInfo cached for the lifetime of this driver instance (one HTTP request). */
-    protected function cachedTableInfo(string $table): array
+    public function cachedTableInfo(string $table): array
     {
         $key = ($this->database ?? '') . "\0" . ($this->schema ?? '') . "\0" . $table;
         if (!isset($this->tableInfoCache[$key])) {
@@ -380,18 +392,35 @@ abstract class AbstractPdoDriver implements DriverInterface
         return $this->tableInfoCache[$key];
     }
 
-    protected function forgetTableInfo(): void
+    public function forgetTableInfo(): void
     {
         $this->tableInfoCache = [];
     }
 
     /** Parse "varchar(255)" → ['varchar', '255'] ; "decimal(10,2) unsigned" → ['decimal','10,2']. */
-    protected static function splitType(string $fullType): array
+    public static function splitType(string $fullType): array
     {
         if (preg_match('/^\s*([^(]+?)\s*\((.*)\)/s', $fullType, $m)) {
             return [trim($m[1]), trim($m[2])];
         }
         return [trim(preg_replace('/\s+(unsigned|zerofill|signed)\b.*$/i', '', $fullType)), null];
+    }
+
+    /** Primary key columns of a TableInfo. @return string[] */
+    public static function primaryKeyOf(array $info): array
+    {
+        foreach ($info['indexes'] ?? [] as $ix) {
+            if (!empty($ix['primary']) && !empty($ix['columns'])) {
+                return $ix['columns'];
+            }
+        }
+        $columns = [];
+        foreach ($info['columns'] as $c) {
+            if (!empty($c['primary'])) {
+                $columns[] = $c['name'];
+            }
+        }
+        return $columns;
     }
 
     // ------------------------------------------------------------------ type helpers
@@ -402,7 +431,7 @@ abstract class AbstractPdoDriver implements DriverInterface
             && !preg_match('/binary|blob|bytea/i', $type);
     }
 
-    protected function isNumericType(string $type): bool
+    public function isNumericType(string $type): bool
     {
         return (bool) preg_match('/int|dec|numeric|float|double|real|money|serial|bit/i', $type);
     }
@@ -411,7 +440,7 @@ abstract class AbstractPdoDriver implements DriverInterface
      * Expression used by the global browse search for a non-text column, or null to skip it.
      * Default: skip. (Drivers may return e.g. "CAST(col AS CHAR)".)
      */
-    protected function castToText(string $quotedColumn, array $col): ?string
+    public function castToText(string $quotedColumn, array $col): ?string
     {
         return null;
     }
@@ -432,7 +461,7 @@ abstract class AbstractPdoDriver implements DriverInterface
         return 'SELECT * FROM ' . $quotedTable . $where . $orderBy . $this->limitClause($limit, $offset);
     }
 
-    protected function likeOperator(): string
+    public function likeOperator(): string
     {
         return 'LIKE';
     }
@@ -443,7 +472,7 @@ abstract class AbstractPdoDriver implements DriverInterface
         return [self::LIKE_ESCAPE, '%', '_'];
     }
 
-    protected function escapeLike(string $value): string
+    public function escapeLike(string $value): string
     {
         $map = [];
         foreach ($this->likeSpecialChars() as $c) {
@@ -452,7 +481,7 @@ abstract class AbstractPdoDriver implements DriverInterface
         return strtr($value, $map);
     }
 
-    protected function likeEscapeClause(): string
+    public function likeEscapeClause(): string
     {
         return " ESCAPE '" . self::LIKE_ESCAPE . "'";
     }
@@ -467,119 +496,83 @@ abstract class AbstractPdoDriver implements DriverInterface
     {
         $start = microtime(true);
         $info = $this->cachedTableInfo($table);
-        $colsByName = [];
-        foreach ($info['columns'] as $c) {
-            $colsByName[$c['name']] = $c;
-        }
-        $qt = $this->quoteTable($table);
+        $columns = array_column($info['columns'], null, 'name');
 
-        $perPage = (int) ($opts['per_page'] ?? 50);
-        $perPage = max(1, min($perPage, (int) ($opts['max_per_page'] ?? 10000)));
-        $page = max(1, (int) ($opts['page'] ?? 1));
-        $offset = ($page - 1) * $perPage;
-
-        // WHERE
-        $conds = [];
-        $params = [];
-        foreach ((array) ($opts['filters'] ?? []) as $f) {
-            if (!is_array($f) || !isset($f['column'])) {
-                continue;
-            }
-            $col = (string) $f['column'];
-            if (!isset($colsByName[$col])) {
-                throw new ApiException('Unknown column in filter: ' . $col, 'bad_request', 400);
-            }
-            $conds[] = $this->filterCondition($this->quoteIdentifier($col), strtoupper(trim((string) ($f['op'] ?? '='))), $f['value'] ?? null, $params, $colsByName[$col]);
-        }
+        $filter = new BrowseFilter($this, $columns);
+        $filter->addFilters((array) ($opts['filters'] ?? []));
         $search = isset($opts['search']) ? trim((string) $opts['search']) : '';
         if ($search !== '') {
-            $or = [];
-            $like = $this->likeOperator();
-            $pattern = '%' . $this->escapeLike($search) . '%';
-            foreach ($info['columns'] as $c) {
-                $qc = $this->quoteIdentifier($c['name']);
-                if ($this->isTextType((string) ($c['full_type'] ?? $c['type']))) {
-                    $or[] = $qc . ' ' . $like . ' ?' . $this->likeEscapeClause();
-                    $params[] = $pattern;
-                } elseif (is_numeric($search) && $this->isNumericType((string) $c['type'])) {
-                    $or[] = $qc . ' = ?';
-                    $params[] = $search;
-                } else {
-                    $expr = $this->castToText($qc, $c);
-                    if ($expr !== null) {
-                        $or[] = $expr . ' ' . $like . ' ?' . $this->likeEscapeClause();
-                        $params[] = $pattern;
-                    }
-                }
-            }
-            $conds[] = $or ? '(' . implode(' OR ', $or) . ')' : '1 = 0';
+            $filter->addSearch($search);
         }
-        $where = $conds ? ' WHERE ' . implode(' AND ', $conds) : '';
+        $where = $filter->where();
+        $params = $filter->params();
 
-        // ORDER BY
-        $orders = [];
-        foreach ((array) ($opts['order'] ?? []) as $o) {
-            if (!is_array($o) || !isset($o['column']) || !isset($colsByName[(string) $o['column']])) {
-                continue;
-            }
-            $dir = strtoupper((string) ($o['dir'] ?? 'ASC')) === 'DESC' ? 'DESC' : 'ASC';
-            $orders[] = $this->quoteIdentifier((string) $o['column']) . ' ' . $dir;
-        }
-        $orderBy = $orders ? ' ORDER BY ' . implode(', ', $orders) : '';
-
-        $sql = $this->buildPagedSelect($qt, $where, $orderBy, $perPage, $offset, $info);
-        $stmt = $this->run($sql, $params);
-        $types = [];
-        foreach ($info['columns'] as $c) {
-            $types[] = (string) $c['type'];
-        }
-        $rows = [];
-        while (($r = $stmt->fetch(PDO::FETCH_NUM)) !== false) {
-            foreach ($r as $i => $v) {
-                $r[$i] = $this->normalizeValue($v, $types[$i] ?? null);
-            }
-            $rows[] = $r;
-        }
-        $stmt->closeCursor();
+        $perPage = max(1, min((int) ($opts['per_page'] ?? 50), (int) ($opts['max_per_page'] ?? 10000)));
+        $page = max(1, (int) ($opts['page'] ?? 1));
+        $orderBy = $this->browseOrderBy((array) ($opts['order'] ?? []), $columns);
+        $sql = $this->buildPagedSelect($this->quoteTable($table), $where, $orderBy, $perPage, ($page - 1) * $perPage, $info);
+        $rows = $this->browseRows($sql, $params, array_column($info['columns'], 'type'));
         // Stopped by sql.cancel while the page query ran (it may still have "succeeded"):
         // do not start the COUNT(*).
         if (isset($opts['is_cancelled']) && is_callable($opts['is_cancelled']) && ($opts['is_cancelled'])()) {
             throw new ApiException('Query cancelled', 'cancelled', 409);
         }
 
-        // total
-        $total = null;
-        $estimated = false;
-        if ($where === '') {
-            $est = $this->estimateBrowseTotal($table);
-            if ($est !== null) {
-                $total = $est;
-                $estimated = true;
-            }
-        }
-        if ($total === null) {
-            $total = (int) $this->fetchValue('SELECT COUNT(*) FROM ' . $qt . $where, $params);
-        }
+        $estimate = $where === '' ? $this->estimateBrowseTotal($table) : null;
+        $total = $estimate ?? (int) $this->fetchValue('SELECT COUNT(*) FROM ' . $this->quoteTable($table) . $where, $params);
 
-        // columns
+        $pk = self::primaryKeyOf($info);
+        $result = [
+            'columns' => $this->browseColumns($info, $pk),
+            'rows' => $rows,
+            'total' => $total,
+            'primary_key' => $pk,
+            'editable' => $pk !== [] && ($info['type'] ?? 'table') === 'table',
+            'sql' => $this->interpolateForDisplay($sql, $params),
+            'time_ms' => round((microtime(true) - $start) * 1000, 2),
+        ];
+        if ($estimate !== null) {
+            $result['total_estimated'] = true;
+        }
+        return $result;
+    }
+
+    /** " ORDER BY …" or ''; unknown columns are ignored. @param array<string,array> $columns by name */
+    private function browseOrderBy(array $order, array $columns): string
+    {
+        $terms = [];
+        foreach ($order as $o) {
+            if (!is_array($o) || !isset($o['column']) || !isset($columns[(string) $o['column']])) {
+                continue;
+            }
+            $dir = strtoupper((string) ($o['dir'] ?? 'ASC')) === 'DESC' ? 'DESC' : 'ASC';
+            $terms[] = $this->quoteIdentifier((string) $o['column']) . ' ' . $dir;
+        }
+        return $terms ? ' ORDER BY ' . implode(', ', $terms) : '';
+    }
+
+    /** @param string[] $types column types in SELECT * order */
+    private function browseRows(string $sql, array $params, array $types): array
+    {
+        $stmt = $this->run($sql, $params);
+        $rows = [];
+        while (($r = $stmt->fetch(PDO::FETCH_NUM)) !== false) {
+            foreach ($r as $i => $v) {
+                $r[$i] = $this->normalizeValue($v, isset($types[$i]) ? (string) $types[$i] : null);
+            }
+            $rows[] = $r;
+        }
+        $stmt->closeCursor();
+        return $rows;
+    }
+
+    /** Column list of a BrowseResult; `fk` is set for single-column foreign keys. */
+    private function browseColumns(array $info, array $pk): array
+    {
         $fkMap = [];
         foreach ($info['foreign_keys'] as $fk) {
             if (count($fk['columns']) === 1) {
                 $fkMap[$fk['columns'][0]] = ['table' => $fk['ref_table'], 'column' => $fk['ref_columns'][0] ?? null];
-            }
-        }
-        $pk = [];
-        foreach ($info['indexes'] as $ix) {
-            if (!empty($ix['primary'])) {
-                $pk = $ix['columns'];
-                break;
-            }
-        }
-        if (!$pk) {
-            foreach ($info['columns'] as $c) {
-                if (!empty($c['primary'])) {
-                    $pk[] = $c['name'];
-                }
             }
         }
         $columns = [];
@@ -592,110 +585,7 @@ abstract class AbstractPdoDriver implements DriverInterface
                 'fk' => $fkMap[$c['name']] ?? null,
             ];
         }
-
-        $result = [
-            'columns' => $columns,
-            'rows' => $rows,
-            'total' => $total,
-            'primary_key' => $pk,
-            'editable' => $pk !== [] && ($info['type'] ?? 'table') === 'table',
-            'sql' => $this->interpolateForDisplay($sql, $params),
-            'time_ms' => round((microtime(true) - $start) * 1000, 2),
-        ];
-        if ($estimated) {
-            $result['total_estimated'] = true;
-        }
-        return $result;
-    }
-
-    /**
-     * SQL fragment for one filter; appends bound values to $params.
-     * Supported ops: = != < > <= >= LIKE NOT LIKE IN NOT IN IS NULL IS NOT NULL BETWEEN contains starts ends
-     */
-    protected function filterCondition(string $qc, string $op, $value, array &$params, array $col): string
-    {
-        $op = preg_replace('/\s+/', ' ', $op);
-        switch ($op) {
-            case '=':
-            case '!=':
-            case '<>':
-            case '<':
-            case '>':
-            case '<=':
-            case '>=':
-                if ($value === null) {
-                    return $qc . ($op === '=' ? ' IS NULL' : ($op === '!=' || $op === '<>' ? ' IS NOT NULL' : ' IS NULL'));
-                }
-                $params[] = $this->scalarValue($value);
-                return $qc . ' ' . ($op === '<>' ? '!=' : $op) . ' ?';
-            case 'LIKE':
-            case 'NOT LIKE':
-                $params[] = (string) $this->scalarValue($value);
-                return $qc . ' ' . ($op === 'LIKE' ? $this->likeOperator() : 'NOT ' . $this->likeOperator()) . ' ?';
-            case 'CONTAINS':
-            case 'STARTS':
-            case 'ENDS':
-                $v = $this->escapeLike((string) $this->scalarValue($value));
-                $params[] = ($op === 'STARTS' ? '' : '%') . $v . ($op === 'ENDS' ? '' : '%');
-                $expr = $this->isTextType((string) ($col['full_type'] ?? $col['type'])) ? $qc : ($this->castToText($qc, $col) ?? $qc);
-                return $expr . ' ' . $this->likeOperator() . ' ?' . $this->likeEscapeClause();
-            case 'IN':
-            case 'NOT IN':
-                $list = $this->listValue($value);
-                if (!$list) {
-                    return $op === 'IN' ? '1 = 0' : '1 = 1';
-                }
-                foreach ($list as $v) {
-                    $params[] = $v;
-                }
-                return $qc . ' ' . $op . ' (' . implode(', ', array_fill(0, count($list), '?')) . ')';
-            case 'IS NULL':
-                return $qc . ' IS NULL';
-            case 'IS NOT NULL':
-                return $qc . ' IS NOT NULL';
-            case 'BETWEEN':
-                $list = $this->listValue($value);
-                if (count($list) !== 2) {
-                    throw new ApiException('BETWEEN needs exactly two values', 'bad_request', 400);
-                }
-                $params[] = $list[0];
-                $params[] = $list[1];
-                return $qc . ' BETWEEN ? AND ?';
-        }
-        throw new ApiException('Unsupported filter operator: ' . $op, 'bad_request', 400);
-    }
-
-    /** @return string|int|float|null */
-    private function scalarValue($value)
-    {
-        if (is_array($value) || is_object($value)) {
-            throw new ApiException('Filter value must be a scalar', 'bad_request', 400);
-        }
-        if (is_bool($value)) {
-            return $value ? 1 : 0;
-        }
-        return $value;
-    }
-
-    /** Array value, or a string split on commas ("a,b") / " AND " for BETWEEN. */
-    private function listValue($value): array
-    {
-        if (is_array($value)) {
-            $out = [];
-            foreach ($value as $v) {
-                $out[] = $this->scalarValue($v);
-            }
-            return array_values($out);
-        }
-        if ($value === null || $value === '') {
-            return [];
-        }
-        $s = (string) $value;
-        $parts = preg_split('/\s+AND\s+/i', $s);
-        if (count($parts) !== 2) {
-            $parts = explode(',', $s);
-        }
-        return array_map('trim', $parts);
+        return $columns;
     }
 
     /** Human-readable SQL with ?-placeholders replaced by quoted literals (display only, never executed). */
@@ -754,7 +644,7 @@ abstract class AbstractPdoDriver implements DriverInterface
      * Plain INSERT for one row (drivers whose insertRow() adds RETURNING / identity handling
      * still use this for display SQL). @return array{0:string,1:array} SQL with ? + params
      */
-    protected function buildInsertSql(string $table, array $values): array
+    public function buildInsertSql(string $table, array $values): array
     {
         $qt = $this->quoteTable($table);
         if (!$values) {
@@ -770,7 +660,7 @@ abstract class AbstractPdoDriver implements DriverInterface
     }
 
     /** Single-row UPDATE by key. @return array{0:string,1:array} */
-    protected function buildUpdateSql(string $table, array $key, array $values): array
+    public function buildUpdateSql(string $table, array $key, array $values): array
     {
         $params = [];
         $set = [];
@@ -784,7 +674,7 @@ abstract class AbstractPdoDriver implements DriverInterface
     }
 
     /** Single-row DELETE by key. @return array{0:string,1:array} */
-    protected function buildDeleteSql(string $table, array $key): array
+    public function buildDeleteSql(string $table, array $key): array
     {
         $params = [];
         $sql = 'DELETE FROM ' . $this->quoteTable($table) . $this->keyWhere($key, $params) . $this->singleRowSuffix('DELETE');
@@ -792,7 +682,7 @@ abstract class AbstractPdoDriver implements DriverInterface
     }
 
     /** WHERE clause for a key map (NULL → IS NULL). */
-    protected function keyWhere(array $key, array &$params): string
+    public function keyWhere(array $key, array &$params): string
     {
         if (!$key) {
             throw new ApiException('A row key is required', 'bad_request', 400);
@@ -898,196 +788,8 @@ abstract class AbstractPdoDriver implements DriverInterface
         if (($info['type'] ?? 'table') !== 'table') {
             throw new ApiException('Only base tables can be edited', 'bad_request', 400);
         }
-        $known = [];
-        foreach ($info['columns'] as $c) {
-            $known[(string) $c['name']] = true;
-        }
-        $keySets = $this->rowKeyCandidates($info);
-
-        $plan = [];
-        foreach (array_values($changes) as $i => $ch) {
-            try {
-                $plan[] = $this->planRowChange($table, $ch, $known, $keySets);
-            } catch (ApiException $e) {
-                throw (new ApiException('Change ' . ($i + 1) . ': ' . $e->getMessage(), $e->getErrorCode(), $e->getHttpStatus(), null, $e))
-                    ->withDetails(['index' => $i, 'op' => is_array($ch) ? (string) ($ch['op'] ?? '') : '']);
-            }
-        }
-        $display = [];
-        foreach ($plan as $p) {
-            $display[] = $this->renderDisplaySql($p['sql'], $p['params']);
-        }
-        if ($preview) {
-            return ['sql' => $display, 'affected' => [], 'insert_ids' => [], 'executed' => false];
-        }
-
-        $pdo = $this->pdo();
-        $own = !$pdo->inTransaction();
-        if ($own) {
-            $pdo->beginTransaction();
-        }
-        $affected = [];
-        $ids = [];
-        $i = 0;
-        try {
-            foreach ($plan as $i => $p) {
-                if ($p['op'] === 'insert') {
-                    $r = $this->insertRow($table, $p['values']);
-                    $affected[] = (int) $r['affected'];
-                    $ids[] = $r['insert_id'];
-                    continue;
-                }
-                $n = $this->run($p['sql'], $p['params'])->rowCount();
-                if ($n === 0 && $p['op'] === 'update') {
-                    // Engines report changed (not matched) rows: an UPDATE writing the current
-                    // values reports 0. Tell that apart from a row that is gone.
-                    $wp = [];
-                    $where = $this->keyWhere($p['key'], $wp);
-                    $n = (int) $this->fetchValue('SELECT COUNT(*) FROM ' . $this->quoteTable($table) . $where, $wp);
-                }
-                if ($n === 0) {
-                    throw new ApiException('Row not found (it was changed or deleted in the meantime); nothing was changed', 'stale_row', 409);
-                }
-                if ($n > 1) {
-                    throw new ApiException('Row key matches more than one row; nothing was changed', 'ambiguous_key', 409);
-                }
-                $affected[] = $n;
-                $ids[] = null;
-            }
-            if ($own) {
-                $pdo->commit();
-            }
-        } catch (\Throwable $e) {
-            if ($own && $pdo->inTransaction()) {
-                try {
-                    $pdo->rollBack();
-                } catch (\Throwable $ignored) {
-                    // connection lost: the server rolls back by itself
-                }
-            }
-            $this->forgetTableInfo();
-            $op = $plan[$i]['op'] ?? '';
-            $prefix = 'Change ' . ($i + 1) . ' of ' . count($plan) . ' (' . strtoupper($op) . ') failed, all changes were rolled back: ';
-            if ($e instanceof ApiException) {
-                $wrapped = new ApiException($prefix . $e->getMessage(), $e->getErrorCode(), $e->getHttpStatus(), $display[$i] ?? null, $e);
-            } elseif ($e instanceof \PDOException) {
-                $wrapped = ApiException::dbError($prefix . $e->getMessage(), $display[$i] ?? null, $e);
-            } else {
-                throw $e;
-            }
-            throw $wrapped->withDetails(['index' => $i, 'op' => $op]);
-        }
-        $this->forgetTableInfo();
-        return ['sql' => $display, 'affected' => $affected, 'insert_ids' => $ids, 'executed' => true];
-    }
-
-    /**
-     * Column sets that identify a row: the primary key, then every unique index.
-     * @return array<int,array{columns:string[],primary:bool}>
-     */
-    protected function rowKeyCandidates(array $info): array
-    {
-        $out = [];
-        $pk = [];
-        foreach ($info['indexes'] ?? [] as $ix) {
-            if (!empty($ix['primary'])) {
-                $pk = array_map('strval', (array) $ix['columns']);
-                break;
-            }
-        }
-        if (!$pk) {
-            foreach ($info['columns'] as $c) {
-                if (!empty($c['primary'])) {
-                    $pk[] = (string) $c['name'];
-                }
-            }
-        }
-        if ($pk) {
-            $out[] = ['columns' => $pk, 'primary' => true];
-        }
-        foreach ($info['indexes'] ?? [] as $ix) {
-            if (empty($ix['primary']) && !empty($ix['unique']) && !empty($ix['columns'])) {
-                $out[] = ['columns' => array_map('strval', (array) $ix['columns']), 'primary' => false];
-            }
-        }
-        return $out;
-    }
-
-    /**
-     * Validate one change and build its prepared statement.
-     * @return array{op:string,key:array,values:array,sql:string,params:array}
-     */
-    private function planRowChange(string $table, $ch, array $known, array $keySets): array
-    {
-        if (!is_array($ch)) {
-            throw new ApiException('Each change must be an object', 'bad_request', 400);
-        }
-        $op = strtolower((string) ($ch['op'] ?? ''));
-        if (!in_array($op, ['insert', 'update', 'delete'], true)) {
-            throw new ApiException('Unknown operation: ' . $op, 'bad_request', 400);
-        }
-        $values = [];
-        if ($op !== 'delete') {
-            $raw = $ch['values'] ?? [];
-            if (!is_array($raw) || ($raw !== [] && array_keys($raw) === range(0, count($raw) - 1))) {
-                throw new ApiException('values must be an object', 'bad_request', 400);
-            }
-            $values = $this->checkedCells($raw, $known);
-            if ($op === 'update' && !$values) {
-                throw new ApiException('Nothing to update', 'bad_request', 400);
-            }
-        }
-        $key = [];
-        if ($op !== 'insert') {
-            $raw = $ch['key'] ?? null;
-            if (!is_array($raw) || $raw === []) {
-                throw new ApiException('A row key is required', 'bad_request', 400);
-            }
-            $key = $this->checkedCells($raw, $known);
-            $ok = false;
-            foreach ($keySets as $set) {
-                $covered = true;
-                foreach ($set['columns'] as $kc) {
-                    // primary-key columns are never NULL; a unique index only identifies non-NULL tuples
-                    if (!array_key_exists($kc, $key) || ($key[$kc] === null && !$set['primary'])) {
-                        $covered = false;
-                        break;
-                    }
-                }
-                if ($covered) {
-                    $ok = true;
-                    break;
-                }
-            }
-            if (!$ok) {
-                throw new ApiException($keySets ? 'The row key must contain the full primary key (or a unique key)' : 'The table has no primary or unique key; rows cannot be identified', 'bad_request', 400);
-            }
-        }
-        if ($op === 'insert') {
-            [$sql, $params] = $this->buildInsertSql($table, $values);
-        } elseif ($op === 'update') {
-            [$sql, $params] = $this->buildUpdateSql($table, $key, $values);
-        } else {
-            [$sql, $params] = $this->buildDeleteSql($table, $key);
-        }
-        return ['op' => $op, 'key' => $key, 'values' => $values, 'sql' => $sql, 'params' => $params];
-    }
-
-    /** Column => scalar|null map with known column names only. */
-    private function checkedCells(array $cells, array $known): array
-    {
-        $out = [];
-        foreach ($cells as $col => $val) {
-            $col = (string) $col;
-            if (!isset($known[$col])) {
-                throw new ApiException('Unknown column: ' . $col, 'bad_request', 400);
-            }
-            if ($val !== null && !is_scalar($val)) {
-                throw new ApiException('Invalid value for column ' . $col . ' (binary, array and object values cannot be written here)', 'bad_request', 400);
-            }
-            $out[$col] = $val;
-        }
-        return $out;
+        $batch = new RowChangeBatch($this, $table, $info, $changes);
+        return $preview ? $batch->preview() : $batch->apply();
     }
 
     /**
@@ -1174,7 +876,7 @@ abstract class AbstractPdoDriver implements DriverInterface
         }
     }
 
-    protected function executeRaw(string $sql): PDOStatement
+    public function executeRaw(string $sql): PDOStatement
     {
         if ($this->pendingParams !== null) {
             $params = $this->pendingParams;
@@ -1211,6 +913,15 @@ abstract class AbstractPdoDriver implements DriverInterface
     }
 
     /**
+     * Whether unread rows of a truncated rowset must be fetched before nextRowset(): some drivers lose
+     * the connection otherwise (see MySqlDriver).
+     */
+    protected function mustDrainRowset(string $sql): bool
+    {
+        return false;
+    }
+
+    /**
      * Run one statement or batch. The first result set fills the classic QueryResult fields; further result
      * sets (T-SQL batches, MySQL CALL, ...) are returned in 'more_results' as
      * [{is_result_set,columns,rows,affected,truncated}]. Row-count-only sets are dropped when the batch also
@@ -1221,67 +932,12 @@ abstract class AbstractPdoDriver implements DriverInterface
      */
     public function query(string $sql, int $limit): array
     {
-        $limit = max(0, $limit);
         $this->beforeQuery();
         try {
-            $stmt = $this->executeRaw($sql);
-            $budget = $limit * self::TOTAL_ROWS_FACTOR;
-            $sets = [];
-            try {
-                $guard = 0;
-                do {
-                    $sets[] = $this->readRowset($stmt, $limit, $budget);
-                    $guard++;
-                } while ($guard < self::MAX_ROWSETS && $this->advanceRowset($stmt));
-            } finally {
-                try {
-                    $stmt->closeCursor();
-                } catch (\Throwable $e) {
-                }
-            }
-            $primaryIdx = null;
-            foreach ($sets as $i => $set) {
-                if ($set['is_result_set']) {
-                    $primaryIdx = $i;
-                    break;
-                }
-            }
-            $result = [
-                'is_result_set' => false,
-                'columns' => [],
-                'rows' => [],
-                'affected' => null,
-                'insert_id' => null,
-                'truncated' => false,
-                'error' => null,
-                'editable' => null,
-            ];
-            if ($primaryIdx === null) {
-                $affected = null;
-                foreach ($sets as $set) {
-                    if ($set['affected'] !== null && $set['affected'] >= 0) {
-                        $affected = ($affected ?? 0) + $set['affected'];
-                    }
-                }
-                $result['affected'] = $affected ?? $sets[0]['affected'];
-                if (preg_match('/^\s*(INSERT|REPLACE)\b/i', $sql)) {
-                    $result['insert_id'] = $this->lastInsertIdFor('');
-                }
-            } else {
-                $first = $sets[$primaryIdx];
-                $result['is_result_set'] = true;
-                $result['columns'] = $first['columns'];
-                $result['rows'] = $first['rows'];
-                $result['truncated'] = $first['truncated'];
-                $more = [];
-                foreach ($sets as $i => $set) {
-                    if ($i !== $primaryIdx && $set['is_result_set']) {
-                        $more[] = $set;
-                    }
-                }
-                if ($more) {
-                    $result['more_results'] = $more;
-                }
+            $sets = $this->readRowsets($this->executeRaw($sql), max(0, $limit), $this->mustDrainRowset($sql));
+            $result = self::combineRowsets($sets);
+            if (!$result['is_result_set'] && preg_match('/^\s*(INSERT|REPLACE)\b/i', $sql)) {
+                $result['insert_id'] = $this->lastInsertIdFor('');
             }
         } finally {
             $this->afterQuery();
@@ -1291,6 +947,62 @@ abstract class AbstractPdoDriver implements DriverInterface
         } else {
             // the statement may have changed the schema
             $this->forgetTableInfo();
+        }
+        return $result;
+    }
+
+    /** All result sets of the statement (see readRowset()), which is closed afterwards. */
+    private function readRowsets(PDOStatement $stmt, int $limit, bool $drain): array
+    {
+        $budget = $limit * self::TOTAL_ROWS_FACTOR;
+        $sets = [];
+        try {
+            do {
+                $set = $this->readRowset($stmt, $limit, $budget);
+                $sets[] = $set;
+                while ($drain && $set['truncated'] && $stmt->fetch(PDO::FETCH_NUM) !== false) {
+                    // skip the rows over the limit
+                }
+            } while (count($sets) < self::MAX_ROWSETS && $this->advanceRowset($stmt));
+        } finally {
+            try {
+                $stmt->closeCursor();
+            } catch (\Throwable $e) {
+            }
+        }
+        return $sets;
+    }
+
+    /** QueryResult from the sets of readRowsets(): the first real result set, or the summed row counts. */
+    private static function combineRowsets(array $sets): array
+    {
+        $result = [
+            'is_result_set' => false,
+            'columns' => [],
+            'rows' => [],
+            'affected' => null,
+            'insert_id' => null,
+            'truncated' => false,
+            'error' => null,
+            'editable' => null,
+        ];
+        $resultSets = array_values(array_filter($sets, static function (array $set): bool {
+            return $set['is_result_set'];
+        }));
+        if ($resultSets === []) {
+            $counts = array_filter(array_column($sets, 'affected'), static function (?int $n): bool {
+                return $n !== null && $n >= 0;
+            });
+            $result['affected'] = $counts ? array_sum($counts) : $sets[0]['affected'];
+            return $result;
+        }
+        $first = array_shift($resultSets);
+        $result['is_result_set'] = true;
+        $result['columns'] = $first['columns'];
+        $result['rows'] = $first['rows'];
+        $result['truncated'] = $first['truncated'];
+        if ($resultSets) {
+            $result['more_results'] = $resultSets;
         }
         return $result;
     }
@@ -1467,195 +1179,6 @@ abstract class AbstractPdoDriver implements DriverInterface
         return ['$binary' => base64_encode(substr($value, 0, self::BINARY_PREVIEW_BYTES)), 'length' => strlen($value)];
     }
 
-    // ------------------------------------------------------------------ FK helper
-
-    /**
-     * Values for a foreign key dropdown: [{value, label}] (max 100).
-     * $column is a column of $table that has a single-column FK. Label is the first
-     * text-like column of the referenced table (other than the referenced column).
-     */
-    public function fkValues(string $table, string $column, ?string $term): array
-    {
-        $info = $this->cachedTableInfo($table);
-        $fk = null;
-        foreach ($info['foreign_keys'] as $f) {
-            if (count($f['columns']) === 1 && $f['columns'][0] === $column) {
-                $fk = $f;
-                break;
-            }
-        }
-        if ($fk === null) {
-            throw new ApiException('Column has no foreign key: ' . $column, 'bad_request', 400);
-        }
-        $refCol = $fk['ref_columns'][0];
-        $savedSchema = $this->schema;
-        $params = [];
-        if (!empty($fk['ref_schema']) && $this->usesSchemaForFk()) {
-            $this->schema = $fk['ref_schema'];
-        }
-        try {
-            $refInfo = $this->cachedTableInfo($fk['ref_table']);
-            $qt = $this->quoteFkTable($fk);
-            $label = null;
-            foreach ($refInfo['columns'] as $c) {
-                if ($c['name'] !== $refCol && $this->isTextType((string) ($c['full_type'] ?? $c['type']))) {
-                    $label = $c['name'];
-                    break;
-                }
-            }
-            $qv = $this->quoteIdentifier($refCol);
-            $select = $qv . ($label !== null ? ', ' . $this->quoteIdentifier($label) : '');
-            $where = '';
-            if ($term !== null && $term !== '') {
-                $like = $this->likeOperator();
-                $pattern = '%' . $this->escapeLike($term) . '%';
-                $refC = null;
-                foreach ($refInfo['columns'] as $c) {
-                    if ($c['name'] === $refCol) {
-                        $refC = $c;
-                    }
-                }
-                $valExpr = ($refC !== null && $this->isTextType((string) ($refC['full_type'] ?? $refC['type']))) ? $qv : $this->castToText($qv, $refC ?? []);
-                $or = [];
-                if ($valExpr !== null) {
-                    $or[] = $valExpr . ' ' . $like . ' ?' . $this->likeEscapeClause();
-                    $params[] = $pattern;
-                } else {
-                    $or[] = $qv . ' = ?';
-                    $params[] = $term;
-                }
-                if ($label !== null) {
-                    $or[] = $this->quoteIdentifier($label) . ' ' . $like . ' ?' . $this->likeEscapeClause();
-                    $params[] = $pattern;
-                }
-                $where = ' WHERE ' . implode(' OR ', $or);
-            }
-            $sql = $this->buildPagedSelect($qt, $where, ' ORDER BY ' . $qv, 100, 0, $refInfo);
-            $sql = 'SELECT ' . $select . substr($sql, strlen('SELECT *'));
-            $out = [];
-            foreach ($this->run($sql, $params)->fetchAll(PDO::FETCH_NUM) as $r) {
-                $v = $this->normalizeValue($r[0]);
-                $l = $label !== null ? $this->normalizeValue($r[1]) : null;
-                $out[] = ['value' => $v, 'label' => is_string($l) ? $l : null];
-            }
-            return $out;
-        } catch (\PDOException $e) {
-            // ref table could be valid but non-numeric term compared against numeric column
-            if ($term !== null && $term !== '' && $params) {
-                return [];
-            }
-            throw $e;
-        } finally {
-            $this->schema = $savedSchema;
-        }
-    }
-
-    /** Whether ForeignKey.ref_schema is a schema of the current database (pgsql/sqlsrv) — default true. */
-    protected function usesSchemaForFk(): bool
-    {
-        return true;
-    }
-
-    protected function quoteFkTable(array $fk): string
-    {
-        return $this->quoteTable($fk['ref_table']);
-    }
-
-    // ------------------------------------------------------------------ DDL helpers
-
-    /**
-     * " DEFAULT …" clause for a ColumnDefinition (default_kind none|null|value|expression).
-     * Expressions are inserted verbatim (they come from the authenticated user, same trust
-     * level as the SQL editor).
-     */
-    protected function renderDefaultClause(array $col): string
-    {
-        $kind = (string) ($col['default_kind'] ?? 'none');
-        switch ($kind) {
-            case 'null':
-                return ' DEFAULT NULL';
-            case 'value':
-                $v = $col['default'] ?? '';
-                if (is_bool($v)) {
-                    return ' DEFAULT ' . ($v ? '1' : '0');
-                }
-                if ((is_int($v) || is_float($v)) && $this->isNumericType((string) ($col['type'] ?? ''))) {
-                    return ' DEFAULT ' . $v;
-                }
-                return ' DEFAULT ' . $this->quoteLiteral((string) $v);
-            case 'expression':
-                $e = trim((string) ($col['default'] ?? ''));
-                if ($e === '') {
-                    return '';
-                }
-                return ' DEFAULT ' . $e;
-        }
-        return '';
-    }
-
-    /** Validated type name + optional length, e.g. "VARCHAR(255)", "DECIMAL(10,2)", "ENUM('a','b')". */
-    protected function renderType(array $col): string
-    {
-        $type = trim((string) ($col['type'] ?? ''));
-        if (!preg_match('/^[A-Za-z][A-Za-z0-9_ ]*(\[\])?$/', $type)) {
-            throw new ApiException('Invalid column type: ' . $type, 'bad_request', 400);
-        }
-        $len = isset($col['length']) ? trim((string) $col['length']) : '';
-        if ($len === '') {
-            return strtoupper($type);
-        }
-        if (preg_match('/^\s*\d+\s*(,\s*\d+\s*)?$/', $len) || preg_match('/^max$/i', $len)) {
-            return strtoupper($type) . '(' . preg_replace('/\s+/', '', $len) . ')';
-        }
-        // enum/set value list: 'a','b' (no backslashes; quotes doubled)
-        if (preg_match("/^\\s*'(?:[^'\\\\]|'')*'(?:\\s*,\\s*'(?:[^'\\\\]|'')*')*\\s*$/", $len)) {
-            return strtoupper($type) . '(' . trim($len) . ')';
-        }
-        throw new ApiException('Invalid length/values for column ' . ($col['name'] ?? '') . ': ' . $len, 'bad_request', 400);
-    }
-
-    /** Quoted, comma separated column list. */
-    protected function columnList(array $cols): string
-    {
-        $out = [];
-        foreach ($cols as $c) {
-            $out[] = $this->quoteIdentifier((string) $c);
-        }
-        return implode(', ', $out);
-    }
-
-    protected function fkAction(?string $action): ?string
-    {
-        if ($action === null || trim($action) === '') {
-            return null;
-        }
-        $a = strtoupper(preg_replace('/\s+/', ' ', trim($action)));
-        if (!in_array($a, ['CASCADE', 'SET NULL', 'SET DEFAULT', 'RESTRICT', 'NO ACTION'], true)) {
-            throw new ApiException('Invalid foreign key action: ' . $action, 'bad_request', 400);
-        }
-        return $a;
-    }
-
-    /** "FOREIGN KEY (…) REFERENCES t (…) ON DELETE … ON UPDATE …" (without CONSTRAINT name). */
-    protected function renderForeignKeyBody(array $fk, ?string $refTableSql = null): string
-    {
-        if (empty($fk['columns']) || empty($fk['ref_table']) || empty($fk['ref_columns'])) {
-            throw new ApiException('Foreign key needs columns, ref_table and ref_columns', 'bad_request', 400);
-        }
-        $ref = $refTableSql ?? ((!empty($fk['ref_schema']) ? $this->quoteIdentifier((string) $fk['ref_schema']) . '.' : '') . $this->quoteIdentifier((string) $fk['ref_table']));
-        $sql = 'FOREIGN KEY (' . $this->columnList((array) $fk['columns']) . ') REFERENCES ' . $ref
-            . ' (' . $this->columnList((array) $fk['ref_columns']) . ')';
-        $d = $this->fkAction($fk['on_delete'] ?? null);
-        $u = $this->fkAction($fk['on_update'] ?? null);
-        if ($d !== null) {
-            $sql .= ' ON DELETE ' . $d;
-        }
-        if ($u !== null) {
-            $sql .= ' ON UPDATE ' . $u;
-        }
-        return $sql;
-    }
-
     // ------------------------------------------------------------------ generic table ops
 
     public function dropTable(string $table, bool $isView = false): void
@@ -1699,68 +1222,6 @@ abstract class AbstractPdoDriver implements DriverInterface
                 throw ApiException::dbError($e->getMessage(), $sql, $e);
             }
         }
-    }
-
-    /**
-     * Reject keys outside $allowed so a typo never silently does nothing.
-     * @param string[] $allowed
-     */
-    protected static function assertChangeKeys(array $changes, array $allowed): void
-    {
-        foreach (array_keys($changes) as $k) {
-            if (!in_array((string) $k, $allowed, true)) {
-                throw ApiException::badRequest('Unknown database change: ' . $k);
-            }
-        }
-    }
-
-    /** Non-empty string or null for an optional change value. */
-    protected static function changeString(array $changes, string $key): ?string
-    {
-        if (!array_key_exists($key, $changes) || $changes[$key] === null) {
-            return null;
-        }
-        if (!is_string($changes[$key]) && !is_int($changes[$key])) {
-            throw ApiException::badRequest('Invalid value for ' . $key);
-        }
-        $v = trim((string) $changes[$key]);
-        return $v === '' ? null : $v;
-    }
-
-    /** Integer change value within [$min, $max] or null when absent. */
-    protected static function changeInt(array $changes, string $key, int $min, int $max): ?int
-    {
-        if (!array_key_exists($key, $changes) || $changes[$key] === null || $changes[$key] === '') {
-            return null;
-        }
-        $v = $changes[$key];
-        if (is_string($v) && preg_match('/^-?\d{1,10}$/', trim($v))) {
-            $v = (int) trim($v);
-        }
-        if (!is_int($v) || $v < $min || $v > $max) {
-            throw ApiException::badRequest('Invalid value for ' . $key . " (expected an integer between $min and $max)");
-        }
-        return $v;
-    }
-
-    /** Boolean change value (true/false, 1/0, "on"/"off") or null when absent. */
-    protected static function changeBool(array $changes, string $key): ?bool
-    {
-        if (!array_key_exists($key, $changes) || $changes[$key] === null) {
-            return null;
-        }
-        $v = $changes[$key];
-        if (is_bool($v)) {
-            return $v;
-        }
-        $s = strtolower(trim((string) (is_scalar($v) ? $v : '')));
-        if (in_array($s, ['1', 'true', 'on', 'yes'], true)) {
-            return true;
-        }
-        if (in_array($s, ['0', 'false', 'off', 'no'], true)) {
-            return false;
-        }
-        throw ApiException::badRequest('Invalid value for ' . $key);
     }
 
     // ------------------------------------------------------------------ defaults for unsupported features

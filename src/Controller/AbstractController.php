@@ -126,25 +126,6 @@ abstract class AbstractController
         return mb_substr($s, 0, $max, 'UTF-8') . '…';
     }
 
-    /** Expression casting a column to text for LIKE comparisons. */
-    protected static function textExpr(DriverInterface $db, string $quotedColumn): string
-    {
-        switch ($db::id()) {
-            case 'pgsql':
-                return 'CAST(' . $quotedColumn . ' AS TEXT)';
-            case 'sqlsrv':
-                return 'CAST(' . $quotedColumn . ' AS NVARCHAR(MAX))';
-            default:
-                return $quotedColumn;
-        }
-    }
-
-    /** Escape a value for LIKE … ESCAPE '!' (portable across all supported engines). */
-    protected static function likeEscape(string $value): string
-    {
-        return strtr($value, ['!' => '!!', '%' => '!%', '_' => '!_', '[' => '![']);
-    }
-
     /** Run a list of statements (DDL builders) and wrap failures as db_error with the SQL. */
     protected function runStatements(DriverInterface $db, array $sqls): void
     {

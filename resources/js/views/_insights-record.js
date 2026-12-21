@@ -10,13 +10,13 @@ import { connections } from '../session.js';
 import { dayKey, historyKey, dayMarkerKey, record } from './_insights-growth.js';
 
 /** Storage key of a connection's database (server identity, not the per-session connection id). */
-export function growthKey(conn, db, schema) {
+function growthKey(conn, db, schema) {
   const c = connections().find((x) => String(x.id) === String(conn));
   return historyKey(c ? `${c.driver}:${c.server ?? c.host ?? ''}` : `conn:${conn}`, db, schema);
 }
 
 /** Base tables of a db.objects result → [{name, rows, bytes}] (bytes = data + index, as in the table list). */
-export const sizesOf = (tables) => (tables || [])
+const sizesOf = (tables) => (tables || [])
   .filter((x) => x && x.type !== 'view' && (x.data_size !== null && x.data_size !== undefined))
   .map((x) => ({ name: x.name, rows: x.rows ?? null, bytes: (Number(x.data_size) || 0) + (Number(x.index_size) || 0) }));
 

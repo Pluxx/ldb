@@ -6,12 +6,12 @@
  */
 
 export const MAX_RECENT = 15;
-export const MAX_PINNED = 50;
+const MAX_PINNED = 50;
 
 /** @typedef {{db: string, schema?: string, name: string}} TableRef */
 
-export const recentKey = (hint) => `recent.${hint || 'default'}`;
-export const pinnedKey = (hint) => `pins.${hint || 'default'}`;
+const recentKey = (hint) => `recent.${hint || 'default'}`;
+const pinnedKey = (hint) => `pins.${hint || 'default'}`;
 
 /** Stable identity of a table reference. */
 export const refKey = (r) => `${r.db}\u0000${r.schema || ''}\u0000${r.name}`;

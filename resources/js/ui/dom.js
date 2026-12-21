@@ -129,6 +129,26 @@ export function on(target, type, fn, opts) {
   return () => target.removeEventListener(type, fn, opts);
 }
 
+/** The user asked for less motion (CSS transitions are switched off in app.css; check this for element.animate()). */
+export const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/**
+ * Remove an element after its exit animation: `.is-leaving` (app.css) starts it, or a transition is
+ * already running (closed dialogs). Meanwhile the element is inert and hidden from assistive
+ * technology. Removes at once when nothing animates (reduced motion, older browsers).
+ * @param {HTMLElement} el
+ */
+export function leave(el) {
+  if (!el.isConnected) return;
+  if (el.contains(document.activeElement)) document.activeElement.blur();
+  el.inert = true;
+  el.setAttribute('aria-hidden', 'true');
+  el.classList.add('is-leaving');
+  const running = reducedMotion() ? [] : (el.getAnimations?.() || []);
+  if (!running.length) { el.remove(); return; }
+  Promise.allSettled(running.map((a) => a.finished)).then(() => el.remove());
+}
+
 /** Debounce a function. The returned function has `.cancel()`. */
 export function debounce(fn, ms = 200) {
   let timer;

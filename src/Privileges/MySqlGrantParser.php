@@ -12,6 +12,15 @@ namespace Ldb\Privileges;
  */
 final class MySqlGrantParser
 {
+    /** @var array<int,array{t:string,v:string}> */
+    private array $tokens;
+    private int $pos = 0;
+
+    private function __construct(string $line)
+    {
+        $this->tokens = self::tokenize($line);
+    }
+
     /**
      * @return array|null
      *   {type:'privileges', on:{level:'global'|'database'|'table'|'routine', db?, table?, routine_type?},
@@ -20,79 +29,102 @@ final class MySqlGrantParser
      */
     public static function parse(string $line): ?array
     {
-        $tokens = self::tokenize(trim($line));
-        if (!$tokens || !self::isWord($tokens[0], 'GRANT')) {
+        $p = new self(trim($line));
+        if (!$p->atWord('GRANT')) {
             return null;
         }
-        $i = 1;
-        $n = count($tokens);
-        if ($i < $n && $tokens[$i]['t'] !== 'word') {
-            // role list: `r`@`h`, `r2` TO …
-            $roles = [];
-            while ($i < $n && !self::isWord($tokens[$i], 'TO')) {
-                $tk = $tokens[$i];
-                if ($tk['t'] === 'id' || $tk['t'] === 'str') {
-                    $role = ['name' => $tk['v'], 'host' => null];
-                    if ($i + 2 < $n && $tokens[$i + 1]['t'] === 'p' && $tokens[$i + 1]['v'] === '@') {
-                        $role['host'] = $tokens[$i + 2]['v'];
-                        $i += 2;
-                    }
-                    $roles[] = $role;
-                }
-                $i++;
-            }
-            return ['type' => 'roles', 'roles' => $roles, 'admin_option' => self::hasPhrase($tokens, $i, ['WITH', 'ADMIN', 'OPTION'])];
+        $p->pos++;
+        if (!$p->atEnd() && $p->tokens[$p->pos]['t'] !== 'word') {
+            $roles = $p->roles();
+            return ['type' => 'roles', 'roles' => $roles, 'admin_option' => $p->hasPhrase(['WITH', 'ADMIN', 'OPTION'])];
         }
+        $privs = $p->privileges();
+        if ($p->atEnd()) {
+            return null;
+        }
+        $p->pos++; // ON
+        $on = $p->target();
+        if ($on === null || in_array('PROXY', array_column($privs, 'name'), true)) {
+            return null;
+        }
+        return [
+            'type' => 'privileges',
+            'on' => $on,
+            'privileges' => $privs,
+            'grant_option' => $p->hasPhrase(['WITH', 'GRANT', 'OPTION']),
+        ];
+    }
 
+    /** Role list up to TO: `r`@`h`, `r2` */
+    private function roles(): array
+    {
+        $roles = [];
+        for (; !$this->atEnd() && !$this->atWord('TO'); $this->pos++) {
+            if (!$this->atName()) {
+                continue;
+            }
+            $role = ['name' => $this->tokens[$this->pos]['v'], 'host' => null];
+            if ($this->isPunctuation($this->pos + 1, '@') && isset($this->tokens[$this->pos + 2])) {
+                $this->pos += 2;
+                $role['host'] = $this->tokens[$this->pos]['v'];
+            }
+            $roles[] = $role;
+        }
+        return $roles;
+    }
+
+    /** Privilege list up to ON: SELECT (`a`, `b`), LOCK TABLES, … */
+    private function privileges(): array
+    {
         $privs = [];
         $words = [];
-        while ($i < $n && !self::isWord($tokens[$i], 'ON')) {
-            $tk = $tokens[$i];
-            if ($tk['t'] === 'word') {
-                $words[] = strtoupper($tk['v']);
-            } elseif ($tk['t'] === 'p' && $tk['v'] === '(') {
-                $cols = [];
-                $i++;
-                while ($i < $n && !($tokens[$i]['t'] === 'p' && $tokens[$i]['v'] === ')')) {
-                    if ($tokens[$i]['t'] === 'id' || $tokens[$i]['t'] === 'word' || $tokens[$i]['t'] === 'str') {
-                        $cols[] = $tokens[$i]['v'];
-                    }
-                    $i++;
-                }
-                $privs[] = ['name' => implode(' ', $words), 'columns' => $cols];
+        for (; !$this->atEnd() && !$this->atWord('ON'); $this->pos++) {
+            if ($this->tokens[$this->pos]['t'] === 'word') {
+                $words[] = strtoupper($this->tokens[$this->pos]['v']);
+            } elseif ($this->isPunctuation($this->pos, '(')) {
+                $privs[] = ['name' => implode(' ', $words), 'columns' => $this->columns()];
                 $words = [];
-            } elseif ($tk['t'] === 'p' && $tk['v'] === ',') {
+            } elseif ($this->isPunctuation($this->pos, ',')) {
                 if ($words) {
                     $privs[] = ['name' => implode(' ', $words), 'columns' => null];
                 }
                 $words = [];
             }
-            $i++;
         }
         if ($words) {
             $privs[] = ['name' => implode(' ', $words), 'columns' => null];
         }
-        if ($i >= $n) {
-            return null;
-        }
-        $i++; // ON
-        $on = ['level' => 'global'];
-        if ($i < $n && $tokens[$i]['t'] === 'word' && in_array(strtoupper($tokens[$i]['v']), ['TABLE', 'FUNCTION', 'PROCEDURE', 'PACKAGE'], true)) {
-            $kind = strtoupper($tokens[$i]['v']);
-            if ($kind !== 'TABLE') {
-                $on = ['level' => 'routine', 'routine_type' => $kind];
+        return $privs;
+    }
+
+    /** Column names from the current `(` up to its `)`. */
+    private function columns(): array
+    {
+        $cols = [];
+        for ($this->pos++; !$this->atEnd() && !$this->isPunctuation($this->pos, ')'); $this->pos++) {
+            if ($this->tokens[$this->pos]['t'] !== 'p') {
+                $cols[] = $this->tokens[$this->pos]['v'];
             }
-            $i++;
+        }
+        return $cols;
+    }
+
+    /** What the privileges are granted on (between ON and TO); null when it is no such object. */
+    private function target(): ?array
+    {
+        $routineType = null;
+        foreach (['TABLE', 'FUNCTION', 'PROCEDURE', 'PACKAGE'] as $kind) {
+            if ($this->atWord($kind)) {
+                $routineType = $kind === 'TABLE' ? null : $kind;
+                $this->pos++;
+                break;
+            }
         }
         $parts = [];
-        while ($i < $n && !self::isWord($tokens[$i], 'TO')) {
-            $tk = $tokens[$i];
-            if ($tk['t'] === 'id' || $tk['t'] === 'str' || ($tk['t'] === 'word' && strtoupper($tk['v']) !== 'TO')) {
-                $parts[] = $tk['v'];
-            } elseif ($tk['t'] === 'p' && $tk['v'] === '*') {
-                $parts[] = '*';
+        for (; !$this->atEnd() && !$this->atWord('TO'); $this->pos++) {
+            if ($this->tokens[$this->pos]['t'] !== 'p' || $this->isPunctuation($this->pos, '*')) {
+                $parts[] = $this->tokens[$this->pos]['v'];
             }
-            $i++;
         }
         if (count($parts) === 1) {
             $parts = $parts[0] === '*' ? ['*', '*'] : [null, $parts[0]];
@@ -101,26 +133,13 @@ final class MySqlGrantParser
             return null;
         }
         [$db, $obj] = $parts;
-        if ($on['level'] === 'routine') {
-            $on += ['db' => $db, 'name' => $obj];
-        } elseif ($db === '*' && $obj === '*') {
-            $on = ['level' => 'global'];
-        } elseif ($obj === '*') {
-            $on = ['level' => 'database', 'db' => $db];
-        } else {
-            $on = ['level' => 'table', 'db' => $db, 'table' => $obj];
+        if ($routineType !== null) {
+            return ['level' => 'routine', 'routine_type' => $routineType, 'db' => $db, 'name' => $obj];
         }
-        foreach ($privs as $p) {
-            if ($p['name'] === 'PROXY') {
-                return null;
-            }
+        if ($obj !== '*') {
+            return ['level' => 'table', 'db' => $db, 'table' => $obj];
         }
-        return [
-            'type' => 'privileges',
-            'on' => $on,
-            'privileges' => $privs,
-            'grant_option' => self::hasPhrase($tokens, $i, ['WITH', 'GRANT', 'OPTION']),
-        ];
+        return $db === '*' ? ['level' => 'global'] : ['level' => 'database', 'db' => $db];
     }
 
     /**
@@ -153,25 +172,42 @@ final class MySqlGrantParser
         return false;
     }
 
-    private static function isWord(array $tk, string $w): bool
+    private function atEnd(): bool
     {
-        return $tk['t'] === 'word' && strtoupper($tk['v']) === $w;
+        return !isset($this->tokens[$this->pos]);
     }
 
-    private static function hasPhrase(array $tokens, int $from, array $phrase): bool
+    private function atWord(string $word): bool
     {
-        $n = count($tokens);
-        for ($i = $from; $i + count($phrase) <= $n; $i++) {
-            $ok = true;
-            foreach ($phrase as $k => $w) {
-                if (!self::isWord($tokens[$i + $k], $w)) {
-                    $ok = false;
-                    break;
+        return $this->isWord($this->pos, $word);
+    }
+
+    /** At a quoted name. */
+    private function atName(): bool
+    {
+        return in_array($this->tokens[$this->pos]['t'], ['id', 'str'], true);
+    }
+
+    private function isWord(int $i, string $word): bool
+    {
+        return isset($this->tokens[$i]) && $this->tokens[$i]['t'] === 'word' && strtoupper($this->tokens[$i]['v']) === $word;
+    }
+
+    private function isPunctuation(int $i, string $c): bool
+    {
+        return isset($this->tokens[$i]) && $this->tokens[$i]['t'] === 'p' && $this->tokens[$i]['v'] === $c;
+    }
+
+    /** Do the words of $phrase follow each other anywhere from the current token on? */
+    private function hasPhrase(array $phrase): bool
+    {
+        for ($i = $this->pos; isset($this->tokens[$i]); $i++) {
+            foreach ($phrase as $k => $word) {
+                if (!$this->isWord($i + $k, $word)) {
+                    continue 2;
                 }
             }
-            if ($ok) {
-                return true;
-            }
+            return true;
         }
         return false;
     }

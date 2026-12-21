@@ -16,7 +16,7 @@ const BEND = 36; // cost of one bend, in px
 /** @typedef {{A: Box, B: Box, ya: number, yb: number, dya?: number, dyb?: number, sa?: number, sb?: number}} Edge */
 
 /** Side pair [sa, sb] (+1 right, -1 left) for a card pair. */
-export function chooseSides(A, B) {
+function chooseSides(A, B) {
   if (A === B) return [1, 1];
   if (A.x + A.w + STUB * 2 <= B.x) return [1, -1];
   if (B.x + B.w + STUB * 2 <= A.x) return [-1, 1];

@@ -4,7 +4,7 @@
  * "Change language" → list of languages. Backspace on an empty query goes back.
  * @module ui/palette
  */
-import { h, cls, uid, modKey } from './dom.js';
+import { h, cls, uid, modKey, leave } from './dom.js';
 import { icon } from './icons.js';
 import { t } from '../i18n/index.js';
 
@@ -54,7 +54,7 @@ export function initPalette() {
  * @param {string} text
  * @param {string} query  lower-cased
  */
-export function fuzzyScore(text, query) {
+function fuzzyScore(text, query) {
   if (!query) return 0;
   const s = text.toLowerCase();
   const direct = s.indexOf(query);
@@ -84,6 +84,7 @@ export async function openPalette(opts = {}) {
   let all = [];
   let shown = [];
   let index = 0;
+  let loaded = false;
   const previous = document.activeElement;
 
   const input = h('input', {
@@ -107,7 +108,7 @@ export async function openPalette(opts = {}) {
 
   const close = () => { if (dialog.open) dialog.close(); };
   dialog.addEventListener('close', () => {
-    dialog.remove();
+    leave(dialog);
     openDialog = null;
     if (previous?.isConnected) previous.focus?.();
   });
@@ -121,6 +122,7 @@ export async function openPalette(opts = {}) {
   }
 
   function filter() {
+    if (!loaded) return; // typed before the items arrived: filtered once they do
     const q = input.value.trim().toLowerCase();
     const scored = [];
     for (const it of all) {
@@ -152,7 +154,7 @@ export async function openPalette(opts = {}) {
       list.appendChild(h('div', {
         id: `${listId}-${i}`, role: 'option', 'aria-selected': String(i === index),
         class: cls('flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-2.5 py-1.5 text-[13.5px]', i === index && 'bg-surface-2'),
-        onPointermove: () => { if (index !== i) { index = i; highlight(); } },
+        onPointermove: () => { if (index !== i) { index = i; highlight(false); } },
         onClick: () => choose(it),
       },
       icon(it.icon || 'command', 'text-muted'),
@@ -164,12 +166,12 @@ export async function openPalette(opts = {}) {
     highlight();
   }
 
-  function highlight() {
+  function highlight(scroll = true) { // not while hovering: the list must not move under the pointer
     list.querySelectorAll('[role=option]').forEach((el) => {
       const sel = el.id === `${listId}-${index}`;
       el.setAttribute('aria-selected', String(sel));
       el.classList.toggle('bg-surface-2', sel);
-      if (sel) el.scrollIntoView({ block: 'nearest' });
+      if (sel && scroll) el.scrollIntoView({ block: 'nearest' });
     });
     input.setAttribute('aria-activedescendant', `${listId}-${index}`);
     altHint.hidden = !shown[index]?.alt;
@@ -216,8 +218,9 @@ export async function openPalette(opts = {}) {
   document.body.appendChild(dialog);
   dialog.showModal();
   input.focus();
-  list.appendChild(h('div', { class: 'px-3 py-6 text-center text-[13px] text-muted' }, t('common.loading')));
+  list.appendChild(h('div', { class: 'late px-3 py-6 text-center text-[13px] text-muted' }, t('common.loading')));
   all = await loadRoot();
+  loaded = true;
   if (!dialog.open) return;
   filter();
 }

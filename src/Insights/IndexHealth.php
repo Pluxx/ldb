@@ -37,117 +37,27 @@ final class IndexHealth
      */
     public static function analyze(array $catalog, array $usage, string $driver, callable $quote, ?string $container): array
     {
+        $drop = static fn(string $table, array $ix): ?string => self::dropSql($driver, $quote, $container, $table, $ix);
         $duplicates = [];
         $redundant = [];
         $noPk = [];
         $unindexedFks = [];
         $indexCount = 0;
         $byKey = [];
-
         foreach ($catalog as $table) {
-            $tname = (string) $table['name'];
+            $name = (string) $table['name'];
             $indexes = array_values(array_map([self::class, 'normalize'], (array) ($table['indexes'] ?? [])));
             $indexCount += count($indexes);
             foreach ($indexes as $ix) {
-                $byKey[$tname . "\0" . $ix['name']] = $ix;
+                $byKey[$name . "\0" . $ix['name']] = $ix;
             }
-
-            // duplicates: group identical signatures, keep the strongest
-            $dropped = [];
-            $groups = [];
-            foreach ($indexes as $i => $ix) {
-                if (!$ix['opaque']) {
-                    $groups[self::signature($ix)][] = $i;
-                }
+            $duplicatesHere = self::duplicates($name, $indexes, $drop);
+            $duplicates = array_merge($duplicates, array_values($duplicatesHere));
+            $redundant = array_merge($redundant, self::redundant($name, array_diff_key($indexes, $duplicatesHere), $drop));
+            if (!in_array(true, array_column($indexes, 'primary'), true)) {
+                $noPk[] = ['table' => $name, 'unique_index' => self::firstUnique($indexes)];
             }
-            foreach ($groups as $members) {
-                if (count($members) < 2) {
-                    continue;
-                }
-                usort($members, function (int $a, int $b) use ($indexes): int {
-                    return self::rank($indexes[$b]) <=> self::rank($indexes[$a])
-                        ?: ((int) $indexes[$a]['droppable'] <=> (int) $indexes[$b]['droppable'])
-                        ?: strcmp($indexes[$a]['name'], $indexes[$b]['name']);
-                });
-                $keep = $indexes[$members[0]];
-                foreach (array_slice($members, 1) as $i) {
-                    $ix = $indexes[$i];
-                    // never the clustered index, never a unique index in favour of a non-unique one
-                    if ($ix['clustered'] || ($ix['unique'] && !$keep['unique'])) {
-                        continue;
-                    }
-                    $dropped[$i] = true;
-                    $duplicates[] = [
-                        'table' => $tname,
-                        'index' => $ix['name'],
-                        'columns' => self::display($ix),
-                        'unique' => $ix['unique'],
-                        'constraint' => $ix['constraint'],
-                        'duplicate_of' => $keep['name'],
-                        'drop_sql' => self::dropSql($driver, $quote, $container, $tname, $ix),
-                    ];
-                }
-            }
-
-            // redundant: plain B-tree index = strict left prefix of another B-tree index
-            foreach ($indexes as $i => $a) {
-                if (isset($dropped[$i]) || $a['opaque'] || $a['unique'] || $a['primary'] || $a['constraint'] || $a['clustered'] || $a['family'] !== 'btree') {
-                    continue;
-                }
-                $cover = null;
-                foreach ($indexes as $j => $b) {
-                    if ($i === $j || isset($dropped[$j]) || $b['opaque'] || $b['family'] !== 'btree' || $b['predicate'] !== $a['predicate']) {
-                        continue;
-                    }
-                    if (count($a['keys']) >= count($b['keys']) || array_slice($b['keys'], 0, count($a['keys'])) !== $a['keys']) {
-                        continue;
-                    }
-                    if (!$b['clustered'] && array_diff($a['include'], $b['columns'], $b['include']) !== []) {
-                        continue;
-                    }
-                    if ($cover === null || count($b['keys']) < count($cover['keys'])
-                        || (count($b['keys']) === count($cover['keys']) && strcmp($b['name'], $cover['name']) < 0)) {
-                        $cover = $b;
-                    }
-                }
-                if ($cover !== null) {
-                    $redundant[] = [
-                        'table' => $tname,
-                        'index' => $a['name'],
-                        'columns' => self::display($a),
-                        'covered_by' => $cover['name'],
-                        'covered_by_columns' => self::display($cover),
-                        'drop_sql' => self::dropSql($driver, $quote, $container, $tname, $a),
-                    ];
-                }
-            }
-
-            // tables without a primary key
-            $hasPk = false;
-            $uniqueIndex = null;
-            foreach ($indexes as $ix) {
-                $hasPk = $hasPk || $ix['primary'];
-                if ($uniqueIndex === null && $ix['unique'] && $ix['predicate'] === null && !$ix['opaque']) {
-                    $uniqueIndex = $ix['name'];
-                }
-            }
-            if (!$hasPk) {
-                $noPk[] = ['table' => $tname, 'unique_index' => $uniqueIndex];
-            }
-
-            // foreign keys without a supporting index
-            foreach ((array) ($table['foreign_keys'] ?? []) as $fk) {
-                $cols = array_values(array_map('strval', (array) ($fk['columns'] ?? [])));
-                if ($cols === [] || self::supported($cols, $indexes)) {
-                    continue;
-                }
-                $unindexedFks[] = [
-                    'table' => $tname,
-                    'name' => (string) ($fk['name'] ?? ''),
-                    'columns' => $cols,
-                    'ref_table' => (string) ($fk['ref_table'] ?? ''),
-                ];
-            }
+            $unindexedFks = array_merge($unindexedFks, self::unindexedForeignKeys($name, (array) ($table['foreign_keys'] ?? []), $indexes));
         }
 
         return [
@@ -156,10 +66,124 @@ final class IndexHealth
             'indexes' => $indexCount,
             'duplicates' => $duplicates,
             'redundant' => $redundant,
-            'unused' => self::unused($usage, $byKey, $driver, $quote, $container),
+            'unused' => self::unused($usage, $byKey, $drop),
             'no_primary_key' => $noPk,
             'unindexed_foreign_keys' => $unindexedFks,
         ];
+    }
+
+    /**
+     * Indexes with the same signature as a stronger one, which is kept.
+     * @param array<int,array> $indexes
+     * @param callable(string,array):?string $drop DROP text of an index of a table
+     * @return array<int,array> position in $indexes => finding
+     */
+    private static function duplicates(string $table, array $indexes, callable $drop): array
+    {
+        $groups = [];
+        foreach ($indexes as $i => $ix) {
+            if (!$ix['opaque']) {
+                $groups[self::signature($ix)][] = $i;
+            }
+        }
+        $out = [];
+        foreach ($groups as $members) {
+            usort($members, function (int $a, int $b) use ($indexes): int {
+                return self::rank($indexes[$b]) <=> self::rank($indexes[$a])
+                    ?: ((int) $indexes[$a]['droppable'] <=> (int) $indexes[$b]['droppable'])
+                    ?: strcmp($indexes[$a]['name'], $indexes[$b]['name']);
+            });
+            $keep = $indexes[$members[0]];
+            foreach (array_slice($members, 1) as $i) {
+                $ix = $indexes[$i];
+                // never the clustered index, never a unique index in favour of a non-unique one
+                if ($ix['clustered'] || ($ix['unique'] && !$keep['unique'])) {
+                    continue;
+                }
+                $out[$i] = [
+                    'table' => $table,
+                    'index' => $ix['name'],
+                    'columns' => self::display($ix),
+                    'unique' => $ix['unique'],
+                    'constraint' => $ix['constraint'],
+                    'duplicate_of' => $keep['name'],
+                    'drop_sql' => $drop($table, $ix),
+                ];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Plain B-tree indexes that are a strict left prefix of another one.
+     * @param array<int,array> $indexes without duplicates
+     * @param callable(string,array):?string $drop DROP text of an index of a table
+     */
+    private static function redundant(string $table, array $indexes, callable $drop): array
+    {
+        $out = [];
+        foreach ($indexes as $ix) {
+            if ($ix['opaque'] || $ix['unique'] || $ix['primary'] || $ix['constraint'] || $ix['clustered'] || $ix['family'] !== 'btree') {
+                continue;
+            }
+            // the shortest covering index, then by name
+            $cover = null;
+            foreach ($indexes as $other) {
+                if (self::covers($other, $ix) && ($cover === null || count($other['keys']) < count($cover['keys'])
+                    || (count($other['keys']) === count($cover['keys']) && strcmp($other['name'], $cover['name']) < 0))) {
+                    $cover = $other;
+                }
+            }
+            if ($cover !== null) {
+                $out[] = [
+                    'table' => $table,
+                    'index' => $ix['name'],
+                    'columns' => self::display($ix),
+                    'covered_by' => $cover['name'],
+                    'covered_by_columns' => self::display($cover),
+                    'drop_sql' => $drop($table, $ix),
+                ];
+            }
+        }
+        return $out;
+    }
+
+    /** Whether the B-tree index $big serves everything $small does: longer key with the same start, same rows, all columns. */
+    private static function covers(array $big, array $small): bool
+    {
+        $n = count($small['keys']);
+        return !$big['opaque'] && $big['family'] === 'btree' && $big['predicate'] === $small['predicate']
+            && count($big['keys']) > $n && array_slice($big['keys'], 0, $n) === $small['keys']
+            && ($big['clustered'] || array_diff($small['include'], $big['columns'], $big['include']) === []);
+    }
+
+    /** Name of the first unique index over all rows (a primary key candidate). */
+    private static function firstUnique(array $indexes): ?string
+    {
+        foreach ($indexes as $ix) {
+            if ($ix['unique'] && $ix['predicate'] === null && !$ix['opaque']) {
+                return $ix['name'];
+            }
+        }
+        return null;
+    }
+
+    private static function unindexedForeignKeys(string $table, array $foreignKeys, array $indexes): array
+    {
+        $out = [];
+        foreach ($foreignKeys as $fk) {
+            $cols = array_values(array_map('strval', (array) ($fk['columns'] ?? [])));
+            if ($cols === [] || self::supported($cols, $indexes)) {
+                continue;
+            }
+            $out[] = [
+                'table' => $table,
+                'name' => (string) ($fk['name'] ?? ''),
+                'columns' => $cols,
+                'ref_table' => (string) ($fk['ref_table'] ?? ''),
+            ];
+        }
+        return $out;
     }
 
     /**
@@ -192,8 +216,11 @@ final class IndexHealth
         return null;
     }
 
-    /** @param array<string,array> $byKey normalized catalog indexes by "table\0index" */
-    private static function unused(array $usage, array $byKey, string $driver, callable $quote, ?string $container): array
+    /**
+     * @param array<string,array> $byKey normalized catalog indexes by "table\0index"
+     * @param callable(string,array):?string $drop DROP text of an index of a table
+     */
+    private static function unused(array $usage, array $byKey, callable $drop): array
     {
         $items = [];
         $available = !empty($usage['available']);
@@ -209,7 +236,7 @@ final class IndexHealth
                     'index' => $ix['name'],
                     'columns' => self::display($ix),
                     'scans' => 0,
-                    'drop_sql' => self::dropSql($driver, $quote, $container, $table, $ix),
+                    'drop_sql' => $drop($table, $ix),
                 ];
             }
             usort($items, function (array $a, array $b): int {

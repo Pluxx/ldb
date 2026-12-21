@@ -4,7 +4,7 @@
  * stack is lifted above them when a toast opens.
  * @module ui/toast
  */
-import { h } from './dom.js';
+import { h, leave } from './dom.js';
 import { icon } from './icons.js';
 import { t } from '../i18n/index.js';
 
@@ -73,7 +73,8 @@ export function toast(message, opts = {}) {
 
   const close = () => {
     clearTimeout(timer);
-    el.remove();
+    el.style.setProperty('--toast-h', `${el.offsetHeight}px`); // the stack closes the gap smoothly
+    leave(el);
   };
   const el = h('div', {
     class: 'popover animate-toast pointer-events-auto flex w-full max-w-sm items-start gap-3 p-3 text-[13px] shadow-pop',
@@ -81,6 +82,7 @@ export function toast(message, opts = {}) {
     onMouseenter: () => clearTimeout(timer),
     onMouseleave: () => arm(),
     onFocusin: () => clearTimeout(timer),
+    onFocusout: () => arm(),
   },
   icon(conf.icon, `mt-0.5 ${conf.cls}`),
   h('div', { class: 'min-w-0 flex-1' },
@@ -90,6 +92,7 @@ export function toast(message, opts = {}) {
   h('button', { class: 'btn btn-ghost btn-sm btn-icon -m-1', 'aria-label': t('common.close'), onClick: close }, icon('x')));
 
   function arm() {
+    clearTimeout(timer);
     if (timeout > 0) timer = setTimeout(close, timeout);
   }
   const r = ensureRegion();

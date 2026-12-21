@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { shouldAutoProfile, barPercent, relativeWidths, levelTone, bucketEdges, fractionDigits, dateSpanNeedsTime, newRunId, AUTO_PROFILE_MAX_ROWS } from './_table-stats-math.js';
+import { shouldAutoProfile, barPercent, relativeWidths, levelTone, bucketEdges, fractionDigits, dateSpanNeedsTime, AUTO_PROFILE_MAX_ROWS } from './_table-stats-math.js';
 
 test('shouldAutoProfile: small base tables only', () => {
   assert.equal(shouldAutoProfile({ rows: { estimate: 50, exact: 50 }, size: { data: 16384, index: 0 } }), true);
@@ -51,9 +51,4 @@ test('dateSpanNeedsTime', () => {
   assert.equal(dateSpanNeedsTime([{ from: 0, to: 3600 }, { from: 3600, to: 7200 }]), true);
   assert.equal(dateSpanNeedsTime([{ from: 0, to: 86400 * 30 }]), false);
   assert.equal(dateSpanNeedsTime([]), false);
-});
-
-test('newRunId matches the server pattern', () => {
-  assert.match(newRunId(), /^[A-Za-z0-9_-]{8,64}$/);
-  assert.notEqual(newRunId(), newRunId());
 });

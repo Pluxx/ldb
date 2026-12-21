@@ -20,7 +20,7 @@ const isWord = (c) => c !== undefined && WORD_RE.test(c);
  * @param {string} [dialect='mysql']  'mysql' | 'pgsql' | …
  * @returns {Tok[]}
  */
-export function tokenizeSql(sql, dialect = 'mysql') {
+function tokenizeSql(sql, dialect = 'mysql') {
   const mysql = dialect === 'mysql' || dialect === 'mariadb';
   const out = [];
   const n = sql.length;

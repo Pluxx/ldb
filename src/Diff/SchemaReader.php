@@ -57,48 +57,10 @@ final class SchemaReader
             }
         }
         if ($tables) {
-            $checks = $this->checks();
-            $indexDdl = $driver === 'pgsql' ? $this->pgIndexDefs() : [];
-            foreach ($tables as $name) {
-                $info = $db->tableInfo($name);
-                $indexes = [];
-                foreach ($info['indexes'] ?? [] as $ix) {
-                    if ($driver === 'pgsql') {
-                        $ix['ddl'] = $indexDdl[$name][$ix['name']] ?? null;
-                    } elseif ($driver === 'sqlite') {
-                        $complex = !empty($ix['partial']) || in_array('(expression)', (array) $ix['columns'], true);
-                        $ix['ddl'] = $complex && ($ix['origin'] ?? 'c') === 'c' ? ($ix['sql'] ?? null) : null;
-                        $ix['auto_name'] = ($ix['origin'] ?? 'c') !== 'c';
-                    }
-                    unset($ix['sql'], $ix['origin'], $ix['partial']);
-                    $indexes[] = $ix;
-                }
-                $data['tables'][$name] = [
-                    'name' => $name,
-                    'columns' => $info['columns'] ?? [],
-                    'indexes' => $indexes,
-                    'foreign_keys' => $info['foreign_keys'] ?? [],
-                    'checks' => $checks[$name] ?? [],
-                    'options' => $info['options'] ?? [],
-                ];
-            }
+            $data['tables'] = $this->tables($tables);
         }
-
         if ($inc['routines'] && !empty($caps['routines'])) {
-            foreach ($this->optional(fn() => $db->listRoutines()) as $r) {
-                $type = strtoupper((string) ($r['type'] ?? 'FUNCTION'));
-                if ($driver === 'pgsql') {
-                    $sig = (string) ($r['signature'] ?? $r['name'] . '(' . ($r['arguments'] ?? '') . ')');
-                    $data['routines'][$type . ':' . $sig] = [
-                        'name' => $r['name'], 'type' => $type, 'arguments' => (string) ($r['arguments'] ?? ''),
-                        'ddl' => $this->ddl($sig, 'routine'),
-                    ];
-                } else {
-                    $data['routines'][$type . ':' . $r['name']] = [
-                        'name' => $r['name'], 'type' => $type, 'ddl' => $this->ddl((string) $r['name'], strtolower($type)),
-                    ];
-                }
-            }
+            $data['routines'] = $this->routines();
         }
         if ($inc['triggers'] && !empty($caps['triggers'])) {
             foreach ($this->optional(fn() => $db->listTriggers()) as $tr) {
@@ -112,6 +74,72 @@ final class SchemaReader
             }
         }
         return new SchemaSnapshot($data);
+    }
+
+    /**
+     * @param string[] $names
+     * @return array<string,array<string,mixed>>
+     */
+    private function tables(array $names): array
+    {
+        $checks = $this->checks();
+        $indexDdl = $this->db::id() === 'pgsql' ? $this->pgIndexDefs() : [];
+        $out = [];
+        foreach ($names as $name) {
+            $info = $this->db->tableInfo($name);
+            $indexes = [];
+            foreach ($info['indexes'] ?? [] as $ix) {
+                $indexes[] = $this->index($ix, $indexDdl[$name] ?? []);
+            }
+            $out[$name] = [
+                'name' => $name,
+                'columns' => $info['columns'] ?? [],
+                'indexes' => $indexes,
+                'foreign_keys' => $info['foreign_keys'] ?? [],
+                'checks' => $checks[$name] ?? [],
+                'options' => $info['options'] ?? [],
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * TableInfo index with the raw DDL of indexes the columns alone do not describe.
+     * @param array<string,string> $pgDdl index name => CREATE INDEX … (PostgreSQL)
+     */
+    private function index(array $ix, array $pgDdl): array
+    {
+        $driver = $this->db::id();
+        if ($driver === 'pgsql') {
+            $ix['ddl'] = $pgDdl[$ix['name']] ?? null;
+        } elseif ($driver === 'sqlite') {
+            $complex = !empty($ix['partial']) || in_array('(expression)', (array) $ix['columns'], true);
+            $ix['ddl'] = $complex && ($ix['origin'] ?? 'c') === 'c' ? ($ix['sql'] ?? null) : null;
+            $ix['auto_name'] = ($ix['origin'] ?? 'c') !== 'c';
+        }
+        unset($ix['sql'], $ix['origin'], $ix['partial']);
+        return $ix;
+    }
+
+    /** @return array<string,array<string,mixed>> TYPE:name (PostgreSQL: TYPE:signature) => routine */
+    private function routines(): array
+    {
+        $out = [];
+        foreach ($this->optional(fn() => $this->db->listRoutines()) as $r) {
+            $type = strtoupper((string) ($r['type'] ?? 'FUNCTION'));
+            if ($this->db::id() === 'pgsql') {
+                $sig = (string) ($r['signature'] ?? $r['name'] . '(' . ($r['arguments'] ?? '') . ')');
+                $out[$type . ':' . $sig] = [
+                    'name' => $r['name'], 'type' => $type, 'arguments' => (string) ($r['arguments'] ?? ''),
+                    'ddl' => $this->ddl($sig, 'routine'),
+                ];
+            } else {
+                $out[$type . ':' . $r['name']] = [
+                    'name' => $r['name'], 'type' => $type, 'ddl' => $this->ddl((string) $r['name'], strtolower($type)),
+                ];
+            }
+        }
+        return $out;
     }
 
     /** createStatement() or null when the definition is not readable (privileges, unsupported). */
@@ -146,32 +174,10 @@ final class SchemaReader
         try {
             switch ($db::id()) {
                 case 'mysql':
-                    $schema = (string) $db->currentDatabase();
                     if ($db instanceof MySqlDriver && !$db->capabilities()['check_constraints']) {
                         return []; // MySQL < 8.0.16 parses CHECK but neither enforces nor stores it
                     }
-                    if ($db instanceof MySqlDriver && $db->isMariaDb()) {
-                        if ($this->hasColumn('CHECK_CONSTRAINTS', 'LEVEL')) {
-                            $sql = "SELECT TABLE_NAME AS tbl, CONSTRAINT_NAME AS name, CHECK_CLAUSE AS clause
-                                    FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ? AND LEVEL = 'Table'";
-                        } else {
-                            // MariaDB < 10.5.10 / 10.4.19 / 10.3.29 has no LEVEL column. Column-level
-                            // constraints are named after their column there, which tells them apart.
-                            $sql = "SELECT cc.TABLE_NAME AS tbl, cc.CONSTRAINT_NAME AS name, cc.CHECK_CLAUSE AS clause
-                                    FROM information_schema.CHECK_CONSTRAINTS cc
-                                    WHERE cc.CONSTRAINT_SCHEMA = ? AND NOT EXISTS (
-                                        SELECT 1 FROM information_schema.COLUMNS col
-                                        WHERE col.TABLE_SCHEMA = cc.CONSTRAINT_SCHEMA AND col.TABLE_NAME = cc.TABLE_NAME
-                                          AND col.COLUMN_NAME = cc.CONSTRAINT_NAME)";
-                        }
-                    } else {
-                        $sql = "SELECT tc.TABLE_NAME AS tbl, cc.CONSTRAINT_NAME AS name, cc.CHECK_CLAUSE AS clause
-                                FROM information_schema.TABLE_CONSTRAINTS tc
-                                JOIN information_schema.CHECK_CONSTRAINTS cc
-                                  ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
-                                WHERE tc.CONSTRAINT_SCHEMA = ? AND tc.CONSTRAINT_TYPE = 'CHECK'";
-                    }
-                    foreach ($this->fetch($sql, [$schema]) as $r) {
+                    foreach ($this->fetch($this->mysqlChecksSql(), [(string) $db->currentDatabase()]) as $r) {
                         $out[(string) $r['tbl']][] = ['name' => (string) $r['name'], 'definition' => 'CHECK (' . $r['clause'] . ')'];
                     }
                     break;
@@ -191,6 +197,30 @@ final class SchemaReader
             return []; // engine without CHECK metadata (MySQL < 8.0.16)
         }
         return $out;
+    }
+
+    /** Table-level CHECK constraints (tbl, name, clause) of the schema bound to its one placeholder. */
+    private function mysqlChecksSql(): string
+    {
+        if (!$this->db instanceof MySqlDriver || !$this->db->isMariaDb()) {
+            return "SELECT tc.TABLE_NAME AS tbl, cc.CONSTRAINT_NAME AS name, cc.CHECK_CLAUSE AS clause
+                    FROM information_schema.TABLE_CONSTRAINTS tc
+                    JOIN information_schema.CHECK_CONSTRAINTS cc
+                      ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+                    WHERE tc.CONSTRAINT_SCHEMA = ? AND tc.CONSTRAINT_TYPE = 'CHECK'";
+        }
+        if ($this->hasColumn('CHECK_CONSTRAINTS', 'LEVEL')) {
+            return "SELECT TABLE_NAME AS tbl, CONSTRAINT_NAME AS name, CHECK_CLAUSE AS clause
+                    FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ? AND LEVEL = 'Table'";
+        }
+        // MariaDB < 10.5.10 / 10.4.19 / 10.3.29 has no LEVEL column. Column-level
+        // constraints are named after their column there, which tells them apart.
+        return "SELECT cc.TABLE_NAME AS tbl, cc.CONSTRAINT_NAME AS name, cc.CHECK_CLAUSE AS clause
+                FROM information_schema.CHECK_CONSTRAINTS cc
+                WHERE cc.CONSTRAINT_SCHEMA = ? AND NOT EXISTS (
+                    SELECT 1 FROM information_schema.COLUMNS col
+                    WHERE col.TABLE_SCHEMA = cc.CONSTRAINT_SCHEMA AND col.TABLE_NAME = cc.TABLE_NAME
+                      AND col.COLUMN_NAME = cc.CONSTRAINT_NAME)";
     }
 
     /** Whether an information_schema table has a column (differs between server versions). */

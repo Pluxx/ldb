@@ -114,6 +114,37 @@ export function highlightSql(sql) {
 }
 
 /**
+ * Highlighted lines for the SQL editor: per line a key (equal key = same look) and its pieces, so
+ * the editor can replace only the lines that changed.
+ * @param {string} sql
+ * @returns {{key: string, parts: [string, string][]}[]}  parts: [class ('' = plain), text]
+ */
+export function highlightedLines(sql) {
+  const lines = [];
+  let cur = { key: '', parts: [] };
+  const put = (c, text) => {
+    if (!text) return;
+    const prev = cur.parts[cur.parts.length - 1];
+    if (prev && prev[0] === c) prev[1] += text; else cur.parts.push([c, text]);
+    cur.key += `${c}\u0001${text}\u0002`;
+  };
+  for (const tok of tokenize(sql)) {
+    const c = CLASS[tok.type] || '';
+    tok.text.split('\n').forEach((piece, i) => {
+      if (i) { lines.push(cur); cur = { key: '', parts: [] }; }
+      put(c, piece);
+    });
+  }
+  lines.push(cur);
+  return lines;
+}
+
+/** Indented JSON; text that isn't valid JSON is returned as is. */
+export function prettyJson(text) {
+  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+}
+
+/**
  * Highlight (already pretty-printed) JSON text.
  * @param {string} text
  * @returns {DocumentFragment}

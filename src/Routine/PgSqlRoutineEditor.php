@@ -134,37 +134,8 @@ final class PgSqlRoutineEditor extends RoutineEditor
             throw ApiException::unsupported('Aggregate and window functions cannot be edited here');
         }
         $oid = (int) $r['oid'];
-        $stmt = $pdo->prepare("SELECT a.ord, format_type(a.t, NULL) AS type, COALESCE(p.proargmodes[a.ord], 'i') AS mode,
-                p.proargnames[a.ord] AS name
-            FROM pg_proc p, unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY AS a(t, ord)
-            WHERE p.oid = ? ORDER BY a.ord");
-        $stmt->execute([$oid]);
-        $args = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        $defaults = $r['defaults'] !== null ? self::splitTopLevel((string) $r['defaults']) : [];
-        $inputIdx = [];
-        foreach ($args as $i => $a) {
-            if (in_array($a['mode'], ['i', 'b', 'v'], true)) {
-                $inputIdx[] = $i;
-            }
-        }
-        $withDefault = array_slice($inputIdx, count($inputIdx) - count($defaults));
-        $modeMap = ['i' => 'IN', 'o' => 'OUT', 'b' => 'INOUT', 'v' => 'VARIADIC'];
-        $params = [];
-        $hasOut = false;
-        foreach ($args as $i => $a) {
-            if ($a['mode'] === 't') {
-                continue; // RETURNS TABLE column (part of the result)
-            }
-            $p = ['mode' => $modeMap[$a['mode']] ?? 'IN', 'name' => (string) ($a['name'] ?? ''), 'type' => (string) $a['type']];
-            $k = array_search($i, $withDefault, true);
-            if ($k !== false) {
-                $p['default'] = $defaults[$k] ?? null;
-            }
-            if ($p['mode'] === 'OUT' || $p['mode'] === 'INOUT') {
-                $hasOut = true;
-            }
-            $params[] = $p;
-        }
+        $params = $this->readParameters($oid, $r['defaults'] !== null ? self::splitTopLevel((string) $r['defaults']) : []);
+        $hasOut = array_intersect(['OUT', 'INOUT'], array_column($params, 'mode')) !== [];
         $isProc = $r['kind'] === 'p';
         $returns = $isProc ? null : (string) $r['result'];
         if (!$isProc && $hasOut && strtolower((string) $returns) === 'record') {
@@ -207,6 +178,41 @@ final class PgSqlRoutineEditor extends RoutineEditor
             'overloads' => count($rows),
             'sql' => $ddl,
         ];
+    }
+
+    /**
+     * Parameters of a routine (without RETURNS TABLE columns, which are part of the result).
+     * @param string[] $defaults expressions of the last input parameters
+     */
+    private function readParameters(int $oid, array $defaults): array
+    {
+        $stmt = $this->requireDb()->pdo()->prepare("SELECT a.ord, format_type(a.t, NULL) AS type, COALESCE(p.proargmodes[a.ord], 'i') AS mode,
+                p.proargnames[a.ord] AS name
+            FROM pg_proc p, unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY AS a(t, ord)
+            WHERE p.oid = ? ORDER BY a.ord");
+        $stmt->execute([$oid]);
+        $args = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $inputIdx = [];
+        foreach ($args as $i => $a) {
+            if (in_array($a['mode'], ['i', 'b', 'v'], true)) {
+                $inputIdx[] = $i;
+            }
+        }
+        $withDefault = array_slice($inputIdx, count($inputIdx) - count($defaults));
+        $modeMap = ['i' => 'IN', 'o' => 'OUT', 'b' => 'INOUT', 'v' => 'VARIADIC'];
+        $params = [];
+        foreach ($args as $i => $a) {
+            if ($a['mode'] === 't') {
+                continue; // RETURNS TABLE column
+            }
+            $p = ['mode' => $modeMap[$a['mode']] ?? 'IN', 'name' => (string) ($a['name'] ?? ''), 'type' => (string) $a['type']];
+            $k = array_search($i, $withDefault, true);
+            if ($k !== false) {
+                $p['default'] = $defaults[$k] ?? null;
+            }
+            $params[] = $p;
+        }
+        return $params;
     }
 
     private static function bool($v): bool
@@ -310,32 +316,7 @@ final class PgSqlRoutineEditor extends RoutineEditor
         }
         $sql .= "\n LANGUAGE " . $language;
         if ($isFn) {
-            $sql .= "\n " . self::choice($def['volatility'] ?? '', self::VOLATILITY, 'volatility', 'VOLATILE');
-            if (!empty($def['strict'])) {
-                $sql .= "\n STRICT";
-            }
-            if (!empty($def['leakproof'])) {
-                $sql .= "\n LEAKPROOF";
-            }
-            $parallel = self::choice($def['parallel'] ?? '', self::PARALLEL, 'parallel safety', 'UNSAFE');
-            if ($parallel !== 'UNSAFE') {
-                $sql .= "\n PARALLEL " . $parallel;
-            }
-            foreach (['cost' => 'COST', 'rows' => 'ROWS'] as $k => $kw) {
-                if (isset($def[$k]) && $def[$k] !== '' && $def[$k] !== null) {
-                    if (!is_numeric($def[$k]) || (float) $def[$k] < 0) {
-                        throw ApiException::badRequest('Invalid ' . $k . ': ' . self::str($def[$k]));
-                    }
-                    $n = (float) $def[$k];
-                    $default = $k === 'cost' ? (in_array($language, ['c', 'internal'], true) ? 1.0 : 100.0) : 1000.0;
-                    if ($k === 'rows' && empty($def['returns_set']) && !preg_match('/^(SETOF|TABLE)\b/i', (string) ($def['returns'] ?? ''))) {
-                        continue;
-                    }
-                    if ($n !== $default) {
-                        $sql .= "\n " . $kw . ' ' . rtrim(rtrim(number_format($n, 4, '.', ''), '0'), '.');
-                    }
-                }
-            }
+            $sql .= self::functionOptions($def, $language);
         }
         if (self::choice($def['security'] ?? '', ['DEFINER', 'INVOKER'], 'security', 'INVOKER') === 'DEFINER') {
             $sql .= "\n SECURITY DEFINER";
@@ -350,6 +331,38 @@ final class PgSqlRoutineEditor extends RoutineEditor
             $sql .= "\nAS " . self::dollarQuote($body);
         }
         return ['sql' => $sql, 'type' => $head['type'], 'name' => $name, 'sig' => $head['sig']];
+    }
+
+    /** Volatility, STRICT, LEAKPROOF, PARALLEL, COST and ROWS clauses (functions only). */
+    private static function functionOptions(array $def, string $language): string
+    {
+        $sql = "\n " . self::choice($def['volatility'] ?? '', self::VOLATILITY, 'volatility', 'VOLATILE');
+        if (!empty($def['strict'])) {
+            $sql .= "\n STRICT";
+        }
+        if (!empty($def['leakproof'])) {
+            $sql .= "\n LEAKPROOF";
+        }
+        $parallel = self::choice($def['parallel'] ?? '', self::PARALLEL, 'parallel safety', 'UNSAFE');
+        if ($parallel !== 'UNSAFE') {
+            $sql .= "\n PARALLEL " . $parallel;
+        }
+        foreach (['cost' => 'COST', 'rows' => 'ROWS'] as $k => $kw) {
+            if (isset($def[$k]) && $def[$k] !== '' && $def[$k] !== null) {
+                if (!is_numeric($def[$k]) || (float) $def[$k] < 0) {
+                    throw ApiException::badRequest('Invalid ' . $k . ': ' . self::str($def[$k]));
+                }
+                $n = (float) $def[$k];
+                $default = $k === 'cost' ? (in_array($language, ['c', 'internal'], true) ? 1.0 : 100.0) : 1000.0;
+                if ($k === 'rows' && empty($def['returns_set']) && !preg_match('/^(SETOF|TABLE)\b/i', (string) ($def['returns'] ?? ''))) {
+                    continue;
+                }
+                if ($n !== $default) {
+                    $sql .= "\n " . $kw . ' ' . rtrim(rtrim(number_format($n, 4, '.', ''), '0'), '.');
+                }
+            }
+        }
+        return $sql;
     }
 
     /** "search_path=public, pg_temp" → search_path TO public, pg_temp (value kept, validated). */

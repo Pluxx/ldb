@@ -1,0 +1,318 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ldb\Db;
+
+use Ldb\Http\ApiException;
+
+/**
+ * Copies a database: CREATE DATABASE (same defaults) → every base table via SHOW CREATE TABLE
+ * (keeps indexes, foreign keys, AUTO_INCREMENT) + INSERT … SELECT (generated columns left out)
+ * with FOREIGN_KEY_CHECKS=0 → views (database qualifier rewritten, retried for dependencies)
+ * → routines, triggers, events (events disabled in a copy so they do not run twice).
+ * Objects that fail (e.g. DEFINER of another account without SET_USER_ID / SUPER) are
+ * retried without DEFINER, then reported in `skipped`. A failure while copying tables or
+ * data drops the half-created target again. $dropSource drops the source afterwards
+ * ("rename" = move), but only when nothing was skipped. Grants are not moved.
+ *
+ * Call plan(), then (unless previewing) execute(). The connection changes its current database on
+ * the way; MySqlDriver::copyDatabase() sets it right again.
+ */
+final class MySqlDatabaseCopy
+{
+    private const FK_CHECKS_OFF = 'SET FOREIGN_KEY_CHECKS = 0';
+    private const FK_CHECKS_ON = 'SET FOREIGN_KEY_CHECKS = 1';
+
+    /** Rounds of creating the objects that failed before (views may depend on each other). */
+    private const MAX_OBJECT_ROUNDS = 10;
+
+    private MySqlDriver $db;
+    private string $source;
+    private string $target;
+    private bool $dropSource;
+    private string $quotedSource;
+    private string $quotedTarget;
+
+    /**
+     * Statements in execution order. Kinds: session, core (a failure aborts the copy), object
+     * (best effort), drop. `type` is the counter in $copied the statement belongs to.
+     * @var array<int,array{kind:string,name:string,sql:string,type?:string}>
+     */
+    private array $plan = [];
+    /** @var array<int,array{type:string,name:string,error:string}> */
+    private array $skipped = [];
+    /** @var array<string,int> */
+    private array $copied = ['tables' => 0, 'views' => 0, 'routines' => 0, 'triggers' => 0, 'events' => 0];
+
+    public function __construct(MySqlDriver $db, string $source, string $target, bool $dropSource)
+    {
+        if ($target === '' || $target === $source) {
+            throw ApiException::badRequest('Choose a different name for the new database');
+        }
+        if (mb_strlen($target, 'UTF-8') > 64) {
+            throw ApiException::badRequest('Database names are limited to 64 characters');
+        }
+        $this->db = $db;
+        $this->source = $source;
+        $this->target = $target;
+        $this->dropSource = $dropSource;
+    }
+
+    /** Collect the statements without changing anything; selects the source database. @return array copyDatabase() result */
+    public function plan(): array
+    {
+        $defaults = $this->db->schemaDefaults($this->source);
+        if ($this->db->fetchValue('SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?', [$this->target]) !== null) {
+            throw new ApiException('Database ' . $this->target . ' already exists', 'bad_request', 409);
+        }
+        $this->quotedSource = $this->db->quoteIdentifier($this->source);
+        $this->quotedTarget = $this->db->quoteIdentifier($this->target);
+        $this->db->select($this->source);
+
+        $this->add('core', $this->target, 'CREATE DATABASE ' . $this->quotedTarget
+            . ' CHARACTER SET ' . $this->db->assertWord($defaults['charset'], 'charset')
+            . ' COLLATE ' . $this->db->assertWord($defaults['collation'], 'collation'));
+        $this->add('session', '', self::FK_CHECKS_OFF);
+        $this->add('session', '', 'USE ' . $this->quotedTarget);
+        $views = $this->planTables();
+        $objects = $this->objects($views);
+        foreach ($objects as [$group, $type, $name]) {
+            $this->planObject($group, $type, $name);
+        }
+        $this->add('session', '', self::FK_CHECKS_ON);
+        if ($this->dropSource) {
+            $this->add('drop', $this->source, 'DROP DATABASE ' . $this->quotedSource);
+        }
+
+        $warnings = ['copy_grants_not_copied'];
+        if ($this->dropSource) {
+            $warnings[] = 'move_drops_source';
+        }
+        if ($objects !== []) {
+            $warnings[] = 'copy_objects_best_effort';
+        }
+        return [
+            'sql' => array_column($this->plan, 'sql'),
+            'warnings' => $warnings,
+            'executed' => false,
+            'copied' => $this->copied,
+            'skipped' => $this->skipped,
+            'dropped' => false,
+        ];
+    }
+
+    /** Run the statements of plan(). @return array{executed:bool,copied:array,skipped:array,dropped:bool} */
+    public function execute(): array
+    {
+        $this->copyTables();
+        $this->createObjects();
+        $dropped = false;
+        if ($this->dropSource && $this->skipped === []) {
+            $this->db->exec('DROP DATABASE ' . $this->quotedSource);
+            $dropped = true;
+        }
+        return ['executed' => true, 'copied' => $this->copied, 'skipped' => $this->skipped, 'dropped' => $dropped];
+    }
+
+    // ------------------------------------------------------------------ planning
+
+    private function add(string $kind, string $name, string $sql, ?string $type = null): void
+    {
+        $this->plan[] = ['kind' => $kind, 'name' => $name, 'sql' => $sql] + ($type !== null ? ['type' => $type] : []);
+    }
+
+    /** Structure and data of every base table. @return string[] names of the views */
+    private function planTables(): array
+    {
+        $columns = $this->insertableColumns();
+        $views = [];
+        foreach ($this->db->fetchAll('SELECT TABLE_NAME AS name, TABLE_TYPE AS type FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME', [$this->source]) as $r) {
+            $name = (string) $r['name'];
+            $type = strtoupper((string) $r['type']);
+            if (strpos($type, 'VIEW') !== false) {
+                $views[] = $name;
+                continue;
+            }
+            if (!in_array($type, MySqlDriver::BASE_TABLE_TYPES, true)) {
+                $this->skip(strtolower($type), $name, 'not supported');
+                continue;
+            }
+            $this->add('core', $name, $this->definition($name, 'table'), 'tables');
+            if (!empty($columns[$name])) {
+                $list = implode(', ', $columns[$name]);
+                $quoted = $this->db->quoteIdentifier($name);
+                $this->add('core', $name, 'INSERT INTO ' . $this->quotedTarget . '.' . $quoted . ' (' . $list . ') SELECT ' . $list
+                    . ' FROM ' . $this->quotedSource . '.' . $quoted);
+            }
+        }
+        return $views;
+    }
+
+    /** @return array<string,string[]> table => quoted names of its columns that are not generated */
+    private function insertableColumns(): array
+    {
+        $columns = [];
+        foreach ($this->db->fetchAll(
+            'SELECT TABLE_NAME AS t, COLUMN_NAME AS c, GENERATION_EXPRESSION AS g FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION',
+            [$this->source],
+        ) as $r) {
+            if ($r['g'] === null || $r['g'] === '') {
+                $columns[(string) $r['t']][] = $this->db->quoteIdentifier((string) $r['c']);
+            }
+        }
+        return $columns;
+    }
+
+    /**
+     * @param string[] $views
+     * @return array<int,array{0:string,1:string,2:string}> [group in $copied, object type, name] in creation order
+     */
+    private function objects(array $views): array
+    {
+        $objects = [];
+        foreach ($views as $view) {
+            $objects[] = ['views', 'view', $view];
+        }
+        foreach ($this->db->listRoutines() as $r) {
+            $objects[] = ['routines', strtolower((string) $r['type']) === 'procedure' ? 'procedure' : 'function', (string) $r['name']];
+        }
+        foreach ($this->db->listTriggers() as $r) {
+            $objects[] = ['triggers', 'trigger', (string) $r['name']];
+        }
+        try {
+            foreach ($this->db->listEvents() as $r) {
+                $objects[] = ['events', 'event', (string) $r['name']];
+            }
+        } catch (\PDOException $e) {
+        }
+        return $objects;
+    }
+
+    private function planObject(string $group, string $type, string $name): void
+    {
+        try {
+            $ddl = $this->definition($name, $type);
+        } catch (\Throwable $e) {
+            $this->skip($type, $name, $e->getMessage());
+            return;
+        }
+        if ($type === 'view') {
+            // SHOW CREATE VIEW qualifies every column/table with the source database.
+            $ddl = str_replace($this->quotedSource . '.', $this->quotedTarget . '.', $ddl);
+        } else {
+            // MariaDB keeps the original text ("CREATE TRIGGER `src`.t … ON `src`.books"):
+            // retarget the object head only, never the body.
+            $ddl = MySqlDriver::retargetHead($ddl, $type, $this->quotedSource, $this->quotedTarget);
+        }
+        $this->add('object', $name, $ddl, $group);
+        if ($type === 'event' && !$this->dropSource) {
+            $this->add('object', $name, 'ALTER EVENT ' . $this->quotedTarget . '.' . $this->db->quoteIdentifier($name) . ' DISABLE');
+        }
+    }
+
+    private function definition(string $name, string $type): string
+    {
+        return rtrim($this->db->createStatement($name, $type), "; \t\r\n");
+    }
+
+    private function skip(string $type, string $name, string $error): void
+    {
+        $this->skipped[] = ['type' => $type, 'name' => $name, 'error' => $error];
+    }
+
+    // ------------------------------------------------------------------ execution
+
+    /** Create the target with its tables and data; a failure drops the half-created target again. */
+    private function copyTables(): void
+    {
+        $created = false;
+        $fkChecksOff = false;
+        try {
+            foreach ($this->plan as $step) {
+                if ($step['kind'] === 'drop' || $step['kind'] === 'object') {
+                    continue;
+                }
+                try {
+                    $this->db->exec($step['sql']);
+                } catch (\PDOException $e) {
+                    throw ApiException::dbError($e->getMessage(), $step['sql'], $e);
+                }
+                $created = true;
+                if ($step['sql'] === self::FK_CHECKS_OFF) {
+                    $fkChecksOff = true;
+                } elseif ($step['sql'] === self::FK_CHECKS_ON) {
+                    $fkChecksOff = false;
+                }
+                if (($step['type'] ?? '') === 'tables') {
+                    $this->copied['tables']++;
+                }
+            }
+        } catch (ApiException $e) {
+            if ($fkChecksOff) {
+                $this->quietly(self::FK_CHECKS_ON);
+            }
+            if ($created) {
+                $this->quietly('DROP DATABASE ' . $this->quotedTarget);
+            }
+            $this->quietly('USE ' . $this->quotedSource);
+            throw $e;
+        }
+    }
+
+    /** Views / routines / triggers / events: after the data; retried for view dependencies. */
+    private function createObjects(): void
+    {
+        $pending = array_filter($this->plan, static function (array $step): bool {
+            return $step['kind'] === 'object';
+        });
+        $this->quietly('USE ' . $this->quotedTarget);
+        for ($round = 0; $pending !== [] && $round < self::MAX_OBJECT_ROUNDS; $round++) {
+            $failed = [];
+            foreach ($pending as $step) {
+                $error = $this->tryObjectDdl($step['sql']);
+                if ($error !== null) {
+                    $failed[] = ['error' => $error] + $step; // the error of the last round is reported
+                } elseif (isset($step['type'])) {
+                    $this->copied[$step['type']]++;
+                }
+            }
+            $progress = count($failed) < count($pending);
+            $pending = $failed;
+            if (!$progress) {
+                break;
+            }
+        }
+        foreach ($pending as $step) {
+            $this->skip(rtrim($step['type'] ?? 'object', 's'), $step['name'], $step['error']);
+        }
+    }
+
+    /** Run an object DDL; on failure retry once without DEFINER. Returns the error or null. */
+    private function tryObjectDdl(string $sql): ?string
+    {
+        try {
+            $this->db->exec($sql);
+            return null;
+        } catch (\PDOException $e) {
+            $plain = preg_replace('/\sDEFINER\s*=\s*(?:`(?:[^`]|``)*`|\'(?:[^\']|\'\')*\'|[^\s@]+)(?:@(?:`(?:[^`]|``)*`|\'(?:[^\']|\'\')*\'|[^\s]+))?/i', '', $sql, 1);
+            if ($plain === null || $plain === $sql) {
+                return $e->getMessage();
+            }
+            try {
+                $this->db->exec($plain);
+                return null;
+            } catch (\PDOException $e2) {
+                return $e2->getMessage();
+            }
+        }
+    }
+
+    private function quietly(string $sql): void
+    {
+        try {
+            $this->db->exec($sql);
+        } catch (\PDOException $e) {
+        }
+    }
+}

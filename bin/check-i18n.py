@@ -1,8 +1,10 @@
-"""Compare locale key sets and {placeholders} against en.js. Usage: python3 check_i18n.py [--strict] <locales_dir> [code...]
+"""Compare locale key sets and {placeholders} against en.js. Usage: python3 bin/check-i18n.py [--strict] <locales_dir> [code...]
 --strict: exit 1 if any locale has missing keys or placeholder mismatches (extra keys allowed)."""
 import re, sys, pathlib
 args = [a for a in sys.argv[1:] if a != '--strict']
 strict = len(args) != len(sys.argv) - 1
+if not args:
+    sys.exit(__doc__)
 d = pathlib.Path(args[0])
 pat = re.compile(r"""^\s*['"]([\w.\-]+)['"]\s*:\s*(['"`])((?:\\.|(?!\2).)*)\2""", re.M)
 def load(p): return {k: v for k, _, v in pat.findall(p.read_text(encoding='utf-8'))}

@@ -74,11 +74,6 @@ final class SchemaSnapshot
         }
     }
 
-    public static function fromArray(array $data): self
-    {
-        return new self($data);
-    }
-
     private static function buildTable(string $name, array $t): array
     {
         $columns = [];
@@ -182,6 +177,17 @@ final class SchemaSnapshot
         return null;
     }
 
+    /** Foreign key of a table by name, or null. */
+    public function foreignKey(string $table, string $name): ?array
+    {
+        foreach ($this->tables[$table]['foreign_keys'] ?? [] as $fk) {
+            if ((string) $fk['name'] === $name) {
+                return $fk;
+            }
+        }
+        return null;
+    }
+
     /** Primary key columns of a table (from the primary index, else the columns' primary flag). */
     public function primaryKey(string $table): array
     {
@@ -212,20 +218,5 @@ final class SchemaSnapshot
             }
         }
         return null;
-    }
-
-    /** @return array<string,mixed> */
-    public function toArray(): array
-    {
-        return [
-            'driver' => $this->driver,
-            'database' => $this->database,
-            'schema' => $this->schema,
-            'tables' => $this->tables,
-            'views' => $this->views,
-            'routines' => $this->routines,
-            'triggers' => $this->triggers,
-            'events' => $this->events,
-        ];
     }
 }

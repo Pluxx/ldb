@@ -9,6 +9,7 @@ use Ldb\Db\MySqlDriver;
 use Ldb\Db\PgSqlDriver;
 use Ldb\Db\SqlSrvDriver;
 use Ldb\Http\ApiException;
+use PDO;
 
 /**
  * Structured privileges of one account (server.privileges*, ARCHITECTURE.md "Privileges").
@@ -55,6 +56,13 @@ abstract class PrivilegeManager
 
     /** @return array<int,array{sql:string,db:?string}> */
     abstract public function dropRole(string $name, ?string $host): array;
+
+    protected function rows(string $sql, array $params = []): array
+    {
+        $st = $this->db->pdo()->prepare($sql);
+        $st->execute($params);
+        return $st->fetchAll(PDO::FETCH_ASSOC);
+    }
 
     /** Databases referenced by a change spec (object-level state must be read there). */
     protected function referencedDatabases(array $changes): array

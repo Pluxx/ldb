@@ -22,7 +22,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Environment tags:** presets can set `'env' => 'production' | 'staging' | 'development' | 'test'`; LDB shows a coloured badge, a stripe at the top of the window and a tab-title prefix for such connections.
 - **Browser tests:** a Playwright suite (`npm run test:e2e`, desktop, mobile and right-to-left projects, axe accessibility checks) that runs against DDEV or the docker compose stack, each spec in its own throw-away database, and an `e2e` CI job; [TESTING.md](TESTING.md) describes every test layer and what a new feature must add.
 
+- **SQL suggestions** follow the position in the statement: tables after `FROM` / `JOIN` / `INTO`, columns of the tables in use elsewhere; aliases, CTE names, `schema.table` and comma joins are understood, columns shared by several tables are offered qualified (`u.id`), names match in the middle (`email` finds `user_email`), and names that need quotes get them.
+- **Tab completes** the word before the cursor even when the suggestion list is closed, and indents when there is nothing to complete.
+
 ### Changed
+- Smoother interface: dialogs, menus and toasts also animate out, the tab underline slides, theme changes cross-fade, and loading placeholders appear only when loading takes noticeable time. All of it respects "reduce motion".
+- Faster input: the SQL editor updates only changed lines (long scripts), the data grid reuses rows while scrolling and selecting, and view code is loaded when a link is hovered or focused.
+- Paging in Browse starts at the first row of the new page. On touch screens, opening the sidebar no longer raises the keyboard.
 - Browse toolbar collapses secondary buttons to icons when labels don't fit (long translations), keeping the search field usable; a "Sorted by … (hidden)" chip shows a sort on a hidden column.
 - Record view shows the absolute row number and continues on the previous/next page.
 - SQL editor: one export menu per result set (set 1 also has "Export result…").
@@ -38,7 +44,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The configuration error page shows no details to visitors; they go to the error log and `bin/setup --check`.
 
 ### Fixed
+- SQL suggestions: Enter no longer replaces a finished word or a new alias (`FROM users u` became `UNION`); no suggestions inside multi-line strings and comments; aliases of other statements are ignored; tables created in the editor appear at once; switching query tabs quickly no longer mixes up databases; Shift+Tab outdents while the list is open.
+- Sidebar: the refresh button no longer leaves expanded databases on placeholders, and reloads keep the tree visible; the closed sidebar drawer on phones can no longer receive keyboard focus.
 - **SQL Server:** running a procedure with input arguments works; index health never suggests dropping a clustered index; column profiles of small tables are no longer empty; Stop no longer ends an idle or reused session; column permissions are listed correctly; with pdo_dblib new columns are nullable by default; the demo seed can be applied again safely.
+- MySQL / MariaDB: foreign-key dropdowns show the label column of the referenced row and search it.
+- Schema diff: a migration that drops or replaces a view whose definition cannot be read no longer fails.
+- Sidebar: dropping or emptying something asks first and then always acts on the connection the menu was opened on, also when another connection was opened while the question was shown.
+- Schema diff: tables, columns and views with numeric names (`2024`) can be compared; swapping or changing the databases during a comparison discards its late result.
+- MySQL / MariaDB: a `CALL` whose result is longer than the row limit no longer breaks the connection; several grants on one database are all shown in the privileges editor; copying a database reports the last error of an object that could not be created.
+- **SQL Server:** the table DDL includes comments on computed columns; "New user" offers the matching roles (`db_owner`, `db_datareader`) instead of MySQL grants and no host field.
+- Data grid: a rejected edit is undone on its own row, not on the page loaded meanwhile; Shift+Space extends the selection; Shift ranges do not start on the page before; applying changes to a table without a primary key no longer selects every row; "View value" is not offered for DEFAULT.
+- Database page: Shift-click selects a range of tables. Opening a table puts the focus on the grid every time and does not take it from the search field.
+- Row form: fields with the value 0 or an empty text can be edited.
+- SQL editor: opening a history entry also selects its database and loads its suggestions; the side panel docks instead of closing when the window gets wide.
+- Import: changing the delimiter, enclosure or encoding maps the file columns again.
+- ER diagram: a table keeps its new position when the drag is interrupted; the picked column stays marked after a redraw.
+- Privileges: a database that cannot be loaded shows the error and keeps the one before. Monitor: changing the interval or pausing cancels the running request reliably.
+- Login: choosing a driver with the arrow keys leaves the preset, like a click.
 - Table editor: Enter on an exactly typed type no longer picks the first type; no stray "null" text in the structure and bulk bars; buttons are named correctly for screen readers on phones and in the top bar.
 - Boolean options written as strings (`'false'`, `'no'`, `'off'`) are read as false; a preset restriction written as a single string restricts instead of allowing all presets.
 - Browse clears the row selection after paging, sorting or filtering; a stopped or failed load keeps the shown page and says so instead of "No rows".

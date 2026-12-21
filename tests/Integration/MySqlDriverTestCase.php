@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ldb\Tests\Integration;
 
+use Ldb\Db\ForeignKeyValues;
 use Ldb\Db\MySqlDriver;
 use Ldb\Http\ApiException;
 use PHPUnit\Framework\TestCase;
@@ -189,7 +190,7 @@ abstract class MySqlDriverTestCase extends TestCase
         $this->assertSame(6, $a['rows'][0][4]['length']);
 
         $this->assertSame(1, self::$d->updateRow('authors', ['id' => $bobId], ['bio' => 'x']));
-        $fv = self::$d->fkValues('books', 'author_id', 'bo');
+        $fv = (new ForeignKeyValues(self::$d))->find('books', 'author_id', 'bo');
         $this->assertSame('Bob', $fv[0]['label']);
         $first = self::$d->query('SELECT id FROM books ORDER BY id LIMIT 2', 10)['rows'];
         $this->assertSame(2, self::$d->deleteRows('books', [['id' => $first[0][0]], ['id' => $first[1][0]]]));
@@ -306,6 +307,16 @@ abstract class MySqlDriverTestCase extends TestCase
         $this->assertSame(1, (int) $d->query('SELECT 1 AS one', 10)['rows'][0][0]);
         // plain statements have no more_results
         $this->assertArrayNotHasKey('more_results', $d->query('SELECT 1', 10));
+        // sets over the row limit: the rest of each set is skipped, the connection stays in sync
+        $d->query('DROP PROCEDURE IF EXISTS p_long', 1);
+        $d->query('CREATE PROCEDURE p_long() BEGIN SELECT 1 AS a UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4; SELECT 5 AS b UNION ALL SELECT 6 UNION ALL SELECT 7; END', 1);
+        $l = $d->query("/* two sets */ CALL p_long()", 2);
+        $this->assertTrue($l['truncated']);
+        $this->assertCount(2, $l['rows']);
+        $this->assertCount(2, $l['more_results'][0]['rows']);
+        $this->assertTrue($l['more_results'][0]['truncated']);
+        $this->assertSame(1, (int) $d->query('SELECT 1', 10)['rows'][0][0]);
+        $d->query('DROP PROCEDURE p_long', 1);
         // procedure without result set: OK packet only
         $d->query('DROP PROCEDURE IF EXISTS p_none', 1);
         $d->query('CREATE PROCEDURE p_none() BEGIN DO 1; END', 1);

@@ -124,13 +124,6 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
 
     public function catalog(): array
     {
-        $map = static function (array $a): array {
-            $out = [];
-            foreach ($a as $name => $group) {
-                $out[] = ['name' => $name, 'group' => $group];
-            }
-            return $out;
-        };
         $db = self::DATABASE;
         $tb = self::TABLE;
         if ($this->mariaDb) {
@@ -138,10 +131,10 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
             $tb['DELETE HISTORY'] = 'data';
         }
         return [
-            'global' => $map($this->global),
-            'database' => $map($db),
-            'table' => $map($tb),
-            'column' => $map(array_fill_keys(self::COLUMN, 'data')),
+            'global' => self::catalogLevel($this->global),
+            'database' => self::catalogLevel($db),
+            'table' => self::catalogLevel($tb),
+            'column' => self::catalogLevel(array_fill_keys(self::COLUMN, 'data')),
         ];
     }
 
@@ -211,35 +204,56 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
         $acct = $this->mariaDb && !empty($current['account']['is_role'])
             ? $this->ident($user, 'role name', 128)
             : $this->account($user, $host);
-        $self = !empty($current['self']);
-        $st = [];
-        $warnings = [];
-        $lockout = [];
-        $cat = $this->catalog();
-        $wl = static fn(string $lvl): array => array_column($cat[$lvl], 'name');
+        $plan = new PrivilegePlan($acct, $current);
+        $this->planAccountOptions($plan, $this->section($changes, 'account'), $changes);
+        $roles = $this->section($changes, 'roles');
+        $this->planRoles($plan, $roles);
+        $this->planGlobal($plan, $this->section($changes, 'global'));
+        $this->planDatabases($plan, $this->entries($changes, 'databases'));
+        $this->planTables($plan, $this->entries($changes, 'tables'));
+        $this->planColumns($plan, $this->entries($changes, 'columns'));
+        $this->planDefaultRoles($plan, $roles); // after the role grants
+        $this->planRename($plan, $user, $host, $this->section($changes, 'rename')); // last
+        return $plan->toArray();
+    }
 
-        // account options: one ALTER USER (REQUIRE, WITH limits, lock, password expiry)
-        $parts = [];
-        $account = $this->section($changes, 'account');
-        foreach (array_keys($account) as $k) {
-            if (!in_array($k, ['lock', 'unlock', 'password_expire', 'require_ssl'], true)) {
-                throw ApiException::badRequest('Unknown account option: ' . $k);
-            }
+    /** One ALTER USER for REQUIRE, WITH limits, ACCOUNT LOCK and PASSWORD EXPIRE. */
+    private function planAccountOptions(PrivilegePlan $plan, array $account, array $changes): void
+    {
+        self::checkOptions($account, ['lock', 'unlock', 'password_expire', 'require_ssl'], 'account');
+        $parts = array_filter([
+            $this->requireClause($plan, $account),
+            $this->limitsClause($plan, $this->section($changes, 'limits')),
+            $this->lockClause($plan, $account),
+            $this->passwordExpireClause($plan, $account),
+        ]);
+        if ($parts) {
+            $plan->add('ALTER USER ' . $plan->grantee . ' ' . implode(' ', $parts));
         }
-        if (array_key_exists('require_ssl', $account) && $account['require_ssl'] !== null) {
-            $r = $account['require_ssl'];
-            $r = $r === true ? 'SSL' : ($r === false ? 'NONE' : strtoupper((string) $r));
-            if (!in_array($r, ['NONE', 'SSL', 'X509'], true)) {
-                throw ApiException::badRequest('require_ssl must be NONE, SSL or X509');
-            }
-            if ($current === null || strtoupper((string) ($current['account']['require_ssl'] ?? '')) !== $r) {
-                $parts[] = 'REQUIRE ' . $r;
-                if ($self && $r !== 'NONE') {
-                    $lockout[] = 'require_ssl_self';
-                }
-            }
+    }
+
+    private function requireClause(PrivilegePlan $plan, array $account): ?string
+    {
+        $r = $account['require_ssl'] ?? null;
+        if ($r === null) {
+            return null;
         }
-        $limits = $this->section($changes, 'limits');
+        $r = $r === true ? 'SSL' : ($r === false ? 'NONE' : strtoupper((string) $r));
+        if (!in_array($r, ['NONE', 'SSL', 'X509'], true)) {
+            throw ApiException::badRequest('require_ssl must be NONE, SSL or X509');
+        }
+        if ($plan->current !== null && strtoupper((string) ($plan->current['account']['require_ssl'] ?? '')) === $r) {
+            return null;
+        }
+        if ($r !== 'NONE') {
+            $plan->lockoutRisk('require_ssl_self');
+        }
+        return 'REQUIRE ' . $r;
+    }
+
+    private function limitsClause(PrivilegePlan $plan, array $limits): ?string
+    {
+        $current = $plan->current;
         $with = [];
         foreach ($limits as $k => $v) {
             if ($k === 'max_statement_time' && $this->mariaDb) {
@@ -266,9 +280,11 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
                 $with[] = strtoupper($k) . ' ' . $n;
             }
         }
-        if ($with) {
-            $parts[] = 'WITH ' . implode(' ', $with);
-        }
+        return $with ? 'WITH ' . implode(' ', $with) : null;
+    }
+
+    private function lockClause(PrivilegePlan $plan, array $account): ?string
+    {
         $lock = $this->optBool($account, 'lock');
         if ($this->optBool($account, 'unlock') === true) {
             if ($lock === true) {
@@ -276,137 +292,146 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
             }
             $lock = false;
         }
-        if ($lock !== null && !$this->supportsAccountLock()) {
+        if ($lock === null) {
+            return null;
+        }
+        if (!$this->supportsAccountLock()) {
             throw ApiException::unsupported('ACCOUNT LOCK needs MySQL 5.7.6 or MariaDB 10.4.2');
         }
-        if ($lock !== null && ($current === null || (bool) ($current['account']['locked'] ?? !$lock) !== $lock)) {
-            $parts[] = $lock ? 'ACCOUNT LOCK' : 'ACCOUNT UNLOCK';
-            if ($lock && $self) {
-                $lockout[] = 'lock_self';
-            }
+        if ($plan->current !== null && (bool) ($plan->current['account']['locked'] ?? !$lock) === $lock) {
+            return null;
         }
-        if (array_key_exists('password_expire', $account) && $account['password_expire'] !== null && $account['password_expire'] !== false) {
-            if (!$this->supportsPasswordExpire()) {
-                throw ApiException::unsupported('PASSWORD EXPIRE needs MySQL 5.7.4 or MariaDB 10.4.3');
-            }
-            $pe = $account['password_expire'];
-            if ($pe === true || $pe === 'now') {
-                $parts[] = 'PASSWORD EXPIRE';
-                if ($self) {
-                    $lockout[] = 'expire_self';
-                }
-            } elseif ($pe === 'never') {
-                $parts[] = 'PASSWORD EXPIRE NEVER';
-            } elseif ($pe === 'default') {
-                $parts[] = 'PASSWORD EXPIRE DEFAULT';
-            } elseif ((is_int($pe) || (is_string($pe) && ctype_digit($pe))) && (int) $pe >= 1 && (int) $pe <= 65535) {
-                $parts[] = 'PASSWORD EXPIRE INTERVAL ' . (int) $pe . ' DAY';
-            } else {
-                throw ApiException::badRequest('Invalid password_expire');
-            }
+        if ($lock) {
+            $plan->lockoutRisk('lock_self');
         }
-        if ($parts) {
-            $st[] = self::stmt('ALTER USER ' . $acct . ' ' . implode(' ', $parts));
-        }
+        return $lock ? 'ACCOUNT LOCK' : 'ACCOUNT UNLOCK';
+    }
 
-        // roles
-        $roles = $this->section($changes, 'roles');
-        foreach (array_keys($roles) as $k) {
-            if (!in_array($k, ['add', 'remove', 'default'], true)) {
-                throw ApiException::badRequest('Unknown roles option: ' . $k);
-            }
+    private function passwordExpireClause(PrivilegePlan $plan, array $account): ?string
+    {
+        $pe = $account['password_expire'] ?? null;
+        if ($pe === null || $pe === false) {
+            return null;
         }
-        $roleAdd = [];
-        $roleRemove = [];
-        if ($roles) {
-            if (!$this->supportsRoles()) {
-                throw ApiException::unsupported('Roles need MySQL 8.0 or MariaDB 10.0.5');
-            }
-            $available = $current['roles']['available'] ?? null;
-            $granted = $current['roles']['granted'] ?? null;
-            foreach ((array) ($roles['add'] ?? []) as $r) {
-                $ref = $this->roleRef($r, $this->rolesHaveHost());
-                if ($available !== null && !self::hasRole($available, $ref)) {
-                    throw ApiException::badRequest('Unknown role: ' . $ref['name']);
-                }
-                if ($granted === null || !self::hasRole($granted, $ref)) {
-                    $roleAdd[] = $ref;
-                }
-            }
-            foreach ((array) ($roles['remove'] ?? []) as $r) {
-                $ref = $this->roleRef($r, $this->rolesHaveHost());
-                if ($granted === null || self::hasRole($granted, $ref)) {
-                    $roleRemove[] = $ref;
-                }
-            }
+        if (!$this->supportsPasswordExpire()) {
+            throw ApiException::unsupported('PASSWORD EXPIRE needs MySQL 5.7.4 or MariaDB 10.4.3');
         }
-        if ($roleRemove) {
-            if ($this->mariaDb) {
-                foreach ($roleRemove as $r) {
-                    $st[] = self::stmt('REVOKE ' . $this->role($r) . ' FROM ' . $acct);
-                }
-            } else {
-                $st[] = self::stmt('REVOKE ' . implode(', ', array_map([$this, 'role'], $roleRemove)) . ' FROM ' . $acct);
-            }
+        if ($pe === true || $pe === 'now') {
+            $plan->lockoutRisk('expire_self');
+            return 'PASSWORD EXPIRE';
         }
-        if ($roleAdd) {
-            if ($this->mariaDb) {
-                foreach ($roleAdd as $r) {
-                    $st[] = self::stmt('GRANT ' . $this->role($r) . ' TO ' . $acct);
-                }
-            } else {
-                $st[] = self::stmt('GRANT ' . implode(', ', array_map([$this, 'role'], $roleAdd)) . ' TO ' . $acct);
-            }
+        if ($pe === 'never') {
+            return 'PASSWORD EXPIRE NEVER';
         }
+        if ($pe === 'default') {
+            return 'PASSWORD EXPIRE DEFAULT';
+        }
+        if ((is_int($pe) || (is_string($pe) && ctype_digit($pe))) && (int) $pe >= 1 && (int) $pe <= 65535) {
+            return 'PASSWORD EXPIRE INTERVAL ' . (int) $pe . ' DAY';
+        }
+        throw ApiException::badRequest('Invalid password_expire');
+    }
 
-        // global
-        $g = $this->addRemove($this->section($changes, 'global'), $wl('global'), 'global', self::ALIASES);
-        $cur = $current !== null ? array_map([self::class, 'canon'], (array) ($current['global'] ?? [])) : null;
-        $g = self::effective($g, $cur);
-        if ($self && $g['remove']) {
-            if (array_intersect($g['remove'], self::CRITICAL)) {
-                $lockout[] = 'revoke_admin';
+    private function planRoles(PrivilegePlan $plan, array $roles): void
+    {
+        self::checkOptions($roles, ['add', 'remove', 'default'], 'roles');
+        if (!$roles) {
+            return;
+        }
+        if (!$this->supportsRoles()) {
+            throw ApiException::unsupported('Roles need MySQL 8.0 or MariaDB 10.0.5');
+        }
+        $available = $plan->current['roles']['available'] ?? null;
+        $granted = $plan->current['roles']['granted'] ?? null;
+        $add = [];
+        $remove = [];
+        foreach ((array) ($roles['add'] ?? []) as $r) {
+            $ref = $this->roleRef($r, $this->rolesHaveHost());
+            if ($available !== null && !self::hasRole($available, $ref)) {
+                throw ApiException::badRequest('Unknown role: ' . $ref['name']);
             }
-            if ($cur !== null && $cur !== [] && !array_diff($cur, $g['remove'])) {
-                $lockout[] = 'revoke_all';
+            if ($granted === null || !self::hasRole($granted, $ref)) {
+                $add[] = $this->role($ref);
             }
         }
-        $st = array_merge($st, $this->grantRevoke('*.*', $g, $acct));
+        foreach ((array) ($roles['remove'] ?? []) as $r) {
+            $ref = $this->roleRef($r, $this->rolesHaveHost());
+            if ($granted === null || self::hasRole($granted, $ref)) {
+                $remove[] = $this->role($ref);
+            }
+        }
+        foreach ($this->roleLists($remove) as $list) {
+            $plan->add('REVOKE ' . $list . ' FROM ' . $plan->grantee);
+        }
+        foreach ($this->roleLists($add) as $list) {
+            $plan->add('GRANT ' . $list . ' TO ' . $plan->grantee);
+        }
+    }
 
-        // databases
-        foreach ($this->entries($changes, 'databases') as $e) {
+    /**
+     * Role lists to GRANT / REVOKE, one per statement: MariaDB takes a single role at a time.
+     * @param string[] $roles quoted names
+     * @return string[]
+     */
+    private function roleLists(array $roles): array
+    {
+        return $this->mariaDb || !$roles ? $roles : [implode(', ', $roles)];
+    }
+
+    private function planGlobal(PrivilegePlan $plan, array $global): void
+    {
+        $ar = $this->addRemove($global, $this->whitelist('global'), 'global', self::ALIASES);
+        $now = $plan->current !== null ? array_map([self::class, 'canon'], (array) ($plan->current['global'] ?? [])) : null;
+        $ar = self::effective($ar, $now);
+        if (array_intersect($ar['remove'], self::CRITICAL)) {
+            $plan->lockoutRisk('revoke_admin');
+        }
+        if ($ar['remove'] && $now && !array_diff($now, $ar['remove'])) {
+            $plan->lockoutRisk('revoke_all');
+        }
+        $this->grantRevoke($plan, '*.*', $ar);
+    }
+
+    private function planDatabases(PrivilegePlan $plan, array $entries): void
+    {
+        $whitelist = $this->whitelist('database');
+        foreach ($entries as $e) {
             $db = $this->nameField($e, 'db', 64);
             $pat = !empty($e['pattern']);
-            $ar = $this->addRemove($e, $wl('database'), 'database ' . $db, self::ALIASES);
-            $ar = self::effective($ar, self::findPrivs($current['databases'] ?? null, ['db' => $db, 'pattern' => $pat]));
-            if ($self && $ar['remove'] && $current !== null) {
-                $now = self::findPrivs($current['databases'] ?? null, ['db' => $db, 'pattern' => $pat]) ?? [];
-                if ($now && !array_diff($now, $ar['remove'])) {
-                    $lockout[] = 'revoke_database';
-                }
+            $ar = $this->addRemove($e, $whitelist, 'database ' . $db, self::ALIASES);
+            $now = self::findPrivs($plan->current['databases'] ?? null, ['db' => $db, 'pattern' => $pat]);
+            $ar = self::effective($ar, $now);
+            if ($ar['remove'] && $now && !array_diff($now, $ar['remove'])) {
+                $plan->lockoutRisk('revoke_database');
             }
-            $st = array_merge($st, $this->grantRevoke($this->onDb($db, $pat), $ar, $acct));
+            $this->grantRevoke($plan, $this->onDb($db, $pat), $ar);
         }
+    }
 
-        // tables
-        foreach ($this->entries($changes, 'tables') as $e) {
+    private function planTables(PrivilegePlan $plan, array $entries): void
+    {
+        $whitelist = $this->whitelist('table');
+        foreach ($entries as $e) {
             $db = $this->nameField($e, 'db', 64);
             $table = $this->nameField($e, 'table', 64);
-            $ar = $this->addRemove($e, $wl('table'), 'table ' . $table, self::ALIASES);
-            $ar = self::effective($ar, self::findPrivs($current['tables'] ?? null, ['db' => $db, 'table' => $table]));
-            $st = array_merge($st, $this->grantRevoke($this->onTable($db, $table), $ar, $acct));
+            $ar = $this->addRemove($e, $whitelist, 'table ' . $table, self::ALIASES);
+            $ar = self::effective($ar, self::findPrivs($plan->current['tables'] ?? null, ['db' => $db, 'table' => $table]));
+            $this->grantRevoke($plan, $this->onTable($db, $table), $ar);
         }
+    }
 
-        // columns: one GRANT / REVOKE per table listing priv (col, …)
+    private function planColumns(PrivilegePlan $plan, array $entries): void
+    {
         $byTable = [];
-        foreach ($this->entries($changes, 'columns') as $e) {
+        foreach ($entries as $e) {
             $db = $this->nameField($e, 'db', 64);
             $table = $this->nameField($e, 'table', 64);
             $col = $this->nameField($e, 'column', 64);
             $ar = $this->addRemove($e, self::COLUMN, 'column ' . $col, self::ALIASES);
-            $ar = self::effective($ar, self::findPrivs($current['columns'] ?? null, ['db' => $db, 'table' => $table, 'column' => $col]));
+            $ar = self::effective($ar, self::findPrivs($plan->current['columns'] ?? null, ['db' => $db, 'table' => $table, 'column' => $col]));
             $key = $db . "\0" . $table;
             $byTable[$key]['on'] = $this->onTable($db, $table);
+            $byTable[$key]['db'] = null;
             $this->ident($col, 'column name');
             foreach (['add', 'remove'] as $op) {
                 foreach ($ar[$op] as $p) {
@@ -414,75 +439,55 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
                 }
             }
         }
-        foreach ($byTable as $t) {
-            foreach (['remove' => ['REVOKE', ' FROM '], 'add' => ['GRANT', ' TO ']] as $op => [$verb, $prep]) {
-                if (empty($t[$op])) {
-                    continue;
-                }
-                $list = [];
-                foreach (self::COLUMN as $p) {
-                    if (!empty($t[$op][$p])) {
-                        $list[] = $p . ' (' . implode(', ', array_map(fn($c) => $this->ident($c), array_values(array_unique($t[$op][$p])))) . ')';
-                    }
-                }
-                $st[] = self::stmt($verb . ' ' . implode(', ', $list) . ' ON ' . $t['on'] . $prep . $acct);
-            }
-        }
+        $this->planColumnGrants($plan, $byTable, self::COLUMN);
+    }
 
-        // default roles (after role grants)
-        if (array_key_exists('default', $roles) && $roles['default'] !== null) {
-            if (!is_array($roles['default'])) {
-                throw ApiException::badRequest('roles.default must be a list');
-            }
-            $defs = array_map(fn($r) => $this->roleRef($r, $this->rolesHaveHost()), $roles['default']);
-            if ($this->mariaDb && count($defs) > 1) {
-                throw ApiException::badRequest('MariaDB supports only one default role');
-            }
-            $currentDefaults = $current['roles']['default'] ?? null;
-            $same = $currentDefaults !== null && count($currentDefaults) === count($defs);
-            if ($same) {
-                foreach ($defs as $d) {
-                    if (!self::hasRole($currentDefaults, $d)) {
-                        $same = false;
-                    }
-                }
-            }
-            if (!$same) {
-                $list = $defs ? implode(', ', array_map([$this, 'role'], $defs)) : 'NONE';
-                $st[] = self::stmt('SET DEFAULT ROLE ' . $list . ($this->mariaDb ? ' FOR ' : ' TO ') . $acct);
-            }
+    private function planDefaultRoles(PrivilegePlan $plan, array $roles): void
+    {
+        if (!isset($roles['default'])) {
+            return;
         }
-
-        // rename (last)
-        $rename = $this->section($changes, 'rename');
-        if ($rename) {
-            $newUser = isset($rename['user']) && is_string($rename['user']) ? $rename['user'] : $user;
-            $newHost = isset($rename['host']) && is_string($rename['host']) && $rename['host'] !== '' ? $rename['host'] : ($host ?? '%');
-            $to = $this->account($newUser, $newHost);
-            if ($to !== $acct) {
-                $st[] = self::stmt('RENAME USER ' . $acct . ' TO ' . $to);
-                if ($self) {
-                    $lockout[] = 'rename_self';
-                }
-            }
+        if (!is_array($roles['default'])) {
+            throw ApiException::badRequest('roles.default must be a list');
         }
+        $defs = array_map(fn($r) => $this->roleRef($r, $this->rolesHaveHost()), $roles['default']);
+        if ($this->mariaDb && count($defs) > 1) {
+            throw ApiException::badRequest('MariaDB supports only one default role');
+        }
+        $now = $plan->current['roles']['default'] ?? null;
+        if ($now !== null && count($now) === count($defs)
+            && !array_filter($defs, static fn($d) => !self::hasRole($now, $d))) {
+            return;
+        }
+        $list = $defs ? implode(', ', array_map([$this, 'role'], $defs)) : 'NONE';
+        $plan->add('SET DEFAULT ROLE ' . $list . ($this->mariaDb ? ' FOR ' : ' TO ') . $plan->grantee);
+    }
 
-        return ['statements' => $st, 'warnings' => $warnings, 'self_lockout' => array_values(array_unique($lockout))];
+    private function planRename(PrivilegePlan $plan, string $user, ?string $host, array $rename): void
+    {
+        if (!$rename) {
+            return;
+        }
+        $newUser = isset($rename['user']) && is_string($rename['user']) ? $rename['user'] : $user;
+        $newHost = isset($rename['host']) && is_string($rename['host']) && $rename['host'] !== '' ? $rename['host'] : ($host ?? '%');
+        $to = $this->account($newUser, $newHost);
+        if ($to !== $plan->grantee) {
+            $plan->add('RENAME USER ' . $plan->grantee . ' TO ' . $to);
+            $plan->lockoutRisk('rename_self');
+        }
     }
 
     /** REVOKE then GRANT on one object; GRANT OPTION becomes WITH GRANT OPTION. */
-    private function grantRevoke(string $on, array $ar, string $acct): array
+    private function grantRevoke(PrivilegePlan $plan, string $on, array $ar): void
     {
-        $out = [];
         if ($ar['remove']) {
-            $out[] = self::stmt('REVOKE ' . implode(', ', $ar['remove']) . ' ON ' . $on . ' FROM ' . $acct);
+            $plan->add('REVOKE ' . implode(', ', $ar['remove']) . ' ON ' . $on . ' FROM ' . $plan->grantee);
         }
         if ($ar['add']) {
             $go = in_array('GRANT OPTION', $ar['add'], true);
             $privs = array_values(array_diff($ar['add'], ['GRANT OPTION']));
-            $out[] = self::stmt('GRANT ' . ($privs ? implode(', ', $privs) : 'USAGE') . ' ON ' . $on . ' TO ' . $acct . ($go ? ' WITH GRANT OPTION' : ''));
+            $plan->add('GRANT ' . ($privs ? implode(', ', $privs) : 'USAGE') . ' ON ' . $on . ' TO ' . $plan->grantee . ($go ? ' WITH GRANT OPTION' : ''));
         }
-        return $out;
     }
 
     public function createRole(string $name, ?string $host): array

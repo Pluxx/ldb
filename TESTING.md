@@ -114,6 +114,7 @@ The tests expect the presets `mariadb`, `mysql`, `pgsql` and `mariadb-ro` (read-
 | `insights.spec.mjs` | size bars, duplicate/redundant indexes, table without primary key |
 | `navigation.spec.mjs` | command palette, pin/unpin, pinned sidebar section, sidebar tree, breadcrumbs |
 | `import-export.spec.mjs` | CSV export (download), CSV import |
+| `interactions.spec.mjs` | actions stay on their connection, Shift ranges, rejected edits, focus, history panel, CSV column mapping, interrupted compare / ER drag, driver cards by keyboard |
 | `i18n.spec.mjs` | key screens without horizontal overflow (also in Arabic), language switch to RTL, German labels |
 | `a11y.spec.mjs` | axe-core (WCAG 2.1 A/AA) on login, server, browse, SQL editor, statistics, insights; fails on serious/critical |
 

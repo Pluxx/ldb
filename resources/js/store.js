@@ -11,7 +11,7 @@
  *   subscribe: (fn: (state: T, prev: T) => void) => () => void,
  *   select: <K extends keyof T>(key: K, fn: (value: T[K], prev: T[K]) => void) => () => void}}
  */
-export function createStore(initial) {
+function createStore(initial) {
   let state = { ...initial };
   const subs = new Set();
   return {
@@ -38,7 +38,7 @@ export function createStore(initial) {
  * Minimal pub/sub bus.
  * @returns {{on: (ev: string, fn: Function) => () => void, emit: (ev: string, payload?: any) => void}}
  */
-export function createBus() {
+function createBus() {
   const map = new Map();
   return {
     on(ev, fn) {

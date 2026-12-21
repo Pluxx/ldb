@@ -3,7 +3,7 @@
  * links instead of buttons when `href` is given). Scrolls horizontally on small screens.
  * @module ui/tabs
  */
-import { h, cls, uid } from './dom.js';
+import { h, cls, uid, reducedMotion } from './dom.js';
 import { icon } from './icons.js';
 import { t } from '../i18n/index.js';
 
@@ -24,6 +24,7 @@ import { t } from '../i18n/index.js';
  * @param {object} o
  * @param {TabItem[]} o.items
  * @param {string} [o.active]
+ * @param {string} [o.from]      previously active tab (link tabs are rebuilt per route): the underline slides from it
  * @param {(id: string) => void} [o.onSelect]
  * @param {(id: string) => void} [o.onClose]
  * @param {() => void} [o.onAdd]       shows a "+" button
@@ -48,13 +49,27 @@ export function createTabs(o) {
     el.appendChild(h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon mb-1 shrink-0', 'aria-label': t('tabs.add'), title: t('tabs.add'), onClick: () => o.onAdd() }, icon('plus')));
   }
 
+  /** Slide the underline from one tab to another (before the next paint, so nothing jumps). */
+  function slide(from, to) {
+    if (variant !== 'underline' || from === undefined || from === to || reducedMotion()) return;
+    requestAnimationFrame(() => {
+      const tab = (id) => list.querySelector(`[data-id="${CSS.escape(id)}"]`);
+      const a = tab(from)?.getBoundingClientRect();
+      const b = tab(to)?.getBoundingClientRect();
+      const bar = tab(to)?.querySelector('.tab-bar');
+      if (!a?.width || !b?.width || !bar?.animate) return;
+      bar.animate([{ transform: `translateX(${a.left - b.left}px) scaleX(${a.width / b.width})` }, { transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+    });
+  }
+
   function render() {
+    const hadFocus = list.contains(document.activeElement);
     list.replaceChildren();
     for (const it of items) {
       const selected = it.id === active;
       const tabCls = variant === 'pill'
         ? cls('inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] whitespace-nowrap', selected ? 'bg-surface-2 text-fg font-medium' : 'text-muted hover:text-fg hover:bg-surface-2/60')
-        : cls('relative inline-flex h-9 items-center gap-1.5 px-3 text-[13px] whitespace-nowrap border-b-2 -mb-px', selected ? 'border-accent text-fg font-medium' : 'border-transparent text-muted hover:text-fg');
+        : cls('relative inline-flex h-9 items-center gap-1.5 px-3 text-[13px] whitespace-nowrap -mb-px', selected ? 'text-fg font-medium' : 'text-muted hover:text-fg');
       const attrs = {
         role: 'tab',
         id: tabId(it.id),
@@ -69,6 +84,7 @@ export function createTabs(o) {
         onAuxclick: it.closable && o.onClose ? (e) => { if (e.button === 1) { e.preventDefault(); o.onClose(it.id); } } : null,
       };
       const children = [
+        selected && variant === 'underline' ? h('span', { class: 'tab-bar', 'aria-hidden': 'true' }) : null,
         it.icon ? icon(it.icon, 'size-3.5') : null,
         h('span', { class: 'max-w-[14rem] truncate', dir: it.dir }, it.label),
         it.badge !== undefined && it.badge !== null && it.badge !== '' ? h('span', { class: 'badge h-4 px-1 text-[10px]' }, String(it.badge)) : null,
@@ -86,13 +102,16 @@ export function createTabs(o) {
       list.appendChild(tab);
     }
     list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (hadFocus) list.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
     if (panelEl) panelEl.setAttribute('aria-labelledby', tabId(active));
   }
 
   function select(id) {
     if (id === active) return;
+    const from = active;
     active = id;
     render();
+    slide(from, id);
     o.onSelect?.(id);
   }
 
@@ -114,6 +133,7 @@ export function createTabs(o) {
   }
 
   render();
+  slide(o.from, active);
   return {
     el,
     setItems(newItems, newActive) {
@@ -122,7 +142,7 @@ export function createTabs(o) {
       if (!items.some((x) => x.id === active)) active = items[0]?.id;
       render();
     },
-    setActive(id) { active = id; render(); },
+    setActive(id) { const from = active; active = id; render(); slide(from, id); },
     getActive: () => active,
     panel(p) {
       panelEl = p;

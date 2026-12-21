@@ -118,7 +118,10 @@ class SqlImporter
         return in_array(strtolower($m[1]), ['select', 'show', 'describe', 'desc', 'explain', 'with', 'pragma', 'call', 'values', 'table', 'exec', 'execute'], true);
     }
 
-    /** @return array{read:callable,close:callable} */
+    /**
+     * Chunk reader for a plain, gzip, zip or bzip2 file (told apart by its magic bytes).
+     * @return array{read:callable,close:callable}
+     */
     private function open(string $path): array
     {
         if (!is_file($path) || !is_readable($path)) {
@@ -132,62 +135,13 @@ class SqlImporter
         fclose($fh);
 
         if (strncmp($magic, "\x1f\x8b", 2) === 0) {
-            if (!function_exists('gzopen')) {
-                throw new \RuntimeException('zlib extension is required for .gz files');
-            }
-            $gz = gzopen($path, 'rb');
-            if ($gz === false) {
-                throw new \RuntimeException('Cannot open gzip file');
-            }
-            return [
-                'read' => static function (int $n) use ($gz) {
-                    return gzeof($gz) ? '' : gzread($gz, $n);
-                },
-                'close' => static function () use ($gz) {
-                    gzclose($gz);
-                },
-            ];
+            return $this->openGzip($path);
         }
         if (strncmp($magic, "PK\x03\x04", 4) === 0) {
-            if (!class_exists('ZipArchive')) {
-                throw new \RuntimeException('ZipArchive (ext-zip) is required for .zip files');
-            }
-            $zip = new \ZipArchive();
-            if ($zip->open($path) !== true || $zip->numFiles < 1) {
-                throw new \RuntimeException('Cannot open zip file');
-            }
-            $name = $zip->getNameIndex(0);
-            $stream = $zip->getStream((string) $name);
-            if (!is_resource($stream)) {
-                throw new \RuntimeException('Cannot read first zip entry');
-            }
-            return [
-                'read' => static function (int $n) use ($stream) {
-                    return feof($stream) ? '' : fread($stream, $n);
-                },
-                'close' => static function () use ($stream, $zip) {
-                    fclose($stream);
-                    $zip->close();
-                },
-            ];
+            return $this->openZip($path);
         }
         if (strncmp($magic, 'BZh', 3) === 0) {
-            if (!function_exists('bzopen')) {
-                throw new \RuntimeException('bz2 extension is required for .bz2 files');
-            }
-            $bz = bzopen($path, 'r');
-            if ($bz === false) {
-                throw new \RuntimeException('Cannot open bzip2 file');
-            }
-            return [
-                'read' => static function (int $n) use ($bz) {
-                    $d = bzread($bz, $n);
-                    return is_string($d) ? $d : '';
-                },
-                'close' => static function () use ($bz) {
-                    bzclose($bz);
-                },
-            ];
+            return $this->openBzip2($path);
         }
         $fh = fopen($path, 'rb');
         return [
@@ -196,6 +150,73 @@ class SqlImporter
             },
             'close' => static function () use ($fh) {
                 fclose($fh);
+            },
+        ];
+    }
+
+    /** @return array{read:callable,close:callable} */
+    private function openGzip(string $path): array
+    {
+        if (!function_exists('gzopen')) {
+            throw new \RuntimeException('zlib extension is required for .gz files');
+        }
+        $gz = gzopen($path, 'rb');
+        if ($gz === false) {
+            throw new \RuntimeException('Cannot open gzip file');
+        }
+        return [
+            'read' => static function (int $n) use ($gz) {
+                return gzeof($gz) ? '' : gzread($gz, $n);
+            },
+            'close' => static function () use ($gz) {
+                gzclose($gz);
+            },
+        ];
+    }
+
+    /** First entry of the archive. @return array{read:callable,close:callable} */
+    private function openZip(string $path): array
+    {
+        if (!class_exists('ZipArchive')) {
+            throw new \RuntimeException('ZipArchive (ext-zip) is required for .zip files');
+        }
+        $zip = new \ZipArchive();
+        if ($zip->open($path) !== true || $zip->numFiles < 1) {
+            throw new \RuntimeException('Cannot open zip file');
+        }
+        $name = $zip->getNameIndex(0);
+        $stream = $zip->getStream((string) $name);
+        if (!is_resource($stream)) {
+            throw new \RuntimeException('Cannot read first zip entry');
+        }
+        return [
+            'read' => static function (int $n) use ($stream) {
+                return feof($stream) ? '' : fread($stream, $n);
+            },
+            'close' => static function () use ($stream, $zip) {
+                fclose($stream);
+                $zip->close();
+            },
+        ];
+    }
+
+    /** @return array{read:callable,close:callable} */
+    private function openBzip2(string $path): array
+    {
+        if (!function_exists('bzopen')) {
+            throw new \RuntimeException('bz2 extension is required for .bz2 files');
+        }
+        $bz = bzopen($path, 'r');
+        if ($bz === false) {
+            throw new \RuntimeException('Cannot open bzip2 file');
+        }
+        return [
+            'read' => static function (int $n) use ($bz) {
+                $d = bzread($bz, $n);
+                return is_string($d) ? $d : '';
+            },
+            'close' => static function () use ($bz) {
+                bzclose($bz);
             },
         ];
     }

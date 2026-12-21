@@ -24,11 +24,6 @@ abstract class ServerMonitor
         $this->db = $db;
     }
 
-    public static function supports(string $driverId): bool
-    {
-        return in_array($driverId, ['mysql', 'pgsql', 'sqlsrv'], true);
-    }
-
     public static function for(DriverInterface $db): self
     {
         switch ($db::id()) {

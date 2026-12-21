@@ -22,7 +22,7 @@ import { loadMeta, openFkDialog, openColumnDialog, blankColumn, toDefinition, pr
 
 const ALIAS = { integer: 'int', int4: 'int', int8: 'bigint', int2: 'smallint', 'character varying': 'varchar', character: 'char', bool: 'boolean', 'double precision': 'double' };
 /** Type without length / precision, aliases folded (soft FK compatibility check). */
-export const baseType = (ty) => { const v = String(ty || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim(); return ALIAS[v] || v; };
+const baseType = (ty) => { const v = String(ty || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim(); return ALIAS[v] || v; };
 
 const colOf = (n, name) => n.tb.columns.find((c) => c.name === name);
 const colNames = (n) => n.tb.columns.map((c) => c.name);

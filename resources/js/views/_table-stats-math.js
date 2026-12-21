@@ -6,7 +6,7 @@
 /** Tables below this (estimated or exact) row count are profiled as soon as the tab opens. */
 export const AUTO_PROFILE_MAX_ROWS = 10000;
 /** …and below this size, so a never-analyzed big table with a 0 estimate does not auto-run. */
-export const AUTO_PROFILE_MAX_BYTES = 64 * 1024 * 1024;
+const AUTO_PROFILE_MAX_BYTES = 64 * 1024 * 1024;
 
 /**
  * Whether the column profile may start without a click: small base tables only (views can be
@@ -60,9 +60,3 @@ export function fractionDigits(width) {
 /** Whether a histogram spans more than about two days (show dates) or less (show date + time). */
 export const dateSpanNeedsTime = (buckets) => buckets.length > 0 && (buckets[buckets.length - 1].to - buckets[0].from) < 2 * 86400;
 
-/** Random token for table.profile / sql.cancel (server accepts [A-Za-z0-9_-]{8,64}). */
-export function newRunId() {
-  const b = new Uint8Array(16);
-  crypto.getRandomValues(b);
-  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-}

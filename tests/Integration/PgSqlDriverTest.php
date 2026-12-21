@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ldb\Tests\Integration;
 
+use Ldb\Db\ForeignKeyValues;
 use Ldb\Db\PgSqlDriver;
 use Ldb\Http\ApiException;
 use PHPUnit\Framework\TestCase;
@@ -182,7 +183,7 @@ final class PgSqlDriverTest extends TestCase
         $this->assertSame(1, $d->updateRow('books', ['id' => $id], ['title' => 'Alpha 2']));
         $this->assertSame(1, $d->deleteRows('books', [['id' => $id]]));
 
-        $fk = $d->fkValues('books', 'author_id', 'ali');
+        $fk = (new ForeignKeyValues($d))->find('books', 'author_id', 'ali');
         $this->assertSame('Alice', $fk[0]['label']);
     }
 

@@ -218,17 +218,48 @@ final class MigrationPlannerTest extends TestCase
         $t = self::snap([$base('integer')], ['views' => $view], 'pgsql');
         $changes = (new SchemaComparer())->compare($s, $t);
         $this->assertSame(['column_changed:t:v'], array_column($changes, 'id'));
-        // only the view phases (the PostgreSQL ALTER COLUMN builder needs a live connection)
-        $planner = new MigrationPlanner(new PgSqlDriver(), $s, $t);
-        $ref = new \ReflectionMethod($planner, 'dropViews');
-        $ref->setAccessible(true);
-        $idx = new \ReflectionMethod($planner, 'index');
-        $idx->setAccessible(true);
-        $idx->invoke($planner, $changes);
-        $recreate = $ref->invoke($planner);
-        $this->assertSame(['v_t', 'v_top'], array_keys($recreate));
-        $out = new \ReflectionProperty($planner, 'out');
-        $out->setAccessible(true);
-        $this->assertSame(['DROP VIEW "public"."v_top"', 'DROP VIEW "public"."v_t"'], array_column($out->getValue($planner), 'sql'), 'dependents dropped first');
+        // the PostgreSQL ALTER COLUMN builder needs a live connection
+        $driver = new class extends PgSqlDriver {
+            public function buildAlterTable(string $table, array $spec): array
+            {
+                return ['ALTER TABLE ' . $table];
+            }
+        };
+        $plan = (new MigrationPlanner($driver, $s, $t))->plan($changes);
+        $recreated = array_filter($plan['warnings'], static fn(array $w): bool => $w['code'] === 'view_recreated');
+        $this->assertSame(['v_t', 'v_top'], array_column(array_column($recreated, 'params'), 'view'));
+        $dropped = array_filter($plan['statements'], static fn(array $st): bool => $st['phase'] === 'drop_view');
+        $this->assertSame(['DROP VIEW "public"."v_top"', 'DROP VIEW "public"."v_t"'], array_column($dropped, 'sql'), 'dependents dropped first');
+    }
+
+    /** PHP turns numeric names into int array keys. */
+    public function testNumericNames(): void
+    {
+        $view = static fn(string $name, string $from): array => ['name' => $name, 'ddl' => "CREATE VIEW `$name` AS SELECT `1` FROM `$from`"];
+        $s = self::snap([
+            self::table('2023', [self::col('1', 'int'), self::col('2', 'bigint'), self::col('3', 'int')], [self::pk(['1'])]),
+            self::table('2024', [self::col('1', 'int')], [self::pk(['1'])], [self::fk('10', ['1'], '2023', ['1'])]),
+        ], ['views' => ['7' => $view('7', '2023'), '8' => $view('8', '7')]]);
+        $t = self::snap([
+            self::table('2023', [self::col('1', 'int'), self::col('2', 'int'), self::col('4', 'int')], [self::pk(['1'])]),
+            self::table('2022', [self::col('1', 'int')], [self::pk(['1'])], [self::fk('9', ['1'], '2023', ['1'])]),
+        ], ['views' => ['6' => $view('6', '2022'), '8' => $view('8', '2023')]]);
+
+        $changes = (new SchemaComparer())->compare($s, $t);
+        $ids = array_column($changes, 'id');
+        sort($ids, SORT_STRING);
+        $this->assertSame([
+            'column_added:2023:3', 'column_changed:2023:2', 'column_removed:2023:4', 'table_added:2024:2024', 'table_removed:2022:2022',
+            'view_added:7', 'view_changed:8', 'view_removed:6',
+        ], $ids);
+        $sql = implode(";\n", self::plan($s, $t)['sql']);
+        $this->assertStringContainsString('DROP TABLE `2022`', $sql);
+        $this->assertStringContainsString('CREATE TABLE `2024`', $sql);
+        $this->assertStringContainsString('ADD CONSTRAINT `10` FOREIGN KEY (`1`) REFERENCES `2023` (`1`)', $sql);
+
+        $renamed = array_column((new SchemaComparer())->compare($s, $t, ['detect_renames' => true]), 'id');
+        $this->assertContains('column_renamed:2023:3', $renamed);
+        $this->assertNotContains('column_added:2023:3', $renamed);
+        $this->assertNotContains('column_removed:2023:4', $renamed);
     }
 }

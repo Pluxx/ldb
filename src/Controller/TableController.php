@@ -6,6 +6,7 @@ namespace Ldb\Controller;
 
 use Ldb\Db\AbstractPdoDriver;
 use Ldb\Db\DriverInterface;
+use Ldb\Db\ForeignKeyValues;
 use Ldb\Http\ApiException;
 use Ldb\Sql\CancellableRun;
 
@@ -214,14 +215,7 @@ final class TableController extends AbstractController
         if (!in_array($op, self::MAINTENANCE_OPS, true)) {
             throw ApiException::badRequest('Invalid maintenance operation');
         }
-        $tables = $this->stringList('tables', false);
-        if ($tables === [] && $this->request->optString('table') !== null) {
-            $tables = [$this->table()];
-        }
-        if ($tables === [] && $op !== 'vacuum') {
-            throw ApiException::badRequest('Missing parameter: tables');
-        }
-        return $db->maintenance($tables, $op);
+        return $db->maintenance($this->tablesParam($op !== 'vacuum'), $op);
     }
 
     /**
@@ -232,98 +226,19 @@ final class TableController extends AbstractController
     {
         $db = $this->dbWithDatabase();
         $column = $this->request->string('column');
-        $info = $db->tableInfo($this->table());
-
-        $fk = null;
-        foreach ($info['foreign_keys'] ?? [] as $candidate) {
-            $idx = array_search($column, $candidate['columns'] ?? [], true);
-            if ($idx !== false) {
-                $fk = $candidate;
-                $refColumn = (string) $candidate['ref_columns'][$idx];
-                break;
-            }
-        }
-        if ($fk === null || !isset($refColumn)) {
-            throw ApiException::notFound('Column has no foreign key');
-        }
-
-        $refTable = (string) $fk['ref_table'];
-        $refSchema = $fk['ref_schema'] ?? null;
-        $from = ($refSchema !== null && $refSchema !== '' && $refSchema !== $db->currentSchema())
-            ? $db->quoteIdentifier((string) $refSchema) . '.' . $db->quoteIdentifier($refTable)
-            : $db->quoteTable($refTable);
-
-        // Pick the first text-like column of the referenced table as label.
-        $labelColumn = null;
-        try {
-            $refInfo = ($refSchema === null || $refSchema === '' || $refSchema === $db->currentSchema())
-                ? $db->tableInfo($refTable) : null;
-            foreach ($refInfo['columns'] ?? [] as $c) {
-                if ($c['name'] !== $refColumn && preg_match('/char|text|string/i', (string) $c['type'])) {
-                    $labelColumn = (string) $c['name'];
-                    break;
-                }
-            }
-        } catch (\Throwable $e) {
-            $labelColumn = null;
-        }
-
-        $valueExpr = $db->quoteIdentifier($refColumn);
-        $select = $valueExpr . ' AS ' . $db->quoteIdentifier('value');
-        $select .= $labelColumn !== null
-            ? ', ' . $db->quoteIdentifier($labelColumn) . ' AS ' . $db->quoteIdentifier('label')
-            : '';
-        $where = '';
-        $params = [];
-        $term = $this->request->optString('term');
-        if ($term !== null) {
-            $like = $db::id() === 'pgsql' ? 'ILIKE' : 'LIKE';
-            $conds = [self::textExpr($db, $valueExpr) . " $like ? ESCAPE '!'"];
-            $params[] = '%' . self::likeEscape($term) . '%';
-            if ($labelColumn !== null) {
-                $conds[] = self::textExpr($db, $db->quoteIdentifier($labelColumn)) . " $like ? ESCAPE '!'";
-                $params[] = '%' . self::likeEscape($term) . '%';
-            }
-            $where = ' WHERE ' . implode(' OR ', $conds);
-        }
-        $sql = $this->limited($db, $select . ' FROM ' . $from . $where . ' ORDER BY ' . $valueExpr, 100);
-
-        try {
-            $stmt = $db->pdo()->prepare($sql);
-            $stmt->execute($params);
-            $out = [];
-            while (count($out) < 100 && ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) !== false) {
-                $out[] = [
-                    'value' => $db->normalizeValue($row['value']),
-                    'label' => isset($row['label']) ? self::preview((string) $row['label'], 100) : null,
-                ];
-            }
-            $stmt->closeCursor();
-        } catch (\PDOException $e) {
-            throw ApiException::dbError($e->getMessage(), $sql, $e);
-        }
-        return $out;
+        return (new ForeignKeyValues($db))->find($this->table(), $column, $this->request->optString('term'));
     }
 
     /** @return string[] */
-    private function tablesParam(): array
+    private function tablesParam(bool $required = true): array
     {
         $tables = $this->stringList('tables', false);
         if ($tables === [] && $this->request->optString('table') !== null) {
             $tables = [$this->table()];
         }
-        if ($tables === []) {
+        if ($required && $tables === []) {
             throw ApiException::badRequest('Missing parameter: tables');
         }
         return $tables;
-    }
-
-    /** Add a row limit using the engine's syntax. $sql must start with the select list (no SELECT). */
-    private function limited(DriverInterface $db, string $sql, int $limit): string
-    {
-        if ($db::id() === 'sqlsrv') {
-            return 'SELECT TOP ' . $limit . ' ' . $sql;
-        }
-        return 'SELECT ' . $sql . ' LIMIT ' . $limit;
     }
 }

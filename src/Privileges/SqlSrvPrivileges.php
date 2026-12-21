@@ -17,13 +17,6 @@ final class SqlSrvPrivileges extends PrivilegeManager
 {
     private ?SqlSrvPrivilegePlanner $planner = null;
 
-    private function rows(string $sql, array $params = []): array
-    {
-        $st = $this->db->pdo()->prepare($sql);
-        $st->execute($params);
-        return $st->fetchAll(PDO::FETCH_ASSOC);
-    }
-
     private function value(string $sql, array $params = [])
     {
         $st = $this->db->pdo()->prepare($sql);
@@ -79,13 +72,7 @@ final class SqlSrvPrivileges extends PrivilegeManager
             'grants' => [],
             'catalog' => $this->sp()->catalog(),
             'descriptions' => [],
-            'features' => [
-                'global' => false, 'databases' => true, 'tables' => true, 'columns' => true, 'schemas' => true,
-                'roles' => false, 'server_roles' => true, 'db_roles' => true, 'default_roles' => false, 'role_host' => false,
-                'limits' => [], 'lock' => true, 'password_expire' => false, 'require_ssl' => false, 'attributes' => [],
-                'deny' => true, 'create_role' => true, 'rename' => true, 'clone' => false, 'host' => false,
-                'object_db' => true, 'db_user' => true,
-            ],
+            'features' => self::features(),
         ];
         if ($login === null) {
             return $state;
@@ -95,16 +82,7 @@ final class SqlSrvPrivileges extends PrivilegeManager
             'type' => $login['type_desc'], 'locked' => (bool) $login['is_disabled'],
             'default_database' => $login['default_database_name'], 'created' => $login['created'],
         ];
-        foreach ($this->rows(
-            'SELECT r.name FROM sys.server_role_members m JOIN sys.server_principals r ON r.principal_id = m.role_principal_id
-             WHERE m.member_principal_id = ? ORDER BY r.name',
-            [$pid],
-        ) as $r) {
-            $state['roles']['granted'][] = ['name' => $r['name'], 'host' => null];
-        }
-        foreach ($this->rows("SELECT name, is_fixed_role FROM sys.server_principals WHERE type = 'R' AND name <> 'public' ORDER BY is_fixed_role DESC, name") as $r) {
-            $state['roles']['available'][] = ['name' => $r['name'], 'host' => null, 'predefined' => (bool) $r['is_fixed_role']];
-        }
+        $state['roles'] = $this->readServerRoles($pid);
         foreach ($this->rows('SELECT state_desc, permission_name FROM sys.server_permissions WHERE grantee_principal_id = ? ORDER BY permission_name', [$pid]) as $p) {
             $state['server_permissions'][] = ['permission' => $p['permission_name'], 'state' => $p['state_desc']];
         }
@@ -112,61 +90,106 @@ final class SqlSrvPrivileges extends PrivilegeManager
         $dbUser = $this->rows(
             'SELECT dp.principal_id, dp.name FROM sys.database_principals dp JOIN sys.server_principals sp ON sp.sid = dp.sid WHERE sp.name = ?',
             [$user],
-        );
-        $dbUser = $dbUser[0] ?? null;
+        )[0] ?? null;
+        $uid = $dbUser !== null ? (int) $dbUser['principal_id'] : null;
         $state['db_users'][$currentDb] = $dbUser !== null ? (string) $dbUser['name'] : null;
-        $roles = ['granted' => [], 'available' => []];
-        foreach ($this->rows("SELECT name, is_fixed_role FROM sys.database_principals WHERE type = 'R' AND name <> 'public' ORDER BY is_fixed_role DESC, name") as $r) {
-            $roles['available'][] = ['name' => $r['name'], 'host' => null, 'predefined' => (bool) $r['is_fixed_role']];
+        $state['db_roles'][$currentDb] = $this->readDatabaseRoles($uid);
+        if ($uid !== null) {
+            $state = array_merge($state, $this->readDatabasePermissions($uid, $currentDb));
         }
-        if ($dbUser !== null) {
-            $uid = (int) $dbUser['principal_id'];
-            foreach ($this->rows(
-                'SELECT r.name FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id
-                 WHERE m.member_principal_id = ? ORDER BY r.name',
-                [$uid],
-            ) as $r) {
-                $roles['granted'][] = ['name' => $r['name'], 'host' => null];
-            }
-            $acc = [];
-            foreach ($this->rows(
-                "SELECT p.class, p.state, p.permission_name, SCHEMA_NAME(p.major_id) AS schema_name,
-                        OBJECT_SCHEMA_NAME(p.major_id) AS obj_schema, OBJECT_NAME(p.major_id) AS obj, COL_NAME(p.major_id, p.minor_id) AS col
-                 FROM sys.database_permissions p WHERE p.grantee_principal_id = ? AND p.class IN (0, 1, 3)",
-                [$uid],
-            ) as $p) {
-                $class = (int) $p['class'];
-                $field = $p['state'] === 'D' ? 'denied' : 'privileges';
-                if ($class === 0) {
-                    $k = 'databases|' . $currentDb;
-                    $acc[$k] = ($acc[$k] ?? []) + ['level' => 'databases', 'db' => $currentDb];
-                } elseif ($class === 3) {
-                    $k = 'schemas|' . $p['schema_name'];
-                    $acc[$k] = ($acc[$k] ?? []) + ['level' => 'schemas', 'db' => $currentDb, 'schema' => $p['schema_name']];
-                } elseif ($p['col'] !== null) {
-                    $k = 'columns|' . $p['obj_schema'] . '|' . $p['obj'] . '|' . $p['col'];
-                    $acc[$k] = ($acc[$k] ?? []) + ['level' => 'columns', 'db' => $currentDb, 'schema' => $p['obj_schema'], 'table' => $p['obj'], 'column' => $p['col']];
-                } elseif ($p['obj'] !== null) {
-                    $k = 'tables|' . $p['obj_schema'] . '|' . $p['obj'];
-                    $acc[$k] = ($acc[$k] ?? []) + ['level' => 'tables', 'db' => $currentDb, 'schema' => $p['obj_schema'], 'table' => $p['obj']];
-                } else {
-                    continue;
-                }
-                $acc[$k][$field][] = (string) $p['permission_name'];
-            }
-            foreach ($acc as $row) {
-                $level = $row['level'];
-                unset($row['level']);
-                $row += ['privileges' => [], 'denied' => []];
-                $state[$level][] = $row;
-            }
-        }
-        $state['db_roles'][$currentDb] = $roles;
         try {
             $state['grants'] = $this->db->userGrants($user, null);
         } catch (\Throwable $e) {
         }
         return $state;
+    }
+
+    private static function features(): array
+    {
+        return [
+            'global' => false, 'databases' => true, 'tables' => true, 'columns' => true, 'schemas' => true,
+            'roles' => false, 'server_roles' => true, 'db_roles' => true, 'default_roles' => false, 'role_host' => false,
+            'limits' => [], 'lock' => true, 'password_expire' => false, 'require_ssl' => false, 'attributes' => [],
+            'deny' => true, 'create_role' => true, 'rename' => true, 'clone' => false, 'host' => false,
+            'object_db' => true, 'db_user' => true,
+        ];
+    }
+
+    private function readServerRoles(int $loginId): array
+    {
+        $roles = ['granted' => [], 'available' => [], 'default' => []];
+        foreach ($this->rows(
+            'SELECT r.name FROM sys.server_role_members m JOIN sys.server_principals r ON r.principal_id = m.role_principal_id
+             WHERE m.member_principal_id = ? ORDER BY r.name',
+            [$loginId],
+        ) as $r) {
+            $roles['granted'][] = ['name' => $r['name'], 'host' => null];
+        }
+        foreach ($this->rows("SELECT name, is_fixed_role FROM sys.server_principals WHERE type = 'R' AND name <> 'public' ORDER BY is_fixed_role DESC, name") as $r) {
+            $roles['available'][] = ['name' => $r['name'], 'host' => null, 'predefined' => (bool) $r['is_fixed_role']];
+        }
+        return $roles;
+    }
+
+    /** Roles of the connected database and, with a database user, its memberships. */
+    private function readDatabaseRoles(?int $userId): array
+    {
+        $roles = ['granted' => [], 'available' => []];
+        foreach ($this->rows("SELECT name, is_fixed_role FROM sys.database_principals WHERE type = 'R' AND name <> 'public' ORDER BY is_fixed_role DESC, name") as $r) {
+            $roles['available'][] = ['name' => $r['name'], 'host' => null, 'predefined' => (bool) $r['is_fixed_role']];
+        }
+        if ($userId !== null) {
+            foreach ($this->rows(
+                'SELECT r.name FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id
+                 WHERE m.member_principal_id = ? ORDER BY r.name',
+                [$userId],
+            ) as $r) {
+                $roles['granted'][] = ['name' => $r['name'], 'host' => null];
+            }
+        }
+        return $roles;
+    }
+
+    /**
+     * GRANTs and DENYs of a database user, per level.
+     * @return array{databases:array[],schemas:array[],tables:array[],columns:array[]}
+     */
+    private function readDatabasePermissions(int $userId, string $db): array
+    {
+        $acc = [];
+        foreach ($this->rows(
+            "SELECT p.class, p.state, p.permission_name, SCHEMA_NAME(p.major_id) AS schema_name,
+                    OBJECT_SCHEMA_NAME(p.major_id) AS obj_schema, OBJECT_NAME(p.major_id) AS obj, COL_NAME(p.major_id, p.minor_id) AS col
+             FROM sys.database_permissions p WHERE p.grantee_principal_id = ? AND p.class IN (0, 1, 3)",
+            [$userId],
+        ) as $p) {
+            $class = (int) $p['class'];
+            $field = $p['state'] === 'D' ? 'denied' : 'privileges';
+            if ($class === 0) {
+                $k = 'databases|' . $db;
+                $acc[$k] = ($acc[$k] ?? []) + ['level' => 'databases', 'db' => $db];
+            } elseif ($class === 3) {
+                $k = 'schemas|' . $p['schema_name'];
+                $acc[$k] = ($acc[$k] ?? []) + ['level' => 'schemas', 'db' => $db, 'schema' => $p['schema_name']];
+            } elseif ($p['col'] !== null) {
+                $k = 'columns|' . $p['obj_schema'] . '|' . $p['obj'] . '|' . $p['col'];
+                $acc[$k] = ($acc[$k] ?? []) + ['level' => 'columns', 'db' => $db, 'schema' => $p['obj_schema'], 'table' => $p['obj'], 'column' => $p['col']];
+            } elseif ($p['obj'] !== null) {
+                $k = 'tables|' . $p['obj_schema'] . '|' . $p['obj'];
+                $acc[$k] = ($acc[$k] ?? []) + ['level' => 'tables', 'db' => $db, 'schema' => $p['obj_schema'], 'table' => $p['obj']];
+            } else {
+                continue;
+            }
+            $acc[$k][$field][] = (string) $p['permission_name'];
+        }
+        $levels = ['databases' => [], 'schemas' => [], 'tables' => [], 'columns' => []];
+        foreach ($acc as $row) {
+            $level = $row['level'];
+            unset($row['level']);
+            $row += ['privileges' => [], 'denied' => []];
+            $levels[$level][] = $row;
+        }
+        return $levels;
     }
 
     public function objects(string $db): array

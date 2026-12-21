@@ -91,11 +91,6 @@ final class TwoFactorStore
         return is_file($dir . DIRECTORY_SEPARATOR . self::name($identity) . '.json');
     }
 
-    public function dir(): string
-    {
-        return $this->dir;
-    }
-
     public function exists(string $identity): bool
     {
         return self::recordExists($this->dir, $identity);

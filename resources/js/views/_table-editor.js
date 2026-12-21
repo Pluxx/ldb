@@ -94,7 +94,7 @@ const RX_TEXT = /char|text|^enum$|^set$|clob|citext|^string$|^sysname$/;
  * @param {string} type
  * @param {object} prof  from profile()
  */
-export function typeTraits(type, prof) {
+function typeTraits(type, prof) {
   const ty = String(type || '').trim().toLowerCase().replace(/(\[\d*\])+$/, '');
   const isInt = RX_INT.test(ty);
   let length = null;
@@ -114,7 +114,7 @@ export function typeTraits(type, prof) {
 }
 
 /** Length to use after a type change: kept when the kind of length is unchanged, else reset. */
-export function lengthAfterTypeChange(d, oldType, prof) {
+function lengthAfterTypeChange(d, oldType, prof) {
   const before = typeTraits(oldType, prof).length;
   const tr = typeTraits(d.type, prof);
   if (before === tr.length && String(d.length ?? '') !== '') return d.length;
@@ -129,7 +129,7 @@ const GROUP_KEYS = {
   array: 'structure.typeGroup.array', 'user-defined': 'structure.typeGroup.userDefined', affinity: 'structure.typeGroup.affinity',
 };
 /** Translated label of a server-provided type group name (unknown names are shown as is). */
-export const groupLabel = (g) => (GROUP_KEYS[String(g).toLowerCase()] ? t(GROUP_KEYS[String(g).toLowerCase()]) : g);
+const groupLabel = (g) => (GROUP_KEYS[String(g).toLowerCase()] ? t(GROUP_KEYS[String(g).toLowerCase()]) : g);
 
 /* ------------------------------------------------------------------ column definitions */
 
@@ -216,12 +216,12 @@ export function defaultLabel(d) {
  * @param {object} prof
  * @param {string[]} [otherNames]  names that must not be reused
  */
-export function validateDef(d, prof, otherNames = []) {
+function validateDef(d, prof, otherNames = []) {
   return checkDef(d, prof, otherNames)?.message ?? null;
 }
 
 /** Like validateDef, but also names the offending field ('name' | 'type' | 'length' | 'default'). */
-export function checkDef(d, prof, otherNames = []) {
+function checkDef(d, prof, otherNames = []) {
   const name = String(d.name || '').trim();
   if (!name) return { message: t('structure.err.nameRequired'), field: 'name' };
   if (otherNames.includes(name)) return { message: t('structure.err.duplicateColumn', { name }), field: 'name' };
@@ -521,6 +521,57 @@ export async function openColumnDialog(o) {
 /* ------------------------------------------------------------------ inline column rows */
 
 /**
+ * Inputs of one column in the desktop table; they write to the definition directly.
+ * @param {object} d  column definition
+ * @param {number} i  row index, for the labels
+ * @param {object} o
+ * @param {object} o.meta  loadMeta()
+ * @param {boolean} o.create  new table: with a primary-key checkbox
+ * @param {{value: string, label: string}[]} [o.positions]  offer a position select
+ * @param {() => void} o.onChange
+ * @param {() => void} o.onSummaryChange  instead of onChange when the name or type changed
+ */
+function columnInputs(d, i, { meta, create, positions, onChange, onSummaryChange }) {
+  const P = meta.prof;
+  const cb = (key, label, after) => {
+    const c = h('input', { type: 'checkbox', class: 'checkbox', checked: !!d[key], 'aria-label': `${label} (${d.name || i + 1})`, onChange: () => { d[key] = c.checked; after?.(); sync(); onChange(); } });
+    return c;
+  };
+  const name = h('input', { class: 'input input-sm w-40 font-mono', value: d.name, dir: 'auto', autocomplete: 'off', spellcheck: 'false', 'aria-label': t('structure.col.nameN', { n: i + 1 }), placeholder: t('structure.col.name'), onInput: () => { d.name = name.value; name.removeAttribute('aria-invalid'); onSummaryChange(); } });
+  const picker = createTypePicker({ value: d.type, groups: meta.types, small: true, label: t('structure.col.typeN', { n: i + 1 }), onChange: (v) => { if (v === d.type) return; const was = d.type; d.type = v; d.length = lengthAfterTypeChange(d, was, P); len.value = d.length; sync(); onSummaryChange(); } });
+  picker.input.classList.add('w-44');
+  const len = h('input', { class: 'input input-sm w-24 font-mono', value: d.length ?? '', dir: 'ltr', autocomplete: 'off', 'aria-label': t('structure.col.lengthN', { n: i + 1 }), onInput: () => { d.length = len.value; onChange(); } });
+  const uns = P.unsigned ? cb('unsigned', 'UNSIGNED') : null;
+  const nul = cb('nullable', t('structure.col.null'));
+  const kind = defaultKindSelect(d, { class: 'select input-sm w-28', 'aria-label': t('structure.col.default'), onChange: () => { d.default_kind = kind.value; sync(); onChange(); } });
+  const defIn = h('input', { class: 'input input-sm w-32 font-mono', value: d.default ?? '', dir: 'auto', autocomplete: 'off', 'aria-label': t('structure.col.defaultValue'), onInput: () => { d.default = defIn.value; onChange(); } });
+  const ai = P.autoIncrement ? cb('auto_increment', t('structure.col.autoIncrement')) : null;
+  const pk = create ? cb('_pk', t('structure.col.primary'), () => { if (d._pk) { d.nullable = false; nul.checked = false; } }) : null;
+  const cmt = P.comments ? h('input', { class: 'input input-sm w-36', value: d.comment ?? '', dir: 'auto', autocomplete: 'off', 'aria-label': t('structure.col.comment'), onInput: () => { d.comment = cmt.value; onChange(); } }) : null;
+  const pos = positions ? h('select', { class: 'select input-sm w-36', 'aria-label': t('structure.col.position'), onChange: () => { d._position = pos.value; onChange(); } },
+    positions.map((op) => option(op.value, op.label, d._position || ''))) : null;
+  /** Enable / disable the inputs to fit the type and the other choices. */
+  const sync = () => {
+    const tt = typeTraits(d.type, P);
+    len.disabled = !tt.length;
+    len.placeholder = tt.length ? lengthPlaceholder(tt.length) : '—';
+    if (uns) uns.disabled = !tt.unsigned;
+    if (ai) ai.disabled = !tt.autoIncrement;
+    if (!d.nullable && kind.value === 'null') { kind.value = 'none'; d.default_kind = 'none'; }
+    kind.querySelector('option[value=null]').disabled = !d.nullable;
+    const noDefault = (tt.autoIncrement && d.auto_increment) || tt.serial || !!d.generated;
+    kind.disabled = noDefault;
+    defIn.hidden = noDefault || !(d.default_kind === 'value' || d.default_kind === 'expression');
+    defIn.placeholder = d.default_kind === 'expression' ? 'CURRENT_TIMESTAMP' : '';
+  };
+  sync();
+  return {
+    name, type: picker.el, length: len, unsigned: uns, nullable: nul, defaultKind: kind, defaultValue: defIn,
+    autoIncrement: ai, primary: pk, comment: cmt, position: pos,
+  };
+}
+
+/**
  * Inline editor rows for new columns (create-table and "add columns" in the structure view).
  * Desktop: one table row of inputs per column; phones: compact cards that open the full form
  * in a full-screen sheet.
@@ -539,6 +590,7 @@ export function createColumnRows(o) {
   let rows = o.rows ? [...o.rows] : [];
   const create = o.mode === 'create';
   const changed = () => o.onChange?.();
+  const positionOptions = !create && P.positions && o.positionOptions ? () => o.positionOptions() : null;
   const tbody = h('tbody');
   const cards = h('ul', { class: 'divide-y divide-border sm:hidden' });
   const table = h('div', { class: 'hidden overflow-x-auto sm:block' }, h('table', { class: 'table-grid min-w-[56rem]' },
@@ -562,56 +614,25 @@ export function createColumnRows(o) {
 
   function rowEl(d, i) {
     const tr = h('tr', { 'data-key': d._key });
-    const traits = () => typeTraits(d.type, P);
-    const cb = (key, label, onChange) => {
-      const c = h('input', { type: 'checkbox', class: 'checkbox', checked: !!d[key], 'aria-label': `${label} (${d.name || i + 1})`, onChange: () => { d[key] = c.checked; onChange?.(); sync(); changed(); } });
-      return c;
-    };
-    const name = h('input', { class: 'input input-sm w-40 font-mono', value: d.name, dir: 'auto', autocomplete: 'off', spellcheck: 'false', 'aria-label': t('structure.col.nameN', { n: i + 1 }), placeholder: t('structure.col.name'), onInput: () => { d.name = name.value; name.removeAttribute('aria-invalid'); renderCards(); changed(); } });
-    const picker = createTypePicker({ value: d.type, groups: o.meta.types, small: true, label: t('structure.col.typeN', { n: i + 1 }), onChange: (v) => { if (v === d.type) return; const was = d.type; d.type = v; d.length = lengthAfterTypeChange(d, was, P); len.value = d.length; sync(); renderCards(); changed(); } });
-    picker.input.classList.add('w-44');
-    const len = h('input', { class: 'input input-sm w-24 font-mono', value: d.length ?? '', dir: 'ltr', autocomplete: 'off', 'aria-label': t('structure.col.lengthN', { n: i + 1 }), onInput: () => { d.length = len.value; changed(); } });
-    const uns = P.unsigned ? cb('unsigned', 'UNSIGNED') : null;
-    const nul = cb('nullable', t('structure.col.null'));
-    const kind = defaultKindSelect(d, { class: 'select input-sm w-28', 'aria-label': t('structure.col.default'), onChange: () => { d.default_kind = kind.value; sync(); changed(); } });
-    const defIn = h('input', { class: 'input input-sm w-32 font-mono', value: d.default ?? '', dir: 'auto', autocomplete: 'off', 'aria-label': t('structure.col.defaultValue'), onInput: () => { d.default = defIn.value; changed(); } });
-    const ai = P.autoIncrement ? cb('auto_increment', t('structure.col.autoIncrement')) : null;
-    const pk = create ? cb('_pk', t('structure.col.primary'), () => { if (d._pk) { d.nullable = false; nul.checked = false; } }) : null;
-    const cmt = P.comments ? h('input', { class: 'input input-sm w-36', value: d.comment ?? '', dir: 'auto', autocomplete: 'off', 'aria-label': t('structure.col.comment'), onInput: () => { d.comment = cmt.value; changed(); } }) : null;
-    let pos = null;
-    if (!create && P.positions && o.positionOptions) {
-      pos = h('select', { class: 'select input-sm w-36', 'aria-label': t('structure.col.position'), onChange: () => { d._position = pos.value; changed(); } },
-        o.positionOptions().map((op) => option(op.value, op.label, d._position || '')));
-    }
-    const sync = () => {
-      const tt = traits();
-      len.disabled = !tt.length;
-      len.placeholder = tt.length ? lengthPlaceholder(tt.length) : '—';
-      if (uns) uns.disabled = !tt.unsigned;
-      if (ai) ai.disabled = !tt.autoIncrement;
-      if (!d.nullable && kind.value === 'null') { kind.value = 'none'; d.default_kind = 'none'; }
-      kind.querySelector('option[value=null]').disabled = !d.nullable;
-      const noDefault = (tt.autoIncrement && d.auto_increment) || tt.serial || !!d.generated;
-      kind.disabled = noDefault;
-      defIn.hidden = noDefault || !(d.default_kind === 'value' || d.default_kind === 'expression');
-      defIn.placeholder = d.default_kind === 'expression' ? 'CURRENT_TIMESTAMP' : '';
-    };
-    sync();
-    const mv = (delta) => { const j = i + delta; if (j < 0 || j >= rows.length) return; [rows[i], rows[j]] = [rows[j], rows[i]]; render(); changed(); tbody.querySelector(`[data-key="${d._key}"] [data-move="${delta}"]`)?.focus(); };
+    const inputs = columnInputs(d, i, {
+      meta: o.meta, create, positions: positionOptions?.(), onChange: changed,
+      onSummaryChange: () => { renderCards(); changed(); },
+    });
+    const mv = (delta) => { const j = i + delta; if (j < 0 || j >= rows.length) return; swap(i, j); tbody.querySelector(`[data-key="${d._key}"] [data-move="${delta}"]`)?.focus(); };
     setChildren(tr,
       create ? h('td', { class: 'whitespace-nowrap' },
         h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'data-move': '-1', disabled: i === 0, 'aria-label': t('structure.moveUp', { name: d.name || i + 1 }), onClick: () => mv(-1) }, icon('arrow-up')),
         h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'data-move': '1', disabled: i === rows.length - 1, 'aria-label': t('structure.moveDown', { name: d.name || i + 1 }), onClick: () => mv(1) }, icon('arrow-down'))) : null,
-      h('td', {}, name),
-      h('td', {}, picker.el),
-      h('td', {}, len),
-      P.unsigned ? h('td', { class: 'text-center' }, uns) : null,
-      h('td', { class: 'text-center' }, nul),
-      h('td', {}, h('div', { class: 'flex items-center gap-1.5' }, kind, defIn)),
-      P.autoIncrement ? h('td', { class: 'text-center' }, ai) : null,
-      create ? h('td', { class: 'text-center' }, pk) : null,
-      P.comments ? h('td', {}, cmt) : null,
-      pos ? h('td', {}, pos) : null,
+      h('td', {}, inputs.name),
+      h('td', {}, inputs.type),
+      h('td', {}, inputs.length),
+      P.unsigned ? h('td', { class: 'text-center' }, inputs.unsigned) : null,
+      h('td', { class: 'text-center' }, inputs.nullable),
+      h('td', {}, h('div', { class: 'flex items-center gap-1.5' }, inputs.defaultKind, inputs.defaultValue)),
+      P.autoIncrement ? h('td', { class: 'text-center' }, inputs.autoIncrement) : null,
+      create ? h('td', { class: 'text-center' }, inputs.primary) : null,
+      P.comments ? h('td', {}, inputs.comment) : null,
+      inputs.position ? h('td', {}, inputs.position) : null,
       h('td', { class: 'whitespace-nowrap text-end' },
         h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', title: t('structure.col.moreOptions'), 'aria-label': t('structure.col.moreOptionsFor', { name: d.name || i + 1 }), onClick: () => editInDialog(d) }, icon('sliders')),
         h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', title: t('structure.col.remove'), 'aria-label': t('structure.col.removeNamed', { name: d.name || i + 1 }), onClick: () => remove(d) }, icon('x'))));
@@ -624,7 +645,7 @@ export function createColumnRows(o) {
         h('span', { class: cls('truncate font-mono text-[13px] font-medium', !d.name && 'text-danger'), dir: 'auto' }, d.name || t('structure.col.unnamed', { n: i + 1 })),
         h('span', { class: 'truncate font-mono text-xs text-muted', dir: 'ltr' },
           [typeLabel(d, P), d.nullable ? 'NULL' : 'NOT NULL', d.auto_increment ? 'AUTO_INCREMENT' : '', d._pk ? 'PK' : '', defaultLabel(d) ? `= ${defaultLabel(d)}` : ''].filter(Boolean).join(' · '))),
-      create ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', disabled: i === 0, 'aria-label': t('structure.moveUp', { name: d.name || i + 1 }), onClick: () => { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; render(); changed(); } }, icon('arrow-up')) : null,
+      create ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', disabled: i === 0, 'aria-label': t('structure.moveUp', { name: d.name || i + 1 }), onClick: () => swap(i - 1, i) }, icon('arrow-up')) : null,
       h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('structure.col.removeNamed', { name: d.name || i + 1 }), onClick: () => remove(d) }, icon('x')));
   }
 
@@ -636,6 +657,11 @@ export function createColumnRows(o) {
     renderCards();
     el.hidden = !rows.length;
   }
+  function swap(i, j) {
+    [rows[i], rows[j]] = [rows[j], rows[i]];
+    render();
+    changed();
+  }
   function remove(d) {
     rows = rows.filter((r) => r !== d);
     render();
@@ -645,7 +671,7 @@ export function createColumnRows(o) {
     const res = await openColumnDialog({
       title: d.name ? t('structure.col.editTitle', { name: d.name }) : t('structure.col.newTitle'),
       def: d, meta: o.meta, otherNames: others(d),
-      position: !create && P.positions && o.positionOptions ? { value: d._position || '', options: o.positionOptions() } : undefined,
+      position: positionOptions ? { value: d._position || '', options: positionOptions() } : undefined,
     });
     if (!res) return;
     if (res._position === undefined) delete res._position;
@@ -671,7 +697,7 @@ export function createColumnRows(o) {
       const d = blankColumn(P);
       const res = await openColumnDialog({
         title: t('structure.col.newTitle'), def: d, meta: o.meta, otherNames: others(d), submitLabel: t('structure.col.add'),
-        position: !create && P.positions && o.positionOptions ? { value: '', options: o.positionOptions() } : undefined,
+        position: positionOptions ? { value: '', options: positionOptions() } : undefined,
       });
       if (!res) return null;
       rows.push(res);
@@ -709,7 +735,7 @@ export function createColumnRows(o) {
  * @param {string} o.label
  * @param {() => void} [o.onChange]
  */
-export function createColumnPicker(o) {
+function createColumnPicker(o) {
   let chosen = (o.value || []).map((c) => ({ ...c }));
   const list = h('ol', { class: 'space-y-1.5', 'aria-label': o.label });
   const addSel = h('select', { class: 'select', 'aria-label': t('structure.idx.addColumn'), onChange: () => { if (addSel.value) { chosen.push({ name: addSel.value, prefix: '' }); render(); o.onChange?.(); } } });

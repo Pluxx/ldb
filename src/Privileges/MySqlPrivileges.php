@@ -26,12 +26,10 @@ final class MySqlPrivileges extends PrivilegeManager
         return $d;
     }
 
-    private function rows(string $sql, array $params = []): array
+    /** Rows with lower-case keys (the servers differ in the case of the mysql.* columns). */
+    protected function rows(string $sql, array $params = []): array
     {
-        $st = $this->db->pdo()->prepare($sql);
-        $st->execute($params);
-        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
-        return array_map(static fn($r) => array_change_key_case($r, CASE_LOWER), $rows);
+        return array_map(static fn($r) => array_change_key_case($r, CASE_LOWER), parent::rows($sql, $params));
     }
 
     public function planner(): AbstractPrivilegePlanner
@@ -81,61 +79,14 @@ final class MySqlPrivileges extends PrivilegeManager
         $p = $this->mp();
         $maria = $this->my()->isMariaDb();
         [$cu, $ch] = $this->currentAccount();
-
-        $u = $this->rows('SELECT * FROM mysql.user WHERE User = ? AND Host = ?', [$user, $host]);
-        $u = $u[0] ?? null;
-        $isRole = false;
-        $account = ['user' => $user, 'host' => $host, 'exists' => $u !== null];
-        if ($u !== null) {
-            $isRole = strtoupper((string) ($u['is_role'] ?? 'N')) === 'Y';
-            $ssl = strtoupper((string) ($u['ssl_type'] ?? ''));
-            $account += [
-                'plugin' => $u['plugin'] ?? null,
-                'locked' => isset($u['account_locked']) ? strtoupper((string) $u['account_locked']) === 'Y' : null,
-                'password_expired' => isset($u['password_expired']) ? strtoupper((string) $u['password_expired']) === 'Y' : null,
-                'password_lifetime' => isset($u['password_lifetime']) && $u['password_lifetime'] !== null ? (int) $u['password_lifetime'] : null,
-                'password_last_changed' => $u['password_last_changed'] ?? null,
-                'require_ssl' => $ssl === '' ? 'NONE' : ($ssl === 'ANY' ? 'SSL' : $ssl),
-                'limits' => [
-                    'max_queries_per_hour' => (int) ($u['max_questions'] ?? 0),
-                    'max_updates_per_hour' => (int) ($u['max_updates'] ?? 0),
-                    'max_connections_per_hour' => (int) ($u['max_connections'] ?? 0),
-                    'max_user_connections' => (int) ($u['max_user_connections'] ?? 0),
-                ],
-            ];
-            if ($maria) {
-                $account['limits']['max_statement_time'] = isset($u['max_statement_time']) ? (float) $u['max_statement_time'] : 0.0;
-                try {
-                    $gp = $this->rows(
-                        "SELECT JSON_VALUE(Priv, '$.account_locked') AS l, JSON_VALUE(Priv, '$.password_lifetime') AS pl,
-                                JSON_VALUE(Priv, '$.password_last_changed') AS plc
-                         FROM mysql.global_priv WHERE User = ? AND Host = ?",
-                        [$user, $host],
-                    );
-                    if ($gp) {
-                        $account['locked'] = in_array((string) $gp[0]['l'], ['true', '1'], true);
-                        $pl = $gp[0]['pl'];
-                        $account['password_lifetime'] = $pl === null || (int) $pl === -1 ? null : (int) $pl;
-                        $account['password_expired'] = (int) ($gp[0]['plc'] ?? 1) === 0;
-                    }
-                } catch (\PDOException $e) {
-                }
-            }
-        } elseif ($maria) {
-            // MariaDB roles live in mysql.user with Host = '' (is_role = Y)
-            $r = $this->rows("SELECT * FROM mysql.user WHERE User = ? AND is_role = 'Y'", [$user]);
-            if ($r) {
-                $isRole = true;
-                $account['exists'] = true;
-                $account['host'] = null;
-            }
-        }
+        $account = $this->readAccount($user, $host);
+        $isRole = $account['is_role'];
 
         $state = [
             'driver' => 'mysql',
             'flavor' => $maria ? 'mariadb' : 'mysql',
             'version' => $this->my()->serverVersion(),
-            'account' => $account + ['is_role' => $isRole],
+            'account' => $account,
             'self' => $cu === $user && $ch === $host,
             'current_user' => ['user' => $cu, 'host' => $ch],
             'global' => [],
@@ -154,96 +105,13 @@ final class MySqlPrivileges extends PrivilegeManager
         }
 
         $acctSql = $isRole && $maria ? $p->ident($user, 'role name', 128) : $p->account($user, $host);
-        $grants = [];
+        $collector = new MySqlGrantCollector($p);
         foreach ($this->db->pdo()->query('SHOW GRANTS FOR ' . $acctSql)->fetchAll(PDO::FETCH_NUM) as $r) {
-            $grants[] = (string) $r[0];
+            $state['grants'][] = (string) $r[0];
+            $collector->add((string) $r[0]);
         }
-        $state['grants'] = $grants;
-
-        $dbs = [];
-        $dbPattern = [];
-        $dbName = [];
-        $tables = [];
-        $columns = [];
-        foreach ($grants as $line) {
-            $g = MySqlGrantParser::parse($line);
-            if ($g === null) {
-                continue;
-            }
-            if ($g['type'] === 'roles') {
-                foreach ($g['roles'] as $r) {
-                    $state['roles']['granted'][] = ['name' => $r['name'], 'host' => $maria ? null : ($r['host'] ?? '%'), 'admin' => $g['admin_option']];
-                }
-                continue;
-            }
-            $on = $g['on'];
-            $level = $on['level'];
-            $names = [];
-            foreach ($g['privileges'] as $pr) {
-                $name = AbstractPrivilegePlanner::canon($pr['name']);
-                if ($name === 'GRANT') {
-                    $name = 'GRANT OPTION';
-                }
-                if ($name === 'DELETE VERSIONING ROWS') {
-                    $name = 'DELETE HISTORY';
-                }
-                if ($pr['columns'] !== null && $level === 'table') {
-                    foreach ($pr['columns'] as $c) {
-                        $k = $on['db'] . "\0" . $on['table'] . "\0" . $c;
-                        $columns[$k]['db'] = $on['db'];
-                        $columns[$k]['table'] = $on['table'];
-                        $columns[$k]['column'] = $c;
-                        $columns[$k]['privileges'][] = $name;
-                    }
-                    continue;
-                }
-                if ($name === 'USAGE') {
-                    continue;
-                }
-                if ($name === 'ALL' || $name === 'ALL PRIVILEGES') {
-                    $names = array_merge($names, $p->allOf($level === 'routine' ? 'table' : $level));
-                    continue;
-                }
-                $names[] = $name;
-            }
-            if ($g['grant_option']) {
-                $names[] = 'GRANT OPTION';
-            }
-            if ($level === 'global') {
-                $state['global'] = array_values(array_unique(array_merge($state['global'], $names)));
-            } elseif ($level === 'database') {
-                // stored form is a pattern: unescape literal names for display, keep wildcard patterns as stored
-                $pat = MySqlGrantParser::hasWildcard($on['db']);
-                $shown = $pat ? $on['db'] : MySqlGrantParser::unescapePattern($on['db']);
-                $dk = ($pat ? 'p' : 'l') . $shown;
-                $dbPattern[$dk] = $pat;
-                $dbName[$dk] = $shown;
-                $dbs[$dk] = array_values(array_unique(array_merge($dbs[$on['db']] ?? [], $names)));
-            } elseif ($level === 'table') {
-                $k = $on['db'] . "\0" . $on['table'];
-                $tables[$k] = ['db' => $on['db'], 'table' => $on['table'], 'privileges' => array_values(array_unique(array_merge($tables[$k]['privileges'] ?? [], $names)))];
-                if ($g['grant_option'] && !$names) {
-                    $tables[$k]['privileges'][] = 'GRANT OPTION';
-                }
-            } elseif ($level === 'routine') {
-                $routineNames = array_values(array_filter(array_map(fn($x) => AbstractPrivilegePlanner::canon($x['name']), $g['privileges']), fn($x) => $x !== 'USAGE'));
-                $state['routines'][] = ['db' => $on['db'], 'name' => $on['name'], 'kind' => $on['routine_type'], 'privileges' => $routineNames];
-            }
-        }
-        foreach ($dbs as $name => $privs) {
-            if ($privs) {
-                $state['databases'][] = ['db' => $dbName[$name], 'pattern' => $dbPattern[$name], 'privileges' => $privs];
-            }
-        }
-        foreach ($tables as $t) {
-            if ($t['privileges']) {
-                $state['tables'][] = $t;
-            }
-        }
-        foreach ($columns as $c) {
-            $c['privileges'] = array_values(array_unique($c['privileges']));
-            $state['columns'][] = $c;
-        }
+        $state = array_merge($state, $collector->levels());
+        $state['roles']['granted'] = $collector->roles();
 
         if ($p->supportsRoles()) {
             $state['roles']['available'] = $this->availableRoles($user, $maria ? null : $host);
@@ -254,6 +122,66 @@ final class MySqlPrivileges extends PrivilegeManager
             unset($g);
         }
         return $state;
+    }
+
+    /** PrivilegeState.account: existence, role flag and the account options of mysql.user. */
+    private function readAccount(string $user, string $host): array
+    {
+        $maria = $this->my()->isMariaDb();
+        $u = $this->rows('SELECT * FROM mysql.user WHERE User = ? AND Host = ?', [$user, $host])[0] ?? null;
+        $account = ['user' => $user, 'host' => $host, 'exists' => $u !== null];
+        if ($u === null) {
+            // MariaDB roles live in mysql.user with Host = '' (is_role = Y)
+            $isRole = $maria && $this->rows("SELECT * FROM mysql.user WHERE User = ? AND is_role = 'Y'", [$user]);
+            if ($isRole) {
+                $account['exists'] = true;
+                $account['host'] = null;
+            }
+            return $account + ['is_role' => $isRole];
+        }
+        $ssl = strtoupper((string) ($u['ssl_type'] ?? ''));
+        $account += [
+            'plugin' => $u['plugin'] ?? null,
+            'locked' => isset($u['account_locked']) ? strtoupper((string) $u['account_locked']) === 'Y' : null,
+            'password_expired' => isset($u['password_expired']) ? strtoupper((string) $u['password_expired']) === 'Y' : null,
+            'password_lifetime' => isset($u['password_lifetime']) ? (int) $u['password_lifetime'] : null,
+            'password_last_changed' => $u['password_last_changed'] ?? null,
+            'require_ssl' => $ssl === '' ? 'NONE' : ($ssl === 'ANY' ? 'SSL' : $ssl),
+            'limits' => [
+                'max_queries_per_hour' => (int) ($u['max_questions'] ?? 0),
+                'max_updates_per_hour' => (int) ($u['max_updates'] ?? 0),
+                'max_connections_per_hour' => (int) ($u['max_connections'] ?? 0),
+                'max_user_connections' => (int) ($u['max_user_connections'] ?? 0),
+            ],
+        ];
+        if ($maria) {
+            $account['limits']['max_statement_time'] = isset($u['max_statement_time']) ? (float) $u['max_statement_time'] : 0.0;
+            $account = array_merge($account, $this->mariaDbPasswordState($user, $host));
+        }
+        return $account + ['is_role' => strtoupper((string) ($u['is_role'] ?? 'N')) === 'Y'];
+    }
+
+    /** locked / password_* of mysql.global_priv (MariaDB 10.4+); [] when it cannot be read. */
+    private function mariaDbPasswordState(string $user, string $host): array
+    {
+        try {
+            $gp = $this->rows(
+                "SELECT JSON_VALUE(Priv, '$.account_locked') AS l, JSON_VALUE(Priv, '$.password_lifetime') AS pl,
+                        JSON_VALUE(Priv, '$.password_last_changed') AS plc
+                 FROM mysql.global_priv WHERE User = ? AND Host = ?",
+                [$user, $host],
+            )[0] ?? null;
+        } catch (\PDOException $e) {
+            return [];
+        }
+        if ($gp === null) {
+            return [];
+        }
+        return [
+            'locked' => in_array((string) $gp['l'], ['true', '1'], true),
+            'password_lifetime' => $gp['pl'] === null || (int) $gp['pl'] === -1 ? null : (int) $gp['pl'],
+            'password_expired' => (int) ($gp['plc'] ?? 1) === 0,
+        ];
     }
 
     private static function inList(array $list, array $ref): bool

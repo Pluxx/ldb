@@ -4,11 +4,12 @@
  * @module ui/theme
  */
 import { appStore, storage } from '../store.js';
+import { reducedMotion } from './dom.js';
 
 const media = window.matchMedia('(prefers-color-scheme: dark)');
 
 /** Resolve a preference to the concrete theme. */
-export const resolveTheme = (pref) => (pref === 'light' || pref === 'dark' ? pref : media.matches ? 'dark' : 'light');
+const resolveTheme = (pref) => (pref === 'light' || pref === 'dark' ? pref : media.matches ? 'dark' : 'light');
 
 function apply(pref) {
   document.documentElement.setAttribute('data-theme', resolveTheme(pref));
@@ -21,7 +22,10 @@ function apply(pref) {
 export function setTheme(pref) {
   storage.set('theme', pref);
   appStore.set({ theme: pref });
-  apply(pref);
+  // cross-fade the whole page where supported instead of every element changing at its own pace
+  if (document.startViewTransition && !reducedMotion() && resolveTheme(pref) !== document.documentElement.getAttribute('data-theme')) {
+    document.startViewTransition(() => apply(pref)).ready.catch(() => {}); // skipped (e.g. hidden tab): applied anyway
+  } else apply(pref);
 }
 
 /** Cycle light → dark → system. */

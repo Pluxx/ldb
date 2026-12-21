@@ -44,6 +44,27 @@ test.describe('browse', () => {
     await expect(sqlLine(page)).toContainText('OFFSET 50');
   });
 
+  test('scrolling keeps the rendered rows gapless and the selection', async ({ page, conn }) => {
+    await openTable(page, conn, db.name, null, 'items');
+    await grid(page).getByRole('checkbox', { name: 'Select row 3', exact: true }).click();
+    const scroller = grid(page).locator('.dg-scroll');
+    const height = await scroller.evaluate((x) => x.scrollHeight);
+    for (const top of [40, 200, 330, 700, 90, 5000, 600, 0]) { // small steps, jumps, both directions
+      await scroller.evaluate((x, y) => { x.scrollTop = y; }, top);
+      await expect.poll(() => scroller.evaluate((x) => {
+        const rows = [...x.querySelectorAll('tr[data-r]')];
+        const box = x.getBoundingClientRect();
+        const gapless = rows.every((tr, i) => !i || Number(tr.dataset.r) === Number(rows[i - 1].dataset.r) + 1);
+        const covers = rows[0].getBoundingClientRect().top <= box.top + 60 && rows[rows.length - 1].getBoundingClientRect().bottom >= box.bottom - 20;
+        return gapless && covers;
+      })).toBe(true);
+      expect(Math.abs(await scroller.evaluate((x) => x.scrollHeight) - height)).toBeLessThanOrEqual(1);
+    }
+    await expect(grid(page).locator('tr[aria-selected="true"]')).toHaveCount(1);
+    await expect(grid(page).getByRole('checkbox', { name: 'Select row 3', exact: true })).toBeChecked();
+    await expect(grid(page).locator('tbody [tabindex="0"]')).toHaveCount(1);
+  });
+
   test('sorts by a column header (ascending, then descending)', async ({ page, conn }) => {
     await openTable(page, conn, db.name, null, 'items');
     const header = grid(page).locator('th[data-col="qty"]');

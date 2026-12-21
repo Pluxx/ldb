@@ -24,8 +24,12 @@ const NON_TABLE = new Set(['routine', 'procedure', 'function', 'trigger', 'event
 
 let sub = null;
 let renders = 0;
+let last = null; // {key, tab} shown before: the tab underline slides on from there
 
 export default {
+  /** Load the code of a tab ahead of the click (router.js prefetch). */
+  prefetch: (route) => (TABS[route.tab] || TABS.browse).load(),
+
   title: (ctx) => `${ctx.table} · ${t(`table.tab.${TABS[ctx.tab] ? ctx.tab : 'browse'}`)}`,
 
   async render(el, ctx) {
@@ -36,13 +40,16 @@ export default {
 
     const typeBadge = h('span', { class: 'badge', hidden: true });
     let ids = isRoutine ? ['ddl'] : Object.keys(TABS).filter((id) => !(ctx.readOnly && id === 'insert'));
+    const key = [ctx.conn, ctx.db, ctx.schema, ctx.table].join('|');
     const tabs = createTabs({
       ariaLabel: t('table.tabs'),
       active: tab,
+      from: last?.key === key ? last.tab : undefined,
       className: 'px-2 sm:px-3',
       items: ids.map((id) => ({ id, label: t(`table.tab.${id}`), icon: TABS[id].icon, href: href.table(ctx.conn, ctx.db, ctx.schema, ctx.table, id, isRoutine ? { type: objType } : undefined) })),
     });
-    const body = tabs.panel(h('div', { class: 'flex min-h-0 flex-1 flex-col' }));
+    const body = tabs.panel(h('div', { class: 'view-enter flex min-h-0 flex-1 flex-col' }));
+    last = { key, tab };
     el.replaceChildren(
       h('div', { class: 'shrink-0 bg-surface' },
         h('div', { class: 'flex min-w-0 items-center gap-2 px-3 pt-3 sm:px-4' },

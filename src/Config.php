@@ -259,10 +259,4 @@ final class Config
         }
         return is_array($v) ? array_values(array_map('strval', array_filter($v, 'is_scalar'))) : [];
     }
-
-    /** @return array<string,mixed> */
-    public function all(): array
-    {
-        return $this->values;
-    }
 }

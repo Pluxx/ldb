@@ -183,11 +183,6 @@ final class RunRegistry
         return $removed;
     }
 
-    public function dir(): string
-    {
-        return $this->dir;
-    }
-
     private function file(string $sessionId, string $runId): string
     {
         return $this->dir . DIRECTORY_SEPARATOR . hash('sha256', $sessionId . '|' . $runId) . '.json';

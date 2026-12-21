@@ -92,34 +92,6 @@ export async function api(action, params = {}, opts = {}) {
 }
 
 /**
- * Trigger a file download through a regular form POST (export.download). A navigation is
- * used instead of fetch so the browser streams the file; the CSRF token goes in a field.
- * @param {string} action
- * @param {Record<string, string|string[]>} fields  arrays become repeated `name[]` fields
- */
-export function downloadPost(action, fields) {
-  const form = document.createElement('form');
-  form.method = 'POST';
-  form.action = `${ENDPOINT}?action=${encodeURIComponent(action)}`;
-  form.hidden = true;
-  const add = (name, value) => {
-    const input = document.createElement('input');
-    input.type = 'hidden';
-    input.name = name;
-    input.value = String(value);
-    form.appendChild(input);
-  };
-  add('csrf', csrfToken || '');
-  for (const [k, v] of Object.entries(fields)) {
-    if (Array.isArray(v)) v.forEach((x) => add(`${k}[]`, x));
-    else if (v !== undefined && v !== null) add(k, v);
-  }
-  document.body.appendChild(form);
-  form.submit();
-  form.remove();
-}
-
-/**
  * Multipart upload with progress (XMLHttpRequest: fetch has no upload progress events).
  * Adds the CSRF token as header and `csrf` field. With the dev mock transport active the
  * fields are handed to the mock instead (files become {name, size, type, file}).

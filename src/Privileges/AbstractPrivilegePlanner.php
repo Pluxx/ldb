@@ -31,6 +31,29 @@ abstract class AbstractPrivilegePlanner
     /** Privilege catalog for the UI: level => [{name, group}]. */
     abstract public function catalog(): array;
 
+    /** Validated and quoted identifier. */
+    abstract public function ident(string $name, string $what = 'name'): string;
+
+    /**
+     * Catalog entries of one level.
+     * @param array<string,string> $groups privilege name => group
+     * @return array<int,array{name:string,group:string}>
+     */
+    protected static function catalogLevel(array $groups): array
+    {
+        $out = [];
+        foreach ($groups as $name => $group) {
+            $out[] = ['name' => $name, 'group' => $group];
+        }
+        return $out;
+    }
+
+    /** @return string[] privilege names allowed on a catalog level */
+    protected function whitelist(string $level): array
+    {
+        return array_column($this->catalog()[$level], 'name');
+    }
+
     // ------------------------------------------------------------------ validation helpers
 
     protected function checkKeys(array $changes): void
@@ -39,6 +62,16 @@ abstract class AbstractPrivilegePlanner
         foreach (array_keys($changes) as $k) {
             if (!in_array($k, $allowed, true)) {
                 throw ApiException::badRequest('Unknown privilege change: ' . $k);
+            }
+        }
+    }
+
+    /** Reject options of the $what section that are not in $allowed. */
+    protected static function checkOptions(array $section, array $allowed, string $what): void
+    {
+        foreach (array_keys($section) as $k) {
+            if (!in_array($k, $allowed, true)) {
+                throw ApiException::badRequest('Unknown ' . $what . ' option: ' . $k);
             }
         }
     }
@@ -222,6 +255,35 @@ abstract class AbstractPrivilegePlanner
             }
         }
         return [];
+    }
+
+    /**
+     * One REVOKE / GRANT per table listing priv (col, …).
+     * @param array<string,array{on:string,db:?string,add?:array<string,string[]>,remove?:array<string,string[]>}> $byTable
+     *   add / remove: privilege => columns
+     * @param string[] $privileges column privileges, in the order they are written
+     */
+    protected function planColumnGrants(PrivilegePlan $plan, array $byTable, array $privileges): void
+    {
+        foreach ($byTable as $t) {
+            foreach (['remove' => ['REVOKE', ' FROM '], 'add' => ['GRANT', ' TO ']] as $op => [$verb, $prep]) {
+                $list = [];
+                foreach ($privileges as $p) {
+                    if (!empty($t[$op][$p])) {
+                        $list[] = $p . ' (' . $this->columnList($t[$op][$p]) . ')';
+                    }
+                }
+                if ($list) {
+                    $plan->add($verb . ' ' . implode(', ', $list) . ' ON ' . $t['on'] . $prep . $plan->grantee, $t['db']);
+                }
+            }
+        }
+    }
+
+    /** @param string[] $columns */
+    protected function columnList(array $columns): string
+    {
+        return implode(', ', array_map(fn($c) => $this->ident($c), array_values(array_unique($columns))));
     }
 
     /** Role reference {name, host?} from a string or an object. */
