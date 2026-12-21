@@ -33,3 +33,8 @@ HANDOVER.md
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+
+# DDEV: optional SQL Server files, copied from .ddev/optional/sqlserver/ by "ddev sqlserver on"
+/.ddev/docker-compose.mssql.yaml
+/.ddev/config.mssql.yaml
+/.ddev/web-build/Dockerfile.sqlsrv

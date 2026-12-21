@@ -3,6 +3,7 @@
 # each with the multilingual demo database ldb_demo; SQLite demo at var/sqlite/demo.sqlite.
 # Login presets come from config/config.ddev.php (LDB_CONFIG_FILE, see .ddev/docker-compose.ldb.yaml).
 # Other PHP versions (LDB supports 7.4 to 8.5):  ddev config --php-version=7.4 && ddev restart
+# SQL Server 2022 (optional, + pdo_sqlsrv in the web image):  ddev sqlserver on   (off: ddev sqlserver off)
 # Tests: ddev ldb-test [unit|integration|js|lint|cs|all]; browser tests on the host: npm run test:e2e (see TESTING.md)
 name: ldb
 type: php

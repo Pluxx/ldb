@@ -8,6 +8,7 @@ use Ldb\Db\DriverInterface;
 use Ldb\Db\MySqlDriver;
 use Ldb\Db\PgSqlDriver;
 use Ldb\Db\SqliteDriver;
+use Ldb\Db\SqlSrvDriver;
 use Ldb\Http\ApiException;
 use Ldb\Sql\RunRegistry;
 use Ldb\Sql\ScriptRunner;
@@ -16,7 +17,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * SQL editor transaction modes (ScriptRunner, as used by sql.execute) and query cancellation
  * (DriverInterface::backendId/cancelBackend + RunRegistry) against real engines.
- * Server engines use LDB_TEST_{MYSQL,MARIADB,PGSQL}_{DSN,USER,PASS}; SQLite always runs.
+ * Server engines use LDB_TEST_{MYSQL,MARIADB,PGSQL,SQLSRV}_{DSN,USER,PASS}; SQLite always runs.
+ * SQL Server tables live in the database "ldb_test" (see SqlSrvServer).
  */
 final class SqlTransactionCancelTest extends TestCase
 {
@@ -27,6 +29,7 @@ final class SqlTransactionCancelTest extends TestCase
             'mysql' => ['LDB_TEST_MYSQL'],
             'mariadb' => ['LDB_TEST_MARIADB'],
             'pgsql' => ['LDB_TEST_PGSQL'],
+            'sqlsrv' => ['LDB_TEST_SQLSRV'],
             'sqlite' => ['sqlite'],
         ];
     }
@@ -177,7 +180,7 @@ final class SqlTransactionCancelTest extends TestCase
         }
         $params = $this->serverParams($engine);
         [$db, $q] = $this->tableFixture($engine);
-        $pg = $params['driver'] === 'pgsql';
+        $sleep = ['pgsql' => 'SELECT pg_sleep(15)', 'mysql' => 'SELECT SLEEP(15)', 'sqlsrv' => "WAITFOR DELAY '00:00:15'"];
         $dir = sys_get_temp_dir() . '/oph_cancel_' . bin2hex(random_bytes(4));
         $runId = 'test_' . bin2hex(random_bytes(6));
         $registry = new RunRegistry($dir);
@@ -200,7 +203,7 @@ final class SqlTransactionCancelTest extends TestCase
             'run' => $runId,
             'statements' => [
                 'INSERT INTO ' . $q . " VALUES (1, 'before sleep')",
-                $pg ? 'SELECT pg_sleep(15)' : 'SELECT SLEEP(15)',
+                $sleep[$params['driver']],
                 'INSERT INTO ' . $q . " VALUES (2, 'after sleep')",
             ],
         ]);
@@ -251,10 +254,15 @@ final class SqlTransactionCancelTest extends TestCase
         }
         $params = $this->serverParams($engine);
         $db = $this->driver($params);
-        $pg = $params['driver'] === 'pgsql';
         $view = 'ldb_slowv_' . bin2hex(random_bytes(4));
         $qv = $db->quoteIdentifier($view);
-        $db->pdo()->exec('CREATE VIEW ' . $qv . ' AS SELECT ' . ($pg ? 'CAST(pg_sleep(15) AS TEXT)' : 'SLEEP(15)') . ' AS s');
+        $slow = [
+            'pgsql' => 'SELECT CAST(pg_sleep(15) AS TEXT) AS s',
+            'mysql' => 'SELECT SLEEP(15) AS s',
+            // no WAITFOR in a view: an aggregate over a huge cross join (minutes of CPU)
+            'sqlsrv' => 'SELECT COUNT_BIG(*) AS s FROM sys.all_columns a CROSS JOIN sys.all_columns b CROSS JOIN sys.all_columns c',
+        ];
+        $db->pdo()->exec('CREATE VIEW ' . $qv . ' AS ' . $slow[$params['driver']]);
         $this->cleanup[] = static function () use ($db, $qv): void {
             $db->pdo()->exec('DROP VIEW ' . $qv);
         };
@@ -306,7 +314,8 @@ final class SqlTransactionCancelTest extends TestCase
 declare(strict_types=1);
 $cfg = json_decode($argv[1], true);
 require $cfg['autoload'];
-$db = $cfg['params']['driver'] === 'pgsql' ? new Ldb\Db\PgSqlDriver() : new Ldb\Db\MySqlDriver();
+$class = ['pgsql' => Ldb\Db\PgSqlDriver::class, 'mysql' => Ldb\Db\MySqlDriver::class, 'sqlsrv' => Ldb\Db\SqlSrvDriver::class][$cfg['params']['driver']];
+$db = new $class();
 $db->connect($cfg['params']);
 $registry = new Ldb\Sql\RunRegistry($cfg['dir']);
 $registry->register('test-session', $cfg['run'], ['driver' => $db::id(), 'backend' => (string) $db->backendId(), 'conn' => 'c1']);
@@ -333,7 +342,8 @@ PHP;
 declare(strict_types=1);
 $cfg = json_decode($argv[1], true);
 require $cfg['autoload'];
-$db = $cfg['params']['driver'] === 'pgsql' ? new Ldb\Db\PgSqlDriver() : new Ldb\Db\MySqlDriver();
+$class = ['pgsql' => Ldb\Db\PgSqlDriver::class, 'mysql' => Ldb\Db\MySqlDriver::class, 'sqlsrv' => Ldb\Db\SqlSrvDriver::class][$cfg['params']['driver']];
+$db = new $class();
 $db->connect($cfg['params']);
 $registry = new Ldb\Sql\RunRegistry($cfg['dir']);
 $registry->register('test-session', $cfg['run'], ['driver' => $db::id(), 'backend' => (string) $db->backendId(), 'conn' => 'c1']);
@@ -388,7 +398,8 @@ PHP;
     /** @param array<string,mixed> $params */
     private function driver(array $params): DriverInterface
     {
-        $db = $params['driver'] === 'pgsql' ? new PgSqlDriver() : new MySqlDriver();
+        $class = ['pgsql' => PgSqlDriver::class, 'mysql' => MySqlDriver::class, 'sqlsrv' => SqlSrvDriver::class][$params['driver']];
+        $db = new $class();
         $db->connect($params);
         return $db;
     }
@@ -398,6 +409,13 @@ PHP;
     {
         if ($prefix === 'sqlite') {
             $this->fail('server engine expected');
+        }
+        if ($prefix === 'LDB_TEST_SQLSRV') {
+            $params = SqlSrvServer::driver() !== null ? SqlSrvServer::params() : null; // creates the test database
+            if ($params === null) {
+                $this->markTestSkipped('Set LDB_TEST_SQLSRV_DSN/USER/PASS to run this test');
+            }
+            return $params;
         }
         $dsn = getenv($prefix . '_DSN');
         $pg = $prefix === 'LDB_TEST_PGSQL';

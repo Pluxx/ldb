@@ -12,16 +12,29 @@ final class SqlSrvTableStats extends TableStats
 {
     private const PAGE = 8192;
 
+    /**
+     * TABLESAMPLE picks whole data pages, so on a table of a few pages it returns all rows or none
+     * (an empty profile). Below this many in-row data pages (8 MB) the first n rows are read instead.
+     */
+    public const MIN_TABLESAMPLE_PAGES = 1000;
+
     public function estimate(string $table, bool $isView): array
     {
         if ($isView) {
             return ['estimate' => null, 'tablesample' => false];
         }
-        $n = $this->value(
-            'SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = OBJECT_ID(?) AND p.index_id IN (0, 1)',
-            [$this->db->quoteTable($table)],
+        $qt = $this->db->quoteTable($table);
+        $r = $this->row(
+            'SELECT (SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = OBJECT_ID(?) AND p.index_id IN (0, 1)) AS n,
+                    (SELECT SUM(a.data_pages) FROM sys.partitions p
+                       JOIN sys.allocation_units a ON a.container_id = p.hobt_id AND a.type = 1
+                     WHERE p.object_id = OBJECT_ID(?) AND p.index_id IN (0, 1)) AS pages',
+            [$qt, $qt],
         );
-        return ['estimate' => self::intOrNull($n), 'tablesample' => true];
+        return [
+            'estimate' => self::intOrNull($r['n'] ?? null),
+            'tablesample' => (self::intOrNull($r['pages'] ?? null) ?? 0) >= self::MIN_TABLESAMPLE_PAGES,
+        ];
     }
 
     protected function engineHealth(string $table, array $info): array

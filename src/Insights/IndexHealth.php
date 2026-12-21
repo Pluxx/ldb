@@ -17,6 +17,9 @@ namespace Ldb\Insights;
  *   primary key indexes are never redundant: dropping them would remove a constraint.
  * - unused: indexes with zero scans in the usage statistics; primary key, unique and constraint
  *   indexes are left out.
+ * - SQL Server clustered indexes (type CLUSTERED / CLUSTERED COLUMNSTORE) are the table itself: dropping
+ *   one rebuilds the table as a heap and every other index with it, so they are never suggested for
+ *   dropping (kept among duplicates, never redundant or unused); they still cover other indexes.
  * - tables without a primary key; foreign keys whose columns are not the leading columns of any
  *   B-tree/hash index without predicate (the referencing side is scanned on every parent DELETE/UPDATE).
  *
@@ -69,6 +72,10 @@ final class IndexHealth
                 $keep = $indexes[$members[0]];
                 foreach (array_slice($members, 1) as $i) {
                     $ix = $indexes[$i];
+                    // never the clustered index, never a unique index in favour of a non-unique one
+                    if ($ix['clustered'] || ($ix['unique'] && !$keep['unique'])) {
+                        continue;
+                    }
                     $dropped[$i] = true;
                     $duplicates[] = [
                         'table' => $tname,
@@ -84,7 +91,7 @@ final class IndexHealth
 
             // redundant: plain B-tree index = strict left prefix of another B-tree index
             foreach ($indexes as $i => $a) {
-                if (isset($dropped[$i]) || $a['opaque'] || $a['unique'] || $a['primary'] || $a['constraint'] || $a['family'] !== 'btree') {
+                if (isset($dropped[$i]) || $a['opaque'] || $a['unique'] || $a['primary'] || $a['constraint'] || $a['clustered'] || $a['family'] !== 'btree') {
                     continue;
                 }
                 $cover = null;
@@ -95,7 +102,7 @@ final class IndexHealth
                     if (count($a['keys']) >= count($b['keys']) || array_slice($b['keys'], 0, count($a['keys'])) !== $a['keys']) {
                         continue;
                     }
-                    if (array_diff($a['include'], $b['columns'], $b['include']) !== []) {
+                    if (!$b['clustered'] && array_diff($a['include'], $b['columns'], $b['include']) !== []) {
                         continue;
                     }
                     if ($cover === null || count($b['keys']) < count($cover['keys'])
@@ -194,7 +201,7 @@ final class IndexHealth
             foreach ((array) ($usage['rows'] ?? []) as $r) {
                 $table = (string) ($r['table'] ?? '');
                 $ix = $byKey[$table . "\0" . (string) ($r['index'] ?? '')] ?? null;
-                if ($ix === null || (int) ($r['scans'] ?? 0) !== 0 || $ix['primary'] || $ix['unique'] || $ix['constraint']) {
+                if ($ix === null || (int) ($r['scans'] ?? 0) !== 0 || $ix['primary'] || $ix['unique'] || $ix['constraint'] || $ix['clustered']) {
                     continue;
                 }
                 $items[] = [
@@ -252,6 +259,7 @@ final class IndexHealth
             : null;
         $type = strtolower(trim((string) ($ix['type'] ?? '')));
         $family = in_array($type, ['', 'btree', 'clustered', 'nonclustered'], true) ? 'btree' : $type;
+        $clustered = !empty($ix['clustered']) || $type === 'clustered' || $type === 'clustered columnstore';
         return [
             'name' => (string) $ix['name'],
             'columns' => $columns,
@@ -262,6 +270,7 @@ final class IndexHealth
             'constraint' => !empty($ix['constraint']) || !empty($ix['primary']),
             'type' => $ix['type'] ?? null,
             'family' => $family,
+            'clustered' => $clustered,
             'predicate' => $predicate,
             'droppable' => !array_key_exists('droppable', $ix) || (bool) $ix['droppable'],
             'opaque' => !empty($ix['opaque']) || $columns === [],
@@ -278,6 +287,9 @@ final class IndexHealth
     private static function rank(array $ix): int
     {
         if ($ix['primary']) {
+            return 5;
+        }
+        if ($ix['clustered']) {
             return 4;
         }
         if ($ix['unique']) {

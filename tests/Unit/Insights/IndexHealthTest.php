@@ -164,6 +164,40 @@ final class IndexHealthTest extends TestCase
         $this->assertSame('DROP INDEX [IX_id] ON [sales].[t];', $r['duplicates'][0]['drop_sql']);
     }
 
+    /** SQL Server: dropping a clustered index rebuilds the table as a heap, so it is never suggested. */
+    public function testClusteredIndexIsNeverSuggestedForDropping(): void
+    {
+        $usage = [
+            'available' => true, 'reason' => null, 'source' => 'dm_db_index_usage_stats', 'since' => null, 'resets_on_restart' => true,
+            'rows' => [['table' => 't', 'index' => 'CX_a', 'scans' => 0], ['table' => 't', 'index' => 'IX_b', 'scans' => 0]],
+        ];
+        $r = self::analyze([self::table('t', [
+            self::ix('PK_t', ['id'], ['unique' => true, 'primary' => true, 'constraint' => true, 'type' => 'NONCLUSTERED']),
+            self::ix('CX_a', ['a'], ['type' => 'CLUSTERED']),
+            self::ix('IX_a_b', ['a', 'b'], ['type' => 'NONCLUSTERED']),
+            self::ix('AA_a', ['a'], ['type' => 'NONCLUSTERED']),
+            self::ix('IX_b', ['b'], ['type' => 'NONCLUSTERED', 'include' => ['z']]),
+            self::ix('UX_c', ['c'], ['type' => 'NONCLUSTERED', 'unique' => true]),
+            self::ix('CX_c', ['c'], ['type' => 'CLUSTERED']),
+        ]), self::table('u', [
+            self::ix('PK_u', ['id'], ['unique' => true, 'primary' => true, 'constraint' => true, 'type' => 'NONCLUSTERED']),
+            self::ix('CX_id', ['id'], ['type' => 'CLUSTERED']),
+            self::ix('IX_id_x', ['id', 'x'], ['type' => 'NONCLUSTERED']),
+        ])], 'sqlsrv', $usage, 'dbo');
+        // AA_a duplicates the clustered index (kept despite the name); UX_c (unique) is not dropped
+        // for the non-unique clustered CX_c; CX_id (same key as the primary key) stays.
+        $this->assertSame([['t', 'AA_a', 'CX_a']], array_map(fn(array $x): array => [$x['table'], $x['index'], $x['duplicate_of']], $r['duplicates']));
+        $this->assertSame([], $r['redundant'], 'CX_a / CX_id are prefixes of IX_a_b / IX_id_x but clustered');
+        $this->assertSame(['IX_b'], array_column($r['unused']['items'], 'index'));
+
+        // a clustered index covers a nonclustered prefix index, INCLUDE columns too (it holds every column)
+        $r = self::analyze([self::table('t', [
+            self::ix('IX_a', ['a'], ['type' => 'NONCLUSTERED', 'include' => ['z']]),
+            self::ix('CX_a_b', ['a', 'b'], ['type' => 'CLUSTERED']),
+        ])], 'sqlsrv', null, 'dbo');
+        $this->assertSame([['IX_a', 'CX_a_b']], array_map(fn(array $x): array => [$x['index'], $x['covered_by']], $r['redundant']));
+    }
+
     public function testOpaqueIndexesAreNotCompared(): void
     {
         $r = self::analyze([self::table('t', [

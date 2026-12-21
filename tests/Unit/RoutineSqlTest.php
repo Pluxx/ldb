@@ -893,13 +893,16 @@ AFTER INSERT, UPDATE', $p['params']);
         $step = $plan['steps'][0];
         $this->assertSame('call_out', $step['role']);
         $this->assertSame(
-            "SET NOCOUNT ON;\nDECLARE @ldb_rc int;\nDECLARE @ldb_p2 nvarchar(10) = ?;\n"
-            . "EXEC @ldb_rc = [dbo].[p] @a = CAST(? AS int), @b = @ldb_p2 OUTPUT, @c = CAST(? AS int);\n"
+            "SET NOCOUNT ON;\nDECLARE @ldb_rc int;\nDECLARE @ldb_p1 int = ?;\nDECLARE @ldb_p2 nvarchar(10) = ?;\n"
+            . "EXEC @ldb_rc = [dbo].[p] @a = @ldb_p1, @b = @ldb_p2 OUTPUT;\n"
             . 'SELECT @ldb_rc AS [RETURN_VALUE], @ldb_p2 AS [@b];',
             $step['sql'],
         );
-        // placeholders occur in text order: DECLARE first, then the EXEC arguments
-        $this->assertSame(['x', '5', null], $step['params']);
+        // EXEC takes variables only (no CAST(? AS …)); the READONLY table parameter @c and @d (default) are omitted
+        $this->assertSame(['5', 'x'], $step['params']);
+
+        $plan = $this->mssql()->buildExecute(['name' => 'p', 'type' => 'PROCEDURE', 'parameters' => [['mode' => 'IN', 'name' => '@i', 'type' => 'int']]], [['null' => true]]);
+        $this->assertStringContainsString("DECLARE @ldb_p1 int = NULL;\nEXEC @ldb_rc = [dbo].[p] @i = @ldb_p1;", $plan['steps'][0]['sql']);
 
         $plan = $this->mssql()->buildExecute(['name' => 'p', 'type' => 'PROCEDURE', 'parameters' => [['mode' => 'OUT', 'name' => '@o', 'type' => 'int']]], [['null' => true]]);
         $this->assertStringContainsString('DECLARE @ldb_p1 int = NULL;', $plan['steps'][0]['sql']);

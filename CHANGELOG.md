@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **DDEV:** optional SQL Server 2022 with `ddev sqlserver on|off` (pdo_sqlsrv and pdo_dblib in the web image, preset, integration tests); SQL Server integration tests now cover statistics, insights, cancel, settings, import/export and privileges.
 - **DDEV environment** (`ddev start`, `ddev ldb-test`) with MariaDB, MySQL, PostgreSQL and SQLite demo databases; `LDB_CONFIG_FILE` selects the config file.
 - **Browse:** show/hide columns (remembered per table), record view with previous/next and keyboard navigation, auto-refresh (5/15/30/60 s, pauses while editing or hidden), a **Stop** button for slow pages and counts, and statistics for selected cells (count, sum, average, min, max).
 - **Copy:** a column as an `IN (…)` list; INSERT copies use each engine's quoting.
@@ -37,6 +38,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The configuration error page shows no details to visitors; they go to the error log and `bin/setup --check`.
 
 ### Fixed
+- **SQL Server:** running a procedure with input arguments works; index health never suggests dropping a clustered index; column profiles of small tables are no longer empty; Stop no longer ends an idle or reused session; column permissions are listed correctly; with pdo_dblib new columns are nullable by default; the demo seed can be applied again safely.
 - Table editor: Enter on an exactly typed type no longer picks the first type; no stray "null" text in the structure and bulk bars; buttons are named correctly for screen readers on phones and in the top bar.
 - Boolean options written as strings (`'false'`, `'no'`, `'off'`) are read as false; a preset restriction written as a single string restricts instead of allowing all presets.
 - Browse clears the row selection after paging, sorting or filtering; a stopped or failed load keeps the shown page and says so instead of "No rows".

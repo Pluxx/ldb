@@ -1,0 +1,48 @@
+# LDB, optional SQL Server support for the DDEV web image (enabled by "ddev sqlserver on", which copies this
+# file to .ddev/web-build/). Installs Microsoft ODBC Driver 18 + sqlcmd, the sqlsrv/pdo_sqlsrv extensions
+# (version pinned per PHP version, see https://github.com/microsoft/msphpsql/releases) and pdo_dblib (FreeTDS).
+# Works for every PHP version LDB supports (7.4 to 8.5): ddev config --php-version=7.4 && ddev restart
+RUN <<'EOF'
+set -eu -o pipefail
+
+PECL_VERSION=""
+case "${DDEV_PHP_VERSION}" in
+  7.4) PECL_VERSION=5.10.1 ;;
+  8.0) PECL_VERSION=5.11.1 ;;
+  8.1|8.2) PECL_VERSION=5.12.0 ;;
+  8.3|8.4) PECL_VERSION=5.13.3 ;;
+  *) PECL_VERSION="" ;; # PHP 8.5+: latest release via PIE (msphpsql is no longer published on PECL)
+esac
+
+. /etc/os-release
+curl -fsSL -o /tmp/packages-microsoft-prod.deb "https://packages.microsoft.com/config/debian/${VERSION_ID}/packages-microsoft-prod.deb"
+dpkg -i /tmp/packages-microsoft-prod.deb
+rm -f /tmp/packages-microsoft-prod.deb
+
+apt-get update || true
+ACCEPT_EULA=Y DEBIAN_FRONTEND=noninteractive apt-get install -y \
+  -o Dpkg::Options::="--force-confold" --no-install-recommends --no-install-suggests \
+  msodbcsql18 mssql-tools18 build-essential php-pear "php${DDEV_PHP_VERSION}-dev" unixodbc-dev
+# pdo_dblib (FreeTDS), LDB's alternative SQL Server driver; not fatal when the package is missing.
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "php${DDEV_PHP_VERSION}-sybase" \
+  || echo "php${DDEV_PHP_VERSION}-sybase not available: pdo_dblib skipped" >&2
+ln -sf /opt/mssql-tools18/bin/sqlcmd /opt/mssql-tools18/bin/bcp /usr/local/bin/
+
+if [ -n "${PECL_VERSION}" ]; then
+  pecl channel-update pecl.php.net || true
+  # One package per command: pecl exits 0 when only some of several packages fail.
+  pecl -d php_suffix="${DDEV_PHP_VERSION}" install "sqlsrv-${PECL_VERSION}"
+  pecl -d php_suffix="${DDEV_PHP_VERSION}" install "pdo_sqlsrv-${PECL_VERSION}"
+  echo 'extension=sqlsrv.so' > "/etc/php/${DDEV_PHP_VERSION}/mods-available/sqlsrv.ini"
+  echo 'extension=pdo_sqlsrv.so' > "/etc/php/${DDEV_PHP_VERSION}/mods-available/pdo_sqlsrv.ini"
+  phpenmod -v "${DDEV_PHP_VERSION}" sqlsrv pdo_sqlsrv
+else
+  curl -fsSL -o /usr/local/bin/pie https://github.com/php/pie/releases/latest/download/pie.phar
+  chmod +x /usr/local/bin/pie
+  pie install --with-php-config="/usr/bin/php-config${DDEV_PHP_VERSION}" microsoft/sqlsrv microsoft/pdo_sqlsrv
+fi
+
+apt-get autoremove -y
+apt-get clean -y
+rm -rf /var/lib/apt/lists/* /tmp/pear
+EOF

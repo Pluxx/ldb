@@ -1,0 +1,38 @@
+# LDB, optional SQL Server 2022 service (enabled by "ddev sqlserver on", which copies this file to .ddev/).
+# Host "mssql", user sa, password Ldb_Passw0rd! (dev only). The demo database ldb_demo is seeded once by the
+# post-start hook in config.mssql.yaml (docker/seed/mssql.sql, idempotent).
+# SQL Server 2019 instead: MSSQL_IMAGE=mcr.microsoft.com/mssql/server:2019-latest in .ddev/.env; remove the ldb_mssql
+# volume first (ddev stop; docker volume rm ddev-<project>_ldb_mssql): 2019 cannot open databases created by 2022.
+services:
+  mssql:
+    container_name: ddev-${DDEV_SITENAME}-mssql
+    image: ${MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-latest}
+    platform: linux/amd64
+    labels:
+      com.ddev.site-name: ${DDEV_SITENAME}
+      com.ddev.approot: ${DDEV_APPROOT}
+    restart: "no"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: Ldb_Passw0rd!
+    volumes:
+      - ldb_mssql:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ldb_Passw0rd!' -Q 'SELECT 1' -b -o /dev/null || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P 'Ldb_Passw0rd!' -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 5s
+      timeout: 5s
+      start_period: 20s
+      retries: 30
+  web:
+    depends_on:
+      mssql: { condition: service_healthy }
+    environment:
+      # config/config.ddev.php adds the "SQL Server" login preset when MSSQL_HOST is set.
+      - MSSQL_HOST=mssql
+      # ddev ldb-test integration runs the SQL Server tests too.
+      - LDB_TEST_SQLSRV_DSN=sqlsrv:Server=mssql,1433;TrustServerCertificate=yes
+      - LDB_TEST_SQLSRV_USER=sa
+      - LDB_TEST_SQLSRV_PASS=Ldb_Passw0rd!
+volumes:
+  ldb_mssql:
