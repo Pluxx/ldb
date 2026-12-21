@@ -129,7 +129,6 @@ export default {
 
   // ---- command palette
   'palette.open': 'Suchen oder springen zu…',
-  'palette.trigger': 'Suchen oder springen zu…',
   'palette.label': 'Befehlspalette',
   'palette.placeholder': 'Tabelle, Datenbank oder Befehl eingeben…',
   'palette.empty': 'Keine Ergebnisse',

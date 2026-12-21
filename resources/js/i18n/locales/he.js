@@ -131,7 +131,6 @@ export default {
 
   // ---- command palette
   'palette.open': 'חיפוש או מעבר אל…',
-  'palette.trigger': 'חיפוש או מעבר אל…',
   'palette.label': 'לוח פקודות',
   'palette.placeholder': 'הקלד/י טבלה, מסד נתונים או פקודה…',
   'palette.empty': 'אין תוצאות',

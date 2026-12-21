@@ -120,7 +120,6 @@ export default {
   'palette.unpinnedToast': '{name} откреплена',
   'palette.pinToggle': 'закрепить / открепить',
   'palette.open': 'Поиск или переход…',
-  'palette.trigger': 'Поиск или переход…',
   'palette.label': 'Палитра команд',
   'palette.placeholder': 'Введите таблицу, базу данных или команду…',
   'palette.empty': 'Нет результатов',

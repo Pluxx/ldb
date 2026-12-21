@@ -137,7 +137,6 @@ export default {
 
   // ---- command palette
   'palette.open': 'ابحث أو انتقل إلى…',
-  'palette.trigger': 'ابحث أو انتقل إلى…',
   'palette.label': 'لوحة الأوامر',
   'palette.placeholder': 'اكتب اسم جدول أو قاعدة بيانات أو أمرًا…',
   'palette.empty': 'لا توجد نتائج',

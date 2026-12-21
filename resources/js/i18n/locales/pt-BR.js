@@ -119,7 +119,6 @@ export default {
   'palette.unpinnedToast': '{name} desafixada',
   'palette.pinToggle': 'fixar / desafixar',
   'palette.open': 'Pesquisar ou ir para…',
-  'palette.trigger': 'Pesquisar ou ir para…',
   'palette.label': 'Paleta de comandos',
   'palette.placeholder': 'Digite uma tabela, banco de dados ou comando…',
   'palette.empty': 'Nenhum resultado',

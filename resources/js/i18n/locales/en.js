@@ -135,7 +135,6 @@ export default {
 
   // ---- command palette
   'palette.open': 'Search or jump to…',
-  'palette.trigger': 'Search or jump to…',
   'palette.label': 'Command palette',
   'palette.placeholder': 'Type a table, database or command…',
   'palette.empty': 'No results',

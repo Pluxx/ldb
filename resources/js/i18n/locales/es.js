@@ -133,7 +133,6 @@ export default {
 
   // ---- command palette
   'palette.open': 'Buscar o ir a…',
-  'palette.trigger': 'Buscar o ir a…',
   'palette.label': 'Paleta de comandos',
   'palette.placeholder': 'Escriba una tabla, base de datos o comando…',
   'palette.empty': 'Sin resultados',

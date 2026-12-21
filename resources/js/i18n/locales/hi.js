@@ -117,7 +117,6 @@ export default {
   'palette.unpinnedToast': '{name} अनपिन की गई',
   'palette.pinToggle': 'पिन / अनपिन',
   'palette.open': 'खोजें या जाएँ…',
-  'palette.trigger': 'खोजें या जाएँ…',
   'palette.label': 'कमांड पैलेट',
   'palette.placeholder': 'कोई टेबल, डेटाबेस या कमांड लिखें…',
   'palette.empty': 'कोई परिणाम नहीं',

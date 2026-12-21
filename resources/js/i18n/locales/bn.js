@@ -117,7 +117,6 @@ export default {
   'palette.unpinnedToast': '{name} আনপিন করা হয়েছে',
   'palette.pinToggle': 'পিন / আনপিন',
   'palette.open': 'অনুসন্ধান করুন বা যান…',
-  'palette.trigger': 'অনুসন্ধান করুন বা যান…',
   'palette.label': 'কমান্ড প্যালেট',
   'palette.placeholder': 'টেবিল, ডেটাবেস বা কমান্ড লিখুন…',
   'palette.empty': 'কোনো ফলাফল নেই',

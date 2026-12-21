@@ -116,7 +116,6 @@ export default {
   'palette.unpinnedToast': 'Đã bỏ ghim {name}',
   'palette.pinToggle': 'ghim / bỏ ghim',
   'palette.open': 'Tìm kiếm hoặc chuyển đến…',
-  'palette.trigger': 'Tìm kiếm hoặc chuyển đến…',
   'palette.label': 'Bảng lệnh',
   'palette.placeholder': 'Nhập tên bảng, cơ sở dữ liệu hoặc lệnh…',
   'palette.empty': 'Không có kết quả',

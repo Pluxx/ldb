@@ -117,7 +117,6 @@ export default {
   'palette.unpinnedToast': '{name} sabitlemesi kaldırıldı',
   'palette.pinToggle': 'sabitle / kaldır',
   'palette.open': 'Ara veya git…',
-  'palette.trigger': 'Ara veya git…',
   'palette.label': 'Komut paleti',
   'palette.placeholder': 'Bir tablo, veritabanı veya komut yazın…',
   'palette.empty': 'Sonuç yok',

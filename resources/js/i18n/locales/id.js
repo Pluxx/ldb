@@ -117,7 +117,6 @@ export default {
   'palette.unpinnedToast': 'Sematan {name} dilepas',
   'palette.pinToggle': 'sematkan / lepas',
   'palette.open': 'Cari atau lompat ke…',
-  'palette.trigger': 'Cari atau lompat ke…',
   'palette.label': 'Palet perintah',
   'palette.placeholder': 'Ketik nama tabel, basis data, atau perintah…',
   'palette.empty': 'Tidak ada hasil',

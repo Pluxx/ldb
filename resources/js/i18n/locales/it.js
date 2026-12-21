@@ -119,7 +119,6 @@ export default {
   'palette.unpinnedToast': '{name} rimossa dai fissati',
   'palette.pinToggle': 'fissa / rimuovi',
   'palette.open': 'Cerca o vai a…',
-  'palette.trigger': 'Cerca o vai a…',
   'palette.label': 'Riquadro comandi',
   'palette.placeholder': 'Digita una tabella, un database o un comando…',
   'palette.empty': 'Nessun risultato',

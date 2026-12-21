@@ -117,7 +117,6 @@ export default {
   'palette.unpinnedToast': '{name} کا پن ہٹا دیا گیا',
   'palette.pinToggle': 'پن کریں / ہٹائیں',
   'palette.open': 'تلاش کریں یا جائیں…',
-  'palette.trigger': 'تلاش کریں یا جائیں…',
   'palette.label': 'کمانڈ پیلیٹ',
   'palette.placeholder': 'ٹیبل، ڈیٹا بیس یا کمانڈ ٹائپ کریں…',
   'palette.empty': 'کوئی نتیجہ نہیں',

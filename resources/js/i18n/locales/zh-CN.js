@@ -128,7 +128,6 @@ export default {
 
   // ---- command palette
   'palette.open': '搜索或跳转到…',
-  'palette.trigger': '搜索或跳转到…',
   'palette.label': '命令面板',
   'palette.placeholder': '输入表、数据库或命令…',
   'palette.empty': '无结果',

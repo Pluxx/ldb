@@ -37,6 +37,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The configuration error page shows no details to visitors; they go to the error log and `bin/setup --check`.
 
 ### Fixed
+- Table editor: Enter on an exactly typed type no longer picks the first type; no stray "null" text in the structure and bulk bars; buttons are named correctly for screen readers on phones and in the top bar.
 - Boolean options written as strings (`'false'`, `'no'`, `'off'`) are read as false; a preset restriction written as a single string restricts instead of allowing all presets.
 - Browse clears the row selection after paging, sorting or filtering; a stopped or failed load keeps the shown page and says so instead of "No rows".
 - Statistics: no blank profile after quickly switching tables; value details match the profile shown (sampled or full); no internal error for values near ±1.7e308; very large numbers (BIGINT maxima) display exactly.

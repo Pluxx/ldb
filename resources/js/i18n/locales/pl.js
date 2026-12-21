@@ -121,7 +121,6 @@ export default {
   'palette.unpinnedToast': 'Odpięto {name}',
   'palette.pinToggle': 'przypnij / odepnij',
   'palette.open': 'Szukaj lub przejdź do…',
-  'palette.trigger': 'Szukaj lub przejdź do…',
   'palette.label': 'Paleta poleceń',
   'palette.placeholder': 'Wpisz tabelę, bazę danych lub polecenie…',
   'palette.empty': 'Brak wyników',

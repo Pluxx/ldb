@@ -116,7 +116,6 @@ export default {
   'palette.unpinnedToast': '{name} 고정 해제됨',
   'palette.pinToggle': '고정 / 해제',
   'palette.open': '검색 또는 이동…',
-  'palette.trigger': '검색 또는 이동…',
   'palette.label': '명령 팔레트',
   'palette.placeholder': '테이블, 데이터베이스 또는 명령 입력…',
   'palette.empty': '결과 없음',

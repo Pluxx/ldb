@@ -128,7 +128,6 @@ export default {
 
   // ---- command palette
   'palette.open': '検索またはジャンプ…',
-  'palette.trigger': '検索またはジャンプ…',
   'palette.label': 'コマンドパレット',
   'palette.placeholder': 'テーブル、データベース、コマンドを入力…',
   'palette.empty': '結果がありません',

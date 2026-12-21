@@ -119,7 +119,6 @@ export default {
   'palette.unpinnedToast': '{name} détachée',
   'palette.pinToggle': 'épingler / détacher',
   'palette.open': 'Rechercher ou aller à…',
-  'palette.trigger': 'Rechercher ou aller à…',
   'palette.label': 'Palette de commandes',
   'palette.placeholder': 'Saisissez une table, une base de données ou une commande…',
   'palette.empty': 'Aucun résultat',
