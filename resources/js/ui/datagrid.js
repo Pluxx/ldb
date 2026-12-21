@@ -98,6 +98,8 @@ const LONG_TEXT = 120;
  * @param {string} [o.record.title]  dialog title (default: tableName)
  * @param {(rowIndex: number) => boolean} [o.record.canEdit]  show "Edit" for the row
  * @param {(rowIndex: number) => void} [o.record.onEdit]  "Edit" action (the dialog closes first)
+ * @param {{can: (dir: 1|-1) => boolean, blocked?: () => string|null, go: (dir: 1|-1) => Promise<boolean>}} [o.record.pageNav]
+ *   paged data: previous / next at the ends load the neighbouring page (`go` resolves true when shown)
  * @param {string} [o.emptyMessage]
  * @param {string} [o.ariaLabel]
  * @param {string} [o.className]
@@ -668,9 +670,16 @@ export function createDataGrid(o) {
     openRecordView({
       title: rec.title || o.tableName || t('grid.record'),
       columns,
-      count: order.length,
+      count: () => order.length,
       index: r,
-      offset: rowOffset(),
+      offset: rowOffset,
+      total: () => (o.rowTotal ? o.rowTotal() : order.length),
+      // browse: previous / next continue on the neighbouring page (the caller loads it)
+      pageNav: rec.pageNav ? {
+        can: rec.pageNav.can,
+        blocked: rec.pageNav.blocked,
+        go: async (dir) => ((await rec.pageNav.go(dir)) ? (dir > 0 ? 0 : order.length - 1) : null),
+      } : undefined,
       getRow: (k) => rows[order[k]],
       onFkClick: o.onFkClick ? (col, value, k) => o.onFkClick(col, value, order[k]) : undefined,
       canEdit: rec.onEdit ? (k) => (rec.canEdit ? rec.canEdit(order[k]) : true) : undefined,

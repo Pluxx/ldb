@@ -124,10 +124,12 @@ export default {
     }
 
     // ----- toolbar
-    const tbBtn = (ic, label, onClick, extra = '') => h('button', { type: 'button', class: `btn btn-sm ${extra}`, onClick, 'aria-label': label, title: label }, icon(ic), h('span', { class: 'hidden md:inline' }, label));
+    // labels: `tb-label` (+ `tb-label-low`, dropped first) collapse to icon-only when the toolbar is too narrow (fitToolbar)
+    const tbBtn = (ic, label, onClick, extra = '', low = false) => h('button', { type: 'button', class: `btn btn-sm ${extra}`, onClick, 'aria-label': label, title: label },
+      icon(ic), h('span', { class: cls('tb-label hidden md:inline', low && 'tb-label-low') }, label));
     const filterCount = h('span', { class: 'badge badge-accent h-4 px-1 text-[10px]', hidden: true });
-    const filterBtn = h('button', { type: 'button', class: 'btn btn-sm', 'aria-pressed': 'false', 'aria-controls': 'browse-filters', title: t('filter.title'), onClick: () => toggleFilters() },
-      icon('list-filter'), h('span', { class: 'hidden md:inline' }, t('filter.title')), filterCount);
+    const filterBtn = h('button', { type: 'button', class: 'btn btn-sm', 'aria-pressed': 'false', 'aria-controls': 'browse-filters', 'aria-label': t('filter.title'), title: t('filter.title'), onClick: () => toggleFilters() },
+      icon('list-filter'), h('span', { class: 'tb-label hidden md:inline' }, t('filter.title')), filterCount);
     const searchIn = h('input', {
       type: 'search', class: 'input input-sm w-full', placeholder: t('browse.search'), 'aria-label': t('browse.search'), dir: 'auto', value: state.search,
       onInput: debounce(async () => {
@@ -135,9 +137,10 @@ export default {
         state.search = searchIn.value; state.page = 1; load();
       }, 350),
     });
-    const insertBtn = tbBtn('plus', t('browse.insert'), () => rowForm('insert'), 'btn-primary');
+    const insertBtn = h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => rowForm('insert'), 'aria-label': t('browse.insert'), title: t('browse.insert') },
+      icon('plus'), h('span', { class: 'hidden md:inline' }, t('browse.insert'))); // primary action: keeps its label
     const editBtn = tbBtn('pencil', t('browse.edit'), () => rowForm('edit'));
-    const dupBtn = tbBtn('copy-plus', t('browse.duplicate'), () => rowForm('duplicate'), 'max-sm:hidden');
+    const dupBtn = tbBtn('copy-plus', t('browse.duplicate'), () => rowForm('duplicate'), 'max-sm:hidden', true);
     const delBtn = tbBtn('trash', t('browse.delete'), () => deleteRows(state.selection), 'max-sm:hidden');
     if (ro) [insertBtn, editBtn, dupBtn, delBtn].forEach((b) => { b.hidden = true; });
     const exportBtn = tbBtn('download', t('browse.export'), null, 'max-sm:hidden');
@@ -162,12 +165,22 @@ export default {
       ...viewItems(),
     ]), { align: 'end' });
     const colsBtn = h('button', {
-      type: 'button', class: 'btn btn-sm', hidden: !state.urlCols, title: t('tableSearch.showAllColumns'),
+      type: 'button', class: 'btn btn-sm', hidden: !state.urlCols, title: t('tableSearch.showAllColumns'), 'aria-label': t('tableSearch.showAllColumns'),
       onClick: () => { state.urlCols = null; applyColumns(); },
-    }, icon('columns'), h('span', { class: 'hidden md:inline' }, t('tableSearch.showAllColumns')), icon('x', 'size-3.5'));
+    }, icon('columns'), h('span', { class: 'tb-label tb-label-low hidden md:inline' }, t('tableSearch.showAllColumns')), icon('x', 'size-3.5'));
+    // sorted by a column that is hidden: say so (the header arrow is not visible), click removes that sort
+    const sortChipText = h('span', { class: 'hidden min-w-0 max-w-[12rem] truncate md:inline', dir: 'auto' });
+    const sortChip = h('button', {
+      type: 'button', class: 'btn btn-sm', hidden: true,
+      onClick: guarded(() => {
+        const vis = new Set(visibleColumns() || allColumnNames());
+        state.order = state.order.filter((x) => vis.has(x.column));
+        state.page = 1;
+      }),
+    }, icon('arrow-up-down'), sortChipText, icon('x', 'size-3.5'));
     const hiddenCount = h('span', { class: 'badge badge-accent h-4 px-1 text-[10px]', hidden: true });
     const columnsBtn = h('button', { type: 'button', class: 'btn btn-sm max-sm:hidden', 'aria-haspopup': 'dialog', 'aria-label': t('browse.columns'), title: t('browse.columns'), onClick: () => openColumns() },
-      icon('eye-off'), h('span', { class: 'hidden 2xl:inline' }, t('browse.columns')), hiddenCount);
+      icon('eye-off'), h('span', { class: 'tb-label tb-label-low hidden 2xl:inline' }, t('browse.columns')), hiddenCount);
     const recordBtn = h('button', { type: 'button', class: 'btn btn-sm btn-icon max-sm:hidden', 'aria-haspopup': 'dialog', 'aria-label': t('browse.recordView'), title: t('browse.recordView'), onClick: () => openRecord() }, icon('file-text'));
     let autoSec = 0;
     const autoLabel = (sec) => (sec ? t('browse.autoEvery', { n: sec }) : t('browse.autoOff'));
@@ -183,7 +196,7 @@ export default {
     // phones (auto-refresh button hidden there): a dot on Refresh while auto-refresh is on
     const autoMobileDot = h('span', { class: 'pointer-events-none absolute end-0.5 top-0.5 size-1.5 rounded-full bg-accent sm:hidden', 'aria-hidden': 'true', hidden: true });
     refreshBtn.appendChild(autoMobileDot);
-    const linkBtn = tbBtn('link', t('share.copyLink'), () => copyViewLink(), 'max-sm:hidden');
+    const linkBtn = tbBtn('link', t('share.copyLink'), () => copyViewLink(), 'max-sm:hidden', true);
     const modeBtn = h('button', { type: 'button', class: 'btn btn-sm btn-icon', 'aria-label': t('browse.pending.settings'), title: t('browse.pending.settings'), hidden: ro }, icon('settings'));
     bindMenu(modeBtn, () => [
       { header: t('browse.pending.modeHeader') },
@@ -191,11 +204,13 @@ export default {
       { label: t('browse.pending.modeImmediate'), checked: !batch, onSelect: () => setMode(false) },
     ], { align: 'end' });
 
+    const searchWrap = h('div', { class: 'relative min-w-[8rem] flex-1 sm:max-w-xs' }, searchIn);
     const toolbar = h('div', { class: 'flex flex-wrap items-center gap-1.5 border-b border-border bg-surface px-3 py-2', role: 'toolbar', 'aria-label': t('browse.toolbar') },
       filterBtn,
-      h('div', { class: 'relative min-w-[8rem] flex-1 sm:max-w-xs' }, searchIn),
+      searchWrap,
       columnsBtn,
       colsBtn,
+      sortChip,
       h('div', { class: 'flex-1 max-sm:hidden' }),
       insertBtn, editBtn, dupBtn, delBtn, exportBtn, linkBtn, recordBtn, modeBtn, moreBtn, autoBtn, refreshBtn);
 
@@ -211,6 +226,8 @@ export default {
     function updateFilterBadge() {
       filterCount.hidden = !state.filters.length;
       filterCount.textContent = String(state.filters.length);
+      // the label may be collapsed to the icon (fitToolbar): the name carries the count
+      filterBtn.setAttribute('aria-label', state.filters.length ? `${t('filter.title')} (${fmtNumber(state.filters.length)})` : t('filter.title'));
     }
 
     // ----- SQL bar
@@ -240,6 +257,17 @@ export default {
         title: table,
         canEdit: (di) => canWrite() && !(batch && pending.rowState(di) === 'deleted'),
         onEdit: ro ? undefined : (di) => { grid.setSelection([di]); rowForm('edit'); },
+        pageNav: {
+          can: (dir) => (dir < 0 ? state.page > 1 : totalPages() ? state.page < totalPages() : (state.result?.rows?.length || 0) === state.perPage),
+          blocked: () => (hasPending() ? t('grid.recordPagePending') : null),
+          go: async (dir) => {
+            if (hasPending()) return false;
+            const want = state.page + dir;
+            state.page = want;
+            await load();
+            return shown?.page === want; // a stopped / failed load restores the shown page
+          },
+        },
       },
       rowOffset: () => (state.page - 1) * state.perPage,
       rowTotal: () => state.result?.total,
@@ -298,14 +326,34 @@ export default {
       class: 'select input-sm w-auto', 'aria-label': t('browse.pageSize'),
       onChange: guarded(() => { state.perPage = Number(sizeSel.value); storage.set('grid.perPage', state.perPage); state.page = 1; }, () => { sizeSel.value = String(state.perPage); }),
     }, PAGE_SIZES.map((n) => h('option', { value: String(n), selected: n === state.perPage }, t('browse.perPage', { n }))));
-    const footer = h('div', { class: 'flex flex-wrap items-center gap-2 border-t border-border bg-surface px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]' },
+    const footer = h('div', { 'data-toast-avoid': true, class: 'flex flex-wrap items-center gap-2 border-t border-border bg-surface px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]' },
       pageInfo, h('div', { class: 'flex-1' }), sizeSel,
       h('div', { class: 'flex items-center gap-1' }, firstBtn, prevBtn, pageIn, pageCount, nextBtn, lastBtn));
 
     // ----- pending changes bar (batch mode)
-    const bar = h('div', { class: 'border-t border-accent/30 bg-surface/95 px-3 py-2 backdrop-blur sm:px-4', role: 'region', 'aria-label': t('browse.pending.label'), hidden: true });
+    const bar = h('div', { 'data-toast-avoid': true, class: 'border-t border-accent/30 bg-surface/95 px-3 py-2 backdrop-blur sm:px-4', role: 'region', 'aria-label': t('browse.pending.label'), hidden: true });
 
     el.replaceChildren(toolbar, filterPanel, sqlBar, grid.el, bar, footer);
+
+    // ----- toolbar fit: long labels (e.g. German) first drop the low-priority labels, then all
+    // secondary ones (icon-only, names stay in aria-label/title), so the toolbar stays one row and
+    // the search box keeps a usable width.
+    const SEARCH_MIN = 176;
+    function fitToolbar() {
+      if (!toolbar.isConnected) return;
+      const fits = () => {
+        const items = [...toolbar.children].filter((c) => c.getClientRects().length);
+        const rowBottom = items[0] ? items[0].getBoundingClientRect().bottom : 0;
+        return !items.some((c) => c.getBoundingClientRect().top >= rowBottom) && searchWrap.getBoundingClientRect().width >= SEARCH_MIN;
+      };
+      toolbar.classList.remove('toolbar-compact-1', 'toolbar-compact-2');
+      if (fits()) return;
+      toolbar.classList.add('toolbar-compact-1');
+      if (fits()) return;
+      toolbar.classList.add('toolbar-compact-2');
+    }
+    const toolbarObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => fitToolbar()) : null;
+    toolbarObserver?.observe(toolbar);
 
     // ----- helpers
     const totalPages = () => (state.result?.total === null || state.result?.total === undefined ? 0 : Math.max(1, Math.ceil(state.result.total / state.perPage)));
@@ -325,6 +373,7 @@ export default {
       editBtn.title = noPk ? t('browse.noPrimaryKey') : t('browse.edit');
       delBtn.title = noPk ? t('browse.noPrimaryKey') : t('browse.delete');
       delBtn.querySelector('span').textContent = n > 1 ? plural('browse.deleteRows', n) : t('browse.delete');
+      fitToolbar();
     }
 
     function updatePager() {
@@ -506,6 +555,15 @@ export default {
       columnsBtn.title = label;
       columnsBtn.setAttribute('aria-label', label);
       colsBtn.hidden = !state.urlCols;
+      const vis = visibleColumns();
+      const hiddenSort = vis ? state.order.map((x) => x.column).filter((c) => !vis.includes(c)) : [];
+      sortChip.hidden = !hiddenSort.length;
+      if (hiddenSort.length) {
+        const label = t('browse.sortedHidden', { columns: hiddenSort.join(', ') });
+        sortChipText.textContent = label;
+        sortChip.title = `${label} · ${t('browse.sortedHiddenClear')}`;
+        sortChip.setAttribute('aria-label', sortChip.title);
+      }
     }
     function applyColumns() {
       grid.setData({ rows: allRows(), visible: visibleColumns() });
@@ -856,6 +914,7 @@ export default {
       clearInterval(autoTimer);
       clearTimeout(stopTimer);
       loadRun = null; // ends a Stop retry loop of this view
+      toolbarObserver?.disconnect();
     };
 
     function exportItems() {

@@ -401,8 +401,10 @@ export function createSidebar() {
         { label: t('table.tab.browse'), icon: 'table-2', onSelect: tbl('browse') },
         { label: t('table.tab.structure'), icon: 'columns', onSelect: tbl('structure') },
         { label: t('table.tab.sql'), icon: 'terminal', onSelect: tbl('sql') },
+        { label: t('table.tab.search'), icon: 'text-search', onSelect: tbl('search') },
         ...(kind === 'table' ? [{ label: t('table.tab.insert'), icon: 'plus', write: true, onSelect: tbl('insert') }] : []),
         { label: t('table.tab.ddl'), icon: 'file-code', onSelect: tbl('ddl') },
+        { label: t('table.tab.stats'), icon: 'chart-line', onSelect: tbl('stats') },
         ...(kind === 'table' ? [{ label: t('table.tab.ops'), icon: 'wrench', onSelect: tbl('ops') }] : []),
         { label: t('common.copyName'), icon: 'copy', onSelect: copy },
         isTablePinned(conn, { db, schema, name })

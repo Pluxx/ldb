@@ -94,11 +94,13 @@ export async function openPalette(opts = {}) {
   });
   const back = h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', hidden: true, 'aria-label': t('common.back'), onClick: () => pop() }, icon('arrow-left'));
   const list = h('div', { id: listId, role: 'listbox', class: 'max-h-[min(60dvh,440px)] overflow-auto p-1.5' });
+  // ⇧↵ hint: only while the highlighted item has a secondary action (e.g. pin / unpin a table)
+  const altHint = h('span', { class: 'flex items-center gap-1', hidden: true }, h('kbd', { class: 'kbd' }, '⇧↵'), t('palette.pinToggle'));
   const footer = h('div', { class: 'hidden items-center gap-3 border-t border-border px-3 py-2 text-[11.5px] text-muted sm:flex' },
     h('span', { class: 'flex items-center gap-1' }, h('kbd', { class: 'kbd' }, '↑'), h('kbd', { class: 'kbd' }, '↓'), t('palette.navigate')),
     h('span', { class: 'flex items-center gap-1' }, h('kbd', { class: 'kbd' }, '↵'), t('palette.select')),
     h('span', { class: 'flex items-center gap-1' }, h('kbd', { class: 'kbd' }, 'Esc'), t('palette.close')),
-    h('span', { class: 'flex items-center gap-1' }, h('kbd', { class: 'kbd' }, '⇧↵'), t('palette.pinToggle')));
+    altHint);
   const dialog = h('dialog', { class: 'modal modal-sheet mt-[10dvh] mb-auto sm:max-w-xl', 'aria-label': t('palette.label') },
     h('div', { class: 'flex items-center gap-2 border-b border-border px-3' }, back, icon('search', 'text-muted'), input, h('kbd', { class: 'kbd hidden sm:inline-flex' }, 'Esc')),
     list, footer);
@@ -137,6 +139,7 @@ export async function openPalette(opts = {}) {
     if (!shown.length) {
       list.appendChild(h('div', { class: 'px-3 py-8 text-center text-[13px] text-muted' }, t('palette.empty')));
       input.removeAttribute('aria-activedescendant');
+      altHint.hidden = true;
       return;
     }
     const q = input.value.trim();
@@ -169,6 +172,7 @@ export async function openPalette(opts = {}) {
       if (sel) el.scrollIntoView({ block: 'nearest' });
     });
     input.setAttribute('aria-activedescendant', `${listId}-${index}`);
+    altHint.hidden = !shown[index]?.alt;
   }
 
   async function choose(it) {

@@ -523,8 +523,8 @@ about the server.
 - Right-click an item (or press Shift+F10, or use the menu button) for its context menu.
   A database offers **Open**, **New query**, **Search in database**, **Show diagram**,
   **Settings**, **Compare…**, **Insights**, **New table**, **Import…**, **Export…**, **Refresh**, **Copy name** and
-  **Drop database**. A table or view offers **Browse**, **Structure**, **SQL**, **Insert**, **DDL**,
-  **Operations**, **Copy name**, **Empty** (tables only) and **Drop table** / **Drop view**
+  **Drop database**. A table or view offers **Browse**, **Structure**, **SQL**, **Search**, **Insert**, **DDL**,
+  **Statistics**, **Operations**, **Copy name**, **Pin** / **Unpin**, **Empty** (tables only) and **Drop table** / **Drop view**
   (**Insert** and **Operations** are not offered for views). Routines, triggers and events offer
   **Edit**, **DDL**, **Copy name** and **Drop**.
 - Write actions are removed on read-only connections.
@@ -549,7 +549,7 @@ a second level that lists databases; Backspace on an empty field goes back.
 
 With an empty field the palette first lists your **Recent** tables (the last 15 opened on this
 server) and then your **Pinned** tables. Pinned and recent tables also rank higher when you type.
-Press **Shift+Enter** on a table to pin or unpin it; **Pin {name}** / **Unpin {name}** does the same
+Press **Shift+Enter** on a table to pin or unpin it (the footer shows the hint while such an item is selected); **Pin {name}** / **Unpin {name}** does the same
 for the table you are viewing.
 
 The palette offers:
@@ -649,6 +649,9 @@ The toolbar contains **Filter**, the **Search all columns** field, **Columns**, 
 **Edit**, **Duplicate**, **Delete**, **Export**, **Copy link**, **Record view**, the **Edit
 settings** gear, **Auto-refresh** and **Refresh**. On phones the less frequent items (Duplicate,
 Delete, Export, Copy link, Columns, Record view, Auto-refresh) are in the **More actions** menu.
+When the labels do not fit on one row (narrow windows, long translations), the secondary buttons
+show only their icons (the name appears on hover and is read by screen readers), so the search
+field keeps a usable width.
 Below the grid are the paging controls. A bar under the toolbar shows the SQL that was run, its
 duration and **Open in SQL editor**.
 
@@ -677,7 +680,8 @@ duration and **Open in SQL editor**.
   per server, database and table; the primary key can be hidden too (editing still works). A
   link with a column selection (from the **Search** tab or **Copy link**) shows its columns for
   that visit only, with an **All columns** chip; changing the checklist replaces it with a saved
-  choice.
+  choice. When the rows are sorted by a hidden column, a **Sorted by … (hidden)** chip says so;
+  clicking it removes that sort.
 - **Auto-refresh**: the timer button reloads the page every 5, 15, 30 or 60 seconds; the button
   then shows the interval and a dot (grey while paused). Reloads keep the selection and do not
   show the loading overlay. Auto-refresh pauses while the browser tab is hidden, while row
@@ -778,7 +782,10 @@ for SQL editor results.
 **Record view** (toolbar, or **View as record** in the cell context menu) shows the active row
 vertically: field name, type and value, with long values wrapped, JSON formatted, **NULL** /
 **BINARY** badges and foreign-key links. The previous and next buttons, ←/→ (mirrored in
-right-to-left languages) or j/k move through the rows of the page in their displayed order.
+right-to-left languages) or j/k move through the rows in their displayed order; at the first or
+last row of a page they load the previous or next page. The position is the row's number in the
+whole result (**Row 26 of 1,234**, or **Row 26** when the total is not known). With pending
+changes the view stays on the current page until you apply or discard them.
 **Edit** closes the view and opens the row form (hidden on read-only connections, disabled
 without a primary key). In SQL editor results the record view is read-only.
 
@@ -818,7 +825,8 @@ number of rows (or **N rows affected**), the duration, an **Insert ID** where th
 one, and the SQL. **Truncated** means the row limit was hit; raise **Row limit** or add `LIMIT`.
 Statements that return several result sets (for example procedure calls) show **N result sets**
 as separate result sets, each with its own **Export** menu (**Copy as TSV**, **Copy as JSON**,
-**Download JSON**, **Download TSV**) in the set's header, so every set can be exported.
+**Download JSON**, **Download TSV**) in the set's header, so every set can be exported. The first
+set's menu also has **Export result…** (there is no separate **Export** in the result header then).
 
 While a query runs the **Run** button turns into **Stop** and a timer is shown. See
 [7.5](#75-stopping-queries).

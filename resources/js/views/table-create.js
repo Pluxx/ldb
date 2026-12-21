@@ -189,7 +189,7 @@ export default {
         section(t('structure.indexes'), smallBtn('plus', t('structure.idx.add'), addIndex), idxList),
         P.fks ? section(t('structure.fks'), smallBtn('plus', t('structure.fk.add'), addFk), fkList) : null,
         section(t('createTable.preview'), previewStatus, previewBox)),
-      h('div', { class: 'sticky bottom-0 z-10 flex items-center justify-end gap-2 border-t border-border bg-surface/95 px-3 py-2 backdrop-blur pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-6' },
+      h('div', { 'data-toast-avoid': true, class: 'sticky bottom-0 z-10 flex items-center justify-end gap-2 border-t border-border bg-surface/95 px-3 py-2 backdrop-blur pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-6' },
         h('a', { class: 'btn btn-ghost', href: href.db(conn, db, schema) }, t('common.cancel')),
         createBtn));
     drawLists();

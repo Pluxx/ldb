@@ -58,7 +58,7 @@ export default {
     const trigBody = h('div');
     const refBody = h('div');
     const optBody = h('div');
-    const bar = h('div', { class: 'sticky bottom-0 z-10 border-t border-accent/30 bg-surface/95 px-3 py-2 backdrop-blur pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4', role: 'region', 'aria-label': t('structure.pending.label'), hidden: true });
+    const bar = h('div', { 'data-toast-avoid': true, class: 'sticky bottom-0 z-10 border-t border-accent/30 bg-surface/95 px-3 py-2 backdrop-blur pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4', role: 'region', 'aria-label': t('structure.pending.label'), hidden: true });
 
     const positionOptions = () => [
       { value: '', label: t('structure.pos.end') },
