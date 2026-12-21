@@ -35,6 +35,7 @@ Features that a driver cannot support are hidden automatically. See the [changel
 **Editing**
 - Data grid with sorting, filter builder, search, pagination, foreign-key dropdowns and links
 - Inline edits, inserts and deletes are collected in a batch, reviewed as SQL and applied in one transaction
+- Saved column visibility, record view, selection statistics (sum, average, min, max), copy as `IN (…)` list or multi-row `INSERT`, auto-refresh and a **Stop** button for slow loads
 
 **SQL editor**
 - Syntax highlighting, dialect-aware autocomplete and formatter, multiple statements and result sets, `EXPLAIN`

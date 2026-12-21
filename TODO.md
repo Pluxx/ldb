@@ -21,7 +21,6 @@ This file lists the roadmap and the known limitations. Contributions are welcome
 - [ ] Column statistics in browse (distinct values, NULL share, min/max)
 - [ ] Optional server-side storage for saved queries, history and preferences
 - [ ] Optional audit log (who changed what and when)
-- [ ] Stop button in the browse view
 
 ## Known limitations
 

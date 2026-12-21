@@ -7,6 +7,7 @@ namespace Ldb\Controller;
 use Ldb\Db\AbstractPdoDriver;
 use Ldb\Db\DriverInterface;
 use Ldb\Http\ApiException;
+use Ldb\Sql\CancellableRun;
 
 final class TableController extends AbstractController
 {
@@ -42,7 +43,24 @@ final class TableController extends AbstractController
             'filters' => $this->request->arr('filters'),
             'search' => $this->request->optString('search'),
         ];
-        return $db->browse($this->table(), $opts);
+        // Optional run_id: the browse view's Stop button cancels the page query and the count
+        // through sql.cancel (same registry as the SQL editor; no-op when the engine cannot cancel).
+        $run = $this->startRun($db, $this->runId());
+        if ($run === null) {
+            return $db->browse($this->table(), $opts);
+        }
+        $isCancelled = function () use ($run): bool {
+            return $this->runCancelled($run);
+        };
+        $opts['is_cancelled'] = $isCancelled;
+        $table = $this->table();
+        try {
+            return CancellableRun::run($db, static function () use ($db, $table, $opts): array {
+                return $db->browse($table, $opts);
+            }, $isCancelled);
+        } finally {
+            $this->endRun($run);
+        }
     }
 
     /** @return array{affected:int,insert_id:?string} */

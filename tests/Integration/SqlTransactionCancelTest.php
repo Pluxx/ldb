@@ -237,6 +237,97 @@ final class SqlTransactionCancelTest extends TestCase
         $this->assertNull($registry->lookup('test-session', $runId), 'child removed its entry');
     }
 
+    /**
+     * table.browse with a run_id: a child process browses a view whose rows take long to
+     * produce; this process cancels it as sql.cancel does. The child must end promptly with
+     * ApiException `cancelled` (also on MySQL, where an interrupted SLEEP() "succeeds") and must
+     * not go on to the COUNT(*).
+     * @dataProvider serverProvider
+     */
+    public function testCancelStopsABrowseOfASlowView(string $engine): void
+    {
+        if (!function_exists('proc_open')) {
+            $this->markTestSkipped('proc_open not available');
+        }
+        $params = $this->serverParams($engine);
+        $db = $this->driver($params);
+        $pg = $params['driver'] === 'pgsql';
+        $view = 'ldb_slowv_' . bin2hex(random_bytes(4));
+        $qv = $db->quoteIdentifier($view);
+        $db->pdo()->exec('CREATE VIEW ' . $qv . ' AS SELECT ' . ($pg ? 'CAST(pg_sleep(15) AS TEXT)' : 'SLEEP(15)') . ' AS s');
+        $this->cleanup[] = static function () use ($db, $qv): void {
+            $db->pdo()->exec('DROP VIEW ' . $qv);
+        };
+        $dir = sys_get_temp_dir() . '/oph_cancel_' . bin2hex(random_bytes(4));
+        $runId = 'browse_' . bin2hex(random_bytes(6));
+        $registry = new RunRegistry($dir);
+        $this->cleanup[] = static function () use ($dir): void {
+            foreach ((array) glob($dir . '/*') as $f) {
+                @unlink((string) $f);
+            }
+            @rmdir($dir);
+        };
+        $child = sys_get_temp_dir() . '/oph_cancel_child_' . bin2hex(random_bytes(4)) . '.php';
+        file_put_contents($child, self::BROWSE_CHILD);
+        $this->cleanup[] = static function () use ($child): void {
+            @unlink($child);
+        };
+        $config = json_encode([
+            'autoload' => dirname(__DIR__, 2) . '/vendor/autoload.php',
+            'params' => $params,
+            'dir' => $dir,
+            'run' => $runId,
+            'view' => $view,
+        ]);
+        $proc = proc_open([PHP_BINARY, $child, (string) $config], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $this->assertIsResource($proc);
+        $this->assertSame("READY\n", (string) fgets($pipes[1]));
+        usleep(1000000);
+
+        $entry = $registry->lookup('test-session', $runId);
+        $this->assertNotNull($entry, 'child registered its backend');
+        $this->assertTrue($registry->markCancelled('test-session', $runId));
+        $t0 = microtime(true);
+        $this->assertTrue($this->driver($params)->cancelBackend($entry['backend']));
+
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+        $this->assertLessThan(5.0, microtime(true) - $t0, 'browse did not stop promptly (count ran?)');
+        $res = json_decode($out, true);
+        $this->assertIsArray($res, $out . $err);
+        $this->assertSame('cancelled', $res['code']);
+    }
+
+    private const BROWSE_CHILD = <<<'PHP'
+<?php
+declare(strict_types=1);
+$cfg = json_decode($argv[1], true);
+require $cfg['autoload'];
+$db = $cfg['params']['driver'] === 'pgsql' ? new Ldb\Db\PgSqlDriver() : new Ldb\Db\MySqlDriver();
+$db->connect($cfg['params']);
+$registry = new Ldb\Sql\RunRegistry($cfg['dir']);
+$registry->register('test-session', $cfg['run'], ['driver' => $db::id(), 'backend' => (string) $db->backendId(), 'conn' => 'c1']);
+$isCancelled = static fn (): bool => $registry->isCancelled('test-session', $cfg['run']);
+fwrite(STDOUT, "READY\n");
+fflush(STDOUT);
+try {
+    Ldb\Sql\CancellableRun::run($db, static function () use ($db, $cfg, $isCancelled): array {
+        return $db->browse($cfg['view'], ['page' => 1, 'per_page' => 10, 'is_cancelled' => $isCancelled]);
+    }, $isCancelled);
+    $code = 'finished';
+} catch (Ldb\Http\ApiException $e) {
+    $code = $e->getErrorCode();
+} catch (\Throwable $e) {
+    $code = get_class($e) . ': ' . $e->getMessage();
+} finally {
+    $registry->remove('test-session', $cfg['run']);
+}
+echo json_encode(['code' => $code]);
+PHP;
+
     private const CHILD = <<<'PHP'
 <?php
 declare(strict_types=1);
