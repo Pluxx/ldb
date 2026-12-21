@@ -154,7 +154,9 @@ export function fmtNumber(n, opts) {
   if (n === null || n === undefined || Number.isNaN(Number(n))) return '—';
   const k = opts ? JSON.stringify(opts) : '';
   if (!numberFormats.has(k)) numberFormats.set(k, new Intl.NumberFormat(current, opts));
-  return numberFormats.get(k).format(Number(n));
+  // Plain decimal strings are formatted as given (exact beyond 2^53, e.g. a BIGINT maximum);
+  // browsers without string support convert them to a number, as before.
+  return numberFormats.get(k).format(typeof n === 'string' && /^-?\d+(\.\d+)?$/.test(n) ? n : Number(n));
 }
 
 /**

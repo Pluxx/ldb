@@ -27,7 +27,9 @@ const MAINT_OPS = {
 const MAINT_KEYS = ['created', 'updated', 'checked', 'stats_updated', 'stats_oldest', 'last_vacuum', 'last_autovacuum', 'last_analyze', 'last_autoanalyze'];
 const SEVERITY = { danger: ['circle-alert', 'text-danger'], warning: ['warning', 'text-warning'], info: ['info', 'text-info'] };
 
-let alive = false;
+// Render generation: async work of a previous render (e.g. a quick switch to another table's
+// Statistics tab) checks it and stops instead of starting a profile for the old table.
+let gen = 0;
 let current = null; // running profile request {runId, stopping}
 let currentConn = null;
 let tick = null;
@@ -54,7 +56,8 @@ export default {
   title: (ctx) => `${ctx.table} · ${t('table.tab.stats')}`,
 
   async render(el, ctx) {
-    alive = true;
+    const myGen = ++gen;
+    const alive = () => myGen === gen;
     current = null;
     const { conn, db, schema, table, caps } = ctx;
     currentConn = conn;
@@ -67,7 +70,7 @@ export default {
       const o = await getObjects(conn, db, schema);
       isView = (o.views || []).some((v) => v.name === table) || (o.tables || []).some((x) => x.name === table && x.type === 'view');
     } catch { /* treat as table; table.health answers is_view anyway */ }
-    if (!alive) return;
+    if (!alive()) return;
 
     const healthBox = h('div', { class: 'space-y-3' });
     const profileBox = h('div', { class: 'space-y-3' });
@@ -91,10 +94,10 @@ export default {
       try {
         health = await api('table.health', base);
       } catch (e) {
-        if (alive) healthBox.replaceChildren(errorState(e, { onRetry: () => loadHealth(true) }));
+        if (alive()) healthBox.replaceChildren(errorState(e, { onRetry: () => loadHealth(true) }));
         return null;
       }
-      if (!alive) return null;
+      if (!alive()) return null;
       renderHealth(health);
       if (force) announce(t('tstats.health.title'));
       return health;
@@ -159,7 +162,8 @@ export default {
               h('div', { class: 'min-w-0 truncate text-[13px]' }, h('span', { class: 'font-mono', dir: 'auto' }, idn.column), ' ', h('span', { class: 'text-xs text-muted', dir: 'ltr' }, idn.type)),
               h('div', { role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(idn.percent ?? 0), 'aria-label': t('tstats.health.identityFor', { column: idn.column }) }, bar(barPercent((idn.percent ?? 0) / 100), tone, 'h-2')),
               h('div', { class: cls('text-xs tabular-nums', tone === 'success' ? 'text-muted' : `text-${tone}`) },
-                idn.percent !== null && idn.percent !== undefined ? `${fmtNumber(idn.percent / 100, { style: 'percent', maximumFractionDigits: 2 })} · ` : '', value));
+                // <bdi>: keeps "12% · 6 of 255" in order in right-to-left layouts
+                idn.percent !== null && idn.percent !== undefined ? [h('bdi', {}, fmtNumber(idn.percent / 100, { style: 'percent', maximumFractionDigits: 2 })), ' · '] : null, h('bdi', {}, value)));
           })));
       }
 
@@ -180,7 +184,8 @@ export default {
 
     // ------------------------------------------------------------ column profile
     let profile = null;
-    let full = false;
+    let full = false;        // mode of the last requested run (Retry repeats it)
+    let profileFull = false; // mode of the profile shown: "Analyze again" and the details use the same rows
 
     async function stop() {
       const run = current;
@@ -202,7 +207,7 @@ export default {
     const stopBtn = h('button', { type: 'button', class: 'btn btn-sm', hidden: true, title: t('sql.stopHint'), onClick: stop }, icon('square'), t('sql.stop'));
     const status = h('span', { class: 'text-xs text-muted', role: 'status', 'aria-live': 'polite' });
     profileActions.replaceChildren(status, stopBtn, runBtn);
-    runBtn.addEventListener('click', () => runProfile(full));
+    runBtn.addEventListener('click', () => runProfile(profileFull));
 
     function setRunning(on) {
       runBtn.disabled = on;
@@ -223,7 +228,7 @@ export default {
     setRunning(false);
 
     async function runProfile(wantFull) {
-      if (current) return;
+      if (current || !alive()) return;
       full = !!wantFull;
       const run = { runId: caps.cancel ? newRunId() : undefined, stopping: false };
       current = run;
@@ -231,12 +236,13 @@ export default {
       if (!profile) profileBox.replaceChildren(h('div', { class: 'py-6 text-center' }, spinner({ label: t('tstats.profile.analyzing') })));
       try {
         const res = await api('table.profile', { ...base, full, run_id: run.runId });
-        if (!alive || current !== run) return;
+        if (!alive() || current !== run) return;
         profile = res;
+        profileFull = full;
         renderProfile();
         announce(t('tstats.profile.done', { n: num(res.columns.length) }));
       } catch (e) {
-        if (!alive || current !== run) return;
+        if (!alive() || current !== run) return;
         if (e.code === 'cancelled') {
           if (profile) renderProfile(t('tstats.profile.stopped'));
           else profileBox.replaceChildren(callout('info', t('tstats.profile.stopped')), idleHint());
@@ -244,7 +250,7 @@ export default {
           profileBox.replaceChildren(errorState(e, { onRetry: () => runProfile(full) }));
         }
       } finally {
-        if (current === run) { current = null; if (alive) setRunning(false); }
+        if (current === run) { current = null; if (alive()) setRunning(false); }
       }
     }
 
@@ -322,13 +328,13 @@ export default {
       cell.replaceChildren(h('div', { class: 'p-2' }, spinner({ label: t('common.loading') })));
       let d;
       try {
-        d = await api('table.profileColumn', { ...base, column: c.name, full });
+        d = await api('table.profileColumn', { ...base, column: c.name, full: profileFull });
       } catch (e) {
         onFail();
-        if (alive) cell.replaceChildren(errorState(e, { className: 'py-4' }));
+        if (alive()) cell.replaceChildren(errorState(e, { className: 'py-4' }));
         return;
       }
-      if (!alive) return;
+      if (!alive()) return;
       const panels = [];
       if (c.top) panels.push(topPanel(d.top || []));
       if (c.histogram) panels.push(histogramPanel(d));
@@ -377,13 +383,13 @@ export default {
     profileBox.replaceChildren(idleHint());
     if (isView) return; // views: never automatic (the view query may be expensive)
     const hl = await loadHealth(false);
-    if (!alive || !hl) return;
+    if (!alive() || !hl) return;
     if (shouldAutoProfile(hl)) runProfile(false);
     else if (!current && !profile) profileBox.replaceChildren(idleHint(hl.rows?.exact ?? hl.rows?.estimate ?? null));
   },
 
   destroy() {
-    alive = false;
+    gen++;
     clearInterval(tick);
     // A running profile keeps going server-side until its query ends or hits query_timeout;
     // stop it so leaving the tab does not leave a full scan behind.
