@@ -19,6 +19,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Coding style:** the PHP code follows PER-CS 2.0, enforced with PHP-CS-Fixer in CI (`composer cs`, `composer cs-fix`).
 - **Environment tags:** presets can set `'env' => 'production' | 'staging' | 'development' | 'test'`; LDB shows a coloured badge, a stripe at the top of the window and a tab-title prefix for such connections.
 
+### Security
+- Direct login always asks for the two-factor code (and the `twofa_required` setup); there is no option to skip it. Failed direct logins share the login form's rate limit.
+- Login rate limiting no longer puts all IPv4 clients into one bucket behind dual-stack servers (`::ffff:a.b.c.d`).
+- Config warning markers live in a private directory (no symlink following in the shared temp directory).
+- `bin/setup` writes the config atomically with mode 0640 and does not print generated secrets.
+- Copy as SQL (PostgreSQL) writes `E''` strings for values with backslashes.
+- The configuration error page shows no details to visitors; they go to the error log and `bin/setup --check`.
+
+### Fixed
+- Boolean options written as strings (`'false'`, `'no'`, `'off'`) are read as false; a preset restriction written as a single string restricts instead of allowing all presets.
+- Browse clears the row selection after paging, sorting or filtering; a stopped or failed load keeps the shown page and says so instead of "No rows".
+- Statistics: no blank profile after quickly switching tables; value details match the profile shown (sampled or full); no internal error for values near ±1.7e308; very large numbers (BIGINT maxima) display exactly.
+- Insights: changes from a short history are labelled "since <date>", dates are local, and 7/30-day changes are no longer duplicated.
+- SQL history row counts include every result set of a procedure call; pinned tables also show on PostgreSQL/SQL Server database pages without a schema in the URL.
+
 ## [0.1.0] - 2026-10-25
 
 This is the initial public release (beta).
