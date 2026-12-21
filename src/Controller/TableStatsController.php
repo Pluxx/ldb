@@ -6,7 +6,6 @@ namespace Ldb\Controller;
 
 use Ldb\Db\DriverInterface;
 use Ldb\Http\ApiException;
-use Ldb\Sql\RunRegistry;
 use Ldb\Stats\TableStats;
 
 /**
@@ -61,30 +60,14 @@ final class TableStatsController extends AbstractController
      */
     private function tracked(DriverInterface $db, callable $fn, array $opts): array
     {
-        $runId = $this->request->optString('run_id');
-        if ($runId !== null && $runId !== '' && !RunRegistry::isValidRunId($runId)) {
-            throw ApiException::badRequest('Invalid parameter: run_id');
-        }
+        $runId = $this->runId();
         // Like sql.execute: statements are bounded by query_timeout where the engine has one
         // (not SQLite), and the user can stop the run (sql.cancel) where the engine can cancel.
         @set_time_limit(0);
-        $run = null;
-        if ($runId !== null && $runId !== '') {
-            try {
-                $backend = $db->backendId();
-            } catch (\Throwable $e) {
-                $backend = null;
-            }
-            if ($backend !== null && $backend !== '') {
-                $dir = $this->config->get('run_registry_dir');
-                $registry = new RunRegistry(is_string($dir) && $dir !== '' ? $dir : null);
-                $sid = $this->session->id();
-                if ($registry->register($sid, $runId, ['driver' => $db::id(), 'backend' => $backend, 'conn' => $this->connId()])) {
-                    $run = [$registry, $sid, $runId];
-                }
-            }
-        }
-        $cancelled = static fn(): bool => $run !== null && $run[0]->isCancelled($run[1], $run[2]);
+        $run = $this->startRun($db, $runId);
+        $cancelled = function () use ($run): bool {
+            return $this->runCancelled($run);
+        };
         $start = microtime(true);
         try {
             $result = $fn($opts + ['interrupted' => $cancelled]);
@@ -94,9 +77,7 @@ final class TableStatsController extends AbstractController
             }
             throw ApiException::dbError($e->getMessage(), null, $e);
         } finally {
-            if ($run !== null) {
-                $run[0]->remove($run[1], $run[2]);
-            }
+            $this->endRun($run);
         }
         $result['threshold'] = $opts['threshold'];
         $result['time_ms'] = self::elapsedMs($start);
