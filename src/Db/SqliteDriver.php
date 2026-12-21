@@ -158,6 +158,7 @@ class SqliteDriver extends AbstractPdoDriver
             'db_copy' => false,
             'db_rename' => false,
             'monitor' => false,
+            'index_usage' => false,
             // version dependent (3.22 is the supported minimum; older features use the rebuild path)
             'check_constraints' => true,
             'rename_column' => $this->versionAtLeast('3.25.0'),      // else: table rebuild
@@ -374,12 +375,56 @@ class SqliteDriver extends AbstractPdoDriver
                 'rows' => $n,
                 'data_size' => $sizes[$r['name']] ?? null,
                 'index_size' => $isView ? null : ($idxSizes[$r['name']] ?? ($sizes ? 0 : null)),
+                'free_size' => null, // free pages belong to the file (freelist), not to a table
                 'engine' => null,
                 'collation' => null,
                 'comment' => null,
                 'auto_increment' => $seq[$r['name']] ?? null,
                 'updated' => null,
             ];
+        }
+        return $out;
+    }
+
+    public function indexCatalog(): array
+    {
+        $out = [];
+        foreach ($this->fetchAll("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name") as $r) {
+            $table = (string) $r['name'];
+            $pk = [];
+            foreach ($this->fetchAll('PRAGMA table_info(' . $this->quoteLiteral($table) . ')') as $c) {
+                if ((int) $c['pk'] > 0) {
+                    $pk[(int) $c['pk']] = (string) $c['name'];
+                }
+            }
+            ksort($pk);
+            $indexes = [];
+            foreach ($this->indexes($table, array_values($pk)) as $ix) {
+                $origin = (string) ($ix['origin'] ?? 'c');
+                $predicate = null;
+                if (!empty($ix['partial']) && preg_match('/\bWHERE\b(.+)$/is', (string) ($ix['sql'] ?? ''), $m)) {
+                    $predicate = trim($m[1]);
+                }
+                $indexes[] = [
+                    'name' => (string) $ix['name'],
+                    'columns' => array_map('strval', $ix['columns']),
+                    'include' => [],
+                    'unique' => (bool) $ix['unique'],
+                    'primary' => (bool) $ix['primary'],
+                    'constraint' => $origin !== 'c',
+                    'type' => null,
+                    'predicate' => $predicate,
+                    // UNIQUE / PRIMARY KEY autoindexes only go away with a table rebuild
+                    'droppable' => $origin === 'c',
+                    // expression columns are reported without their text: never compared
+                    'opaque' => in_array('(expression)', $ix['columns'], true),
+                ];
+            }
+            $fks = [];
+            foreach ($this->foreignKeysOf($table) as $fk) {
+                $fks[] = ['name' => (string) $fk['name'], 'columns' => $fk['columns'], 'ref_table' => (string) $fk['ref_table']];
+            }
+            $out[] = ['name' => $table, 'indexes' => $indexes, 'foreign_keys' => $fks];
         }
         return $out;
     }

@@ -86,6 +86,7 @@ final class Kernel
         'db.objects' => [DatabaseController::class, 'objects', self::GET_OK],
         'db.search' => [DatabaseController::class, 'search', 0],
         'db.erd' => [DatabaseController::class, 'erd', self::GET_OK],
+        'db.indexHealth' => [DatabaseController::class, 'indexHealth', self::GET_OK],
         // Schema diff: both sides must be connections of this session with the same driver.
         'diff.compare' => [DiffController::class, 'compare', 0],
         'diff.plan' => [DiffController::class, 'plan', 0],

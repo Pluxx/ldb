@@ -73,6 +73,7 @@ src/Support/PrivateDir.php   private (0700, owner-checked) state dirs (rate limi
 src/Controller/*Controller.php
 src/Export/{ExporterInterface,SqlExporter,CsvExporter,JsonExporter,XmlExporter,MarkdownExporter,ExcelXmlExporter}.php
 src/Import/{SqlImporter,CsvImporter}.php
+src/Insights/IndexHealth.php    pure index-health rules (duplicates, redundant prefixes, unused, no PK, unindexed FKs, DROP text)
 resources/js/app.js, api.js, router.js, store.js, ui/*.js, views/*.js, sql/*.js
 tests/Unit, tests/Integration   PHPUnit 9 (php 7.4 compatible); integration uses docker DBs
 docker-compose.yml          dev stack: php 7.4 built-in server + mariadb + mysql + postgres
@@ -158,6 +159,7 @@ Downloads (export) stream a file instead of JSON (`action=export.download`, form
 | `db.objects` | `conn,db,schema?` | `{tables:[TableSummary], views:[…], routines:[…], triggers:[…], events:[…]}` |
 | `db.search` | `conn,db,schema?,term,tables?,mode(contains/exact/regex)` | `[{table,column_matches:{col:count},count}]` |
 | `db.erd` | `conn,db,schema?` | `{tables:[{name,columns:[{name,type,primary,nullable}]}], relations:[{from_table,from_columns,to_table,to_columns,name,on_delete,on_update}]}` |
+| `db.indexHealth` | `conn,db,schema?` (read-only; `Insights\IndexHealth` over `DriverInterface::indexCatalog()` + `indexUsage()`) | `{driver,tables,indexes,duplicates:[{table,index,columns,unique,constraint,duplicate_of,drop_sql}],redundant:[{table,index,columns,covered_by,covered_by_columns,drop_sql}],unused:{available,reason(disabled\|no_privilege\|unsupported\|error),source,since(ISO UTC),resets_on_restart,items:[{table,index,columns,scans,drop_sql}]},no_primary_key:[{table,unique_index}],unindexed_foreign_keys:[{table,name,columns,ref_table}]}`; `drop_sql` is text to copy (null when not droppable), never executed |
 | `table.info` | `conn,db,schema?,table` | `TableInfo` (see interface) |
 | `table.ddl` | `…table,type?(table/view/routine/trigger)` | `{sql}` |
 | `table.browse` | `…table,page,per_page,order:[{column,dir}],filters:[{column,op,value}],search?` | `BrowseResult` |
@@ -198,6 +200,7 @@ Downloads (export) stream a file instead of JSON (`action=export.download`, form
 
 ```
 TableSummary = {name,type:'table'|'view',rows:int|null,data_size:int|null,index_size:int|null,
+                free_size:int|null (allocated but unused: MySQL DATA_FREE, SQL Server reserved - used pages; null on PG/SQLite),
                 engine:?string,collation:?string,comment:?string,auto_increment:?int,updated:?string}
 Column = {name,type,full_type,length:?string,unsigned:bool,nullable:bool,default:?string,
           default_kind:'none'|'null'|'value'|'expression',auto_increment:bool,primary:bool,
@@ -307,7 +310,7 @@ MySQL `CALL p(?, @ldb_pN)` + `SELECT @ldb_pN` for OUT/INOUT, PG `SELECT * FROM f
 - Hash router: `#/login`, `#/c/{conn}` (server), `#/c/{conn}/db/{db}[@{schema}]` (database),
   `#/c/{conn}/db/{db}/t/{table}/{tab}` (tab = browse|structure|sql|search|insert|ddl|ops),
   `#/c/{conn}/db/{db}/routine|trigger|event[/{name}]` (routine editor; `?new=procedure|function`, `?type=`, `?sig=`, `?table=`),
-  `#/c/{conn}/sql`, `#/c/{conn}/security` (2FA), `#/c/{conn}/db/{db}/erd`, `#/c/{conn}/db/{db}/settings` (database settings), `#/c/{conn}/server/{tab}`, `#/c/{conn}/server/monitor` (server monitor, own view), `#/c/{conn}/import`, `#/c/{conn}/export`.
+  `#/c/{conn}/sql`, `#/c/{conn}/security` (2FA), `#/c/{conn}/db/{db}/erd`, `#/c/{conn}/db/{db}/settings` (database settings), `#/c/{conn}/db/{db}/insights` (sizes, growth, index health), `#/c/{conn}/server/{tab}`, `#/c/{conn}/server/monitor` (server monitor, own view), `#/c/{conn}/import`, `#/c/{conn}/export`.
 - `api.js` exports `api(action, params)` → Promise(data), throws `ApiError{message,code,sql}`;
   handles CSRF header, redirect to login on `auth_required`.
 - View module contract: `export default { title(ctx), async render(el, ctx) , destroy?() }`
@@ -316,7 +319,8 @@ MySQL `CALL p(?, @ldb_pN)` + `SELECT @ldb_pN` for OUT/INOUT, PG `SELECT * FROM f
   `modal.js` (confirm/prompt/form dialogs), `datagrid.js`, `sqleditor.js`, `tabs.js`,
   `icons.js` (inline SVG), `palette.js` (Ctrl/Cmd+K command palette), `menu.js` (context menus).
 - Theming: light/dark/system via `data-theme` on `<html>` (Tailwind `dark:` variant); semantic colors as `@theme` CSS variables (bg, surface, border, fg, muted, accent, danger, success, warning). Visual style: clean, dense-but-airy, Linear/Supabase-studio-like; Inter/system font stack, JetBrains Mono/ui-monospace for data & SQL.
-- Persisted per-browser in localStorage (wrapped in try/catch): theme, query history (last 200),
+- Persisted per-browser in localStorage (wrapped in try/catch): insights growth history (`insights.growth.<driver>:<server>|<db>[@schema]`,
+  one size snapshot per day, ≤ 90 days, ≤ 200 tables, compact columnar JSON, shrunk on quota errors; `views/_insights-growth.js`), theme, query history (last 200),
   saved queries (`sql.saved`, max 500, JSON export/import; migrated from the old `sql.snippets`), sidebar width, grid page size.
 - Share links: browse `Copy link` (where/order/search/cols/page/per_page) and SQL `?q=<base64url, ≤8 KB>` (opens a new tab, never auto-runs) carry only a non-secret `srv` hint (preset id or driver); a link to a connection not open in this session goes to `#/login?next=…&srv=…` and continues on the new connection id after login (`share.js`, app.js guard, login.js).
 

@@ -201,7 +201,7 @@ export function mountShell(root) {
         const ic = { routine: 'function', trigger: 'zap', event: 'calendar' }[route.kind] || 'function';
         const fresh = route.kind === 'trigger' ? 'routines.newTrigger' : route.kind === 'event' ? 'routines.newEvent' : route.params?.new === 'function' ? 'routines.newFunction' : 'routines.newProcedure';
         items.push(sep(), crumb(route.object || t(fresh), location.hash, ic, true));
-      } else if (route.name !== 'db') items.push(sep(), h('li', { class: 'px-1.5 text-fg' }, t(route.name === 'diff' ? 'diff.title' : `nav.${route.name}`)));
+      } else if (route.name !== 'db') items.push(sep(), h('li', { class: 'px-1.5 text-fg' }, t(route.name === 'diff' ? 'diff.title' : route.name === 'insights' ? 'insights.title' : `nav.${route.name}`)));
     } else if (route.name !== 'server') {
       items.push(h('li', { class: 'px-1.5 font-medium text-fg' }, route.name === 'security' ? t('twofa.title') : t(`nav.${route.name}`)));
     }

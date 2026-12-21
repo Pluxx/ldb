@@ -31,6 +31,7 @@ Features that a driver cannot support are hidden automatically. See the [changel
 **Databases**
 - MySQL / MariaDB / Percona, PostgreSQL, SQLite and SQL Server in one interface, with several simultaneous connections
 - Database settings: charset and collation (with optional table conversion), copy, rename, drop, and engine specific options
+- Database insights: size breakdown per table (data, indexes, free space), growth over 7 and 30 days, and index health (duplicate, redundant and unused indexes, tables without primary key, foreign keys without index) with copyable DROP statements
 
 **Editing**
 - Data grid with sorting, filter builder, search, pagination, foreign-key dropdowns and links

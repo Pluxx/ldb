@@ -113,6 +113,7 @@ async function paletteItems() {
         { id: 'a:dbSearch', group: A, icon: 'text-search', label: `${t('dbSearch.title')} · ${route.db}`, keywords: 'find search', run: () => navigate(href.dbSearch(conn, route.db, route.schema)) },
         { id: 'a:dbSettings', group: A, icon: 'settings', label: t('dbOps.palette', { db: route.db }), keywords: 'database settings collation charset rename copy owner pragma', run: () => navigate(href.dbSettings(conn, route.db, route.schema)) },
         { id: 'a:diff', group: A, icon: 'git-compare', label: t('diff.palette', { db: route.db }), keywords: 'compare diff schema migration sync', run: () => navigate(href.diff(conn, route.db, route.schema)) },
+        { id: 'a:insights', group: A, icon: 'chart-line', label: t('insights.palette', { db: route.db }), keywords: 'insights size growth index health unused duplicate redundant primary key statistics', run: () => navigate(href.insights(conn, route.db, route.schema)) },
       );
       if (route.table) items.push({ id: 'a:tableSearch', group: A, icon: 'text-search', label: t('table.title.search', { table: route.table }), keywords: 'query by example filter', run: () => navigate(href.table(conn, route.db, route.schema, route.table, 'search')) });
     }
@@ -123,6 +124,10 @@ async function paletteItems() {
     items.push({
       id: 'a:diffOf', group: A, icon: 'git-compare', label: t('diff.paletteIn'), keywords: 'compare diff schema migration sync',
       children: () => getDatabases(conn).then((dbs) => dbs.map((d) => ({ id: `df:${d.name}`, icon: 'database', label: d.name, dir: 'auto', run: () => navigate(href.diff(conn, d.name)) }))),
+    });
+    items.push({
+      id: 'a:insightsOf', group: A, icon: 'chart-line', label: t('insights.paletteIn'), keywords: 'insights size growth index health statistics',
+      children: () => getDatabases(conn).then((dbs) => dbs.map((d) => ({ id: `in:${d.name}`, icon: 'database', label: d.name, dir: 'auto', run: () => navigate(href.insights(conn, d.name)) }))),
     });
     if (route.db && !ro) items.push({ id: 'a:createTable', group: A, icon: 'plus', label: t('createTable.paletteCreate', { db: route.db }), keywords: 'new create table', run: () => navigate(href.createTable(conn, route.db, route.schema)) });
     if (!ro) items.push({

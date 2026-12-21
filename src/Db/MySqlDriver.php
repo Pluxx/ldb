@@ -243,6 +243,7 @@ class MySqlDriver extends AbstractPdoDriver
             'db_copy' => true,
             'db_rename' => true,
             'monitor' => true,
+            'index_usage' => true,
             // version dependent (MySQL line / MariaDB line)
             'check_constraints' => $this->since('8.0.16', '10.2.1'),
             'generated_columns' => true,
@@ -811,7 +812,7 @@ class MySqlDriver extends AbstractPdoDriver
     {
         $rows = $this->fetchAll(
             'SELECT TABLE_NAME AS name, TABLE_TYPE AS type, ENGINE AS engine, TABLE_ROWS AS row_count,
-                    DATA_LENGTH AS data_size, INDEX_LENGTH AS index_size, TABLE_COLLATION AS collation,
+                    DATA_LENGTH AS data_size, INDEX_LENGTH AS index_size, DATA_FREE AS free_size, TABLE_COLLATION AS collation,
                     TABLE_COMMENT AS comment, AUTO_INCREMENT AS ai, COALESCE(UPDATE_TIME, CREATE_TIME) AS updated
              FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME',
             [$this->requireDb()],
@@ -825,6 +826,7 @@ class MySqlDriver extends AbstractPdoDriver
                 'rows' => $isView || $r['row_count'] === null ? null : (int) $r['row_count'],
                 'data_size' => $r['data_size'] === null ? null : (int) $r['data_size'],
                 'index_size' => $r['index_size'] === null ? null : (int) $r['index_size'],
+                'free_size' => $isView || $r['free_size'] === null ? null : (int) $r['free_size'],
                 'engine' => $r['engine'],
                 'collation' => $r['collation'],
                 'comment' => $isView || $r['comment'] === '' ? null : $r['comment'],
@@ -833,6 +835,117 @@ class MySqlDriver extends AbstractPdoDriver
             ];
         }
         return $out;
+    }
+
+    public function indexCatalog(): array
+    {
+        $db = $this->requireDb();
+        $tables = [];
+        foreach ($this->fetchAll(
+            "SELECT TABLE_NAME AS name FROM information_schema.TABLES
+             WHERE TABLE_SCHEMA = ? AND TABLE_TYPE IN ('BASE TABLE', 'SYSTEM VERSIONED') ORDER BY TABLE_NAME",
+            [$db],
+        ) as $r) {
+            $tables[(string) $r['name']] = ['name' => (string) $r['name'], 'indexes' => [], 'foreign_keys' => []];
+        }
+        // SELECT *: EXPRESSION (functional indexes) only exists on MySQL 8.0.13+
+        foreach ($this->fetchAll(
+            'SELECT * FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX',
+            [$db],
+        ) as $s) {
+            $s = array_change_key_case($s, CASE_UPPER);
+            $t = (string) $s['TABLE_NAME'];
+            if (!isset($tables[$t])) {
+                continue;
+            }
+            $name = (string) $s['INDEX_NAME'];
+            if (!isset($tables[$t]['indexes'][$name])) {
+                $tables[$t]['indexes'][$name] = [
+                    'name' => $name,
+                    'columns' => [],
+                    'desc' => [],
+                    'include' => [],
+                    'unique' => (int) $s['NON_UNIQUE'] === 0,
+                    'primary' => $name === 'PRIMARY',
+                    'constraint' => $name === 'PRIMARY' || (int) $s['NON_UNIQUE'] === 0,
+                    'type' => $s['INDEX_TYPE'] ?? null,
+                    'predicate' => null,
+                ];
+            }
+            if ($s['COLUMN_NAME'] === null && !empty($s['EXPRESSION'])) {
+                $col = '(' . $s['EXPRESSION'] . ')';
+            } else {
+                $col = (string) $s['COLUMN_NAME'];
+                if ($s['SUB_PART'] !== null && $s['SUB_PART'] !== '') {
+                    $col .= '(' . (int) $s['SUB_PART'] . ')';
+                }
+            }
+            $tables[$t]['indexes'][$name]['columns'][] = $col;
+            $tables[$t]['indexes'][$name]['desc'][] = strtoupper((string) ($s['COLLATION'] ?? '')) === 'D';
+        }
+        foreach ($this->fetchAll(
+            'SELECT TABLE_NAME AS t, CONSTRAINT_NAME AS name, COLUMN_NAME AS col, REFERENCED_TABLE_NAME AS ref_table
+             FROM information_schema.KEY_COLUMN_USAGE
+             WHERE TABLE_SCHEMA = ? AND REFERENCED_TABLE_NAME IS NOT NULL
+             ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION',
+            [$db],
+        ) as $r) {
+            $t = (string) $r['t'];
+            if (!isset($tables[$t])) {
+                continue;
+            }
+            $n = (string) $r['name'];
+            if (!isset($tables[$t]['foreign_keys'][$n])) {
+                $tables[$t]['foreign_keys'][$n] = ['name' => $n, 'columns' => [], 'ref_table' => (string) $r['ref_table']];
+            }
+            $tables[$t]['foreign_keys'][$n]['columns'][] = (string) $r['col'];
+        }
+        foreach ($tables as &$t) {
+            $t['indexes'] = array_values($t['indexes']);
+            $t['foreign_keys'] = array_values($t['foreign_keys']);
+        }
+        unset($t);
+        return array_values($tables);
+    }
+
+    /**
+     * performance_schema.table_io_waits_summary_by_index_usage (what sys.schema_unused_indexes reads):
+     * counters since server start; only tables opened since then have rows.
+     */
+    public function indexUsage(): array
+    {
+        $db = $this->requireDb();
+        try {
+            $on = (int) $this->fetchValue('SELECT @@performance_schema');
+        } catch (\PDOException $e) {
+            return self::indexUsageResult(false, 'error');
+        }
+        if ($on !== 1) {
+            return self::indexUsageResult(false, 'disabled', 'performance_schema');
+        }
+        try {
+            $rows = $this->fetchAll(
+                'SELECT OBJECT_NAME AS t, INDEX_NAME AS i, COUNT_STAR AS n
+                 FROM performance_schema.table_io_waits_summary_by_index_usage
+                 WHERE OBJECT_TYPE = \'TABLE\' AND OBJECT_SCHEMA = ? AND INDEX_NAME IS NOT NULL',
+                [$db],
+            );
+        } catch (\PDOException $e) {
+            return self::indexUsageResult(false, 'no_privilege', 'performance_schema');
+        }
+        $since = null;
+        try {
+            $u = $this->executeRaw("SHOW GLOBAL STATUS LIKE 'Uptime'")->fetch(PDO::FETCH_NUM);
+            if ($u) {
+                $since = self::isoSecondsAgo((int) $u[1]);
+            }
+        } catch (\PDOException $e) {
+        }
+        $out = [];
+        foreach ($rows as $r) {
+            $out[] = ['table' => (string) $r['t'], 'index' => (string) $r['i'], 'scans' => (int) $r['n']];
+        }
+        return self::indexUsageResult(true, null, 'performance_schema', $since, true, $out);
     }
 
     public function listRoutines(): array

@@ -504,6 +504,21 @@ const handlers = {
     return ok({ tables, relations });
   };
 
+  handlers['db.indexHealth'] = (p) => {
+    const d = getDb(p.db);
+    if (!d) return fail(404, 'not_found', `Unknown database '${p.db}'`);
+    const names = Object.keys(d.tables);
+    const noPk = names.filter((n) => !d.tables[n].columns.some((c) => c.primary));
+    return ok({
+      driver: 'mysql', tables: names.length, indexes: names.length - noPk.length,
+      duplicates: [{ table: 'orders', index: 'idx_orders_customer_2', columns: ['customer_id'], unique: false, constraint: false, duplicate_of: 'idx_orders_customer', drop_sql: `ALTER TABLE \`${p.db}\`.\`orders\` DROP INDEX \`idx_orders_customer_2\`;` }],
+      redundant: [{ table: 'order_items', index: 'idx_items_order', columns: ['order_id'], covered_by: 'idx_items_order_product', covered_by_columns: ['order_id', 'product_id'], drop_sql: `ALTER TABLE \`${p.db}\`.\`order_items\` DROP INDEX \`idx_items_order\`;` }],
+      unused: { available: true, reason: null, source: 'performance_schema', since: new Date(Date.now() - 86400000 * 3).toISOString(), resets_on_restart: true, items: [] },
+      no_primary_key: noPk.map((table) => ({ table, unique_index: null })),
+      unindexed_foreign_keys: [{ table: 'payments', name: 'fk_payments_order', columns: ['order_id'], ref_table: 'orders' }],
+    });
+  };
+
   handlers['db.search'] = (p) => {
     const d = getDb(p.db);
     if (!d) return fail(404, 'not_found', `Unknown database '${p.db}'`);
