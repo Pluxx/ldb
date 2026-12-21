@@ -507,6 +507,11 @@ abstract class AbstractPdoDriver implements DriverInterface
             $rows[] = $r;
         }
         $stmt->closeCursor();
+        // Stopped by sql.cancel while the page query ran (it may still have "succeeded"):
+        // do not start the COUNT(*).
+        if (isset($opts['is_cancelled']) && is_callable($opts['is_cancelled']) && ($opts['is_cancelled'])()) {
+            throw new ApiException('Query cancelled', 'cancelled', 409);
+        }
 
         // total
         $total = null;

@@ -10,6 +10,7 @@ use Ldb\Db\DriverFactory;
 use Ldb\Db\DriverInterface;
 use Ldb\Http\ApiException;
 use Ldb\Http\Request;
+use Ldb\Sql\RunRegistry;
 
 /**
  * Shared plumbing for API controllers: connection lookup, driver creation, parameter helpers.
@@ -154,6 +155,63 @@ abstract class AbstractController
             } catch (\PDOException $e) {
                 throw ApiException::dbError($e->getMessage(), $sql, $e);
             }
+        }
+    }
+
+    // ------------------------------------------------------------ cancellable runs (sql.cancel)
+
+    protected function runId(): ?string
+    {
+        $runId = $this->request->optString('run_id');
+        if ($runId === null || $runId === '') {
+            return null;
+        }
+        if (!RunRegistry::isValidRunId($runId)) {
+            throw ApiException::badRequest('Invalid parameter: run_id');
+        }
+        return $runId;
+    }
+
+    protected function runRegistry(): RunRegistry
+    {
+        $dir = $this->config->get('run_registry_dir');
+        return new RunRegistry(is_string($dir) && $dir !== '' ? $dir : null);
+    }
+
+    /**
+     * Register the backend running this request's statements (no-op without run_id or when
+     * the engine cannot cancel). @return array{0:RunRegistry,1:string,2:string}|null
+     */
+    protected function startRun(DriverInterface $db, ?string $runId): ?array
+    {
+        if ($runId === null) {
+            return null;
+        }
+        try {
+            $backend = $db->backendId();
+        } catch (\Throwable $e) {
+            $backend = null;
+        }
+        if ($backend === null || $backend === '') {
+            return null;
+        }
+        $registry = $this->runRegistry();
+        $sid = $this->session->id();
+        $ok = $registry->register($sid, $runId, ['driver' => $db::id(), 'backend' => $backend, 'conn' => $this->connId()]);
+        return $ok ? [$registry, $sid, $runId] : null;
+    }
+
+    /** @param array{0:RunRegistry,1:string,2:string}|null $run */
+    protected function runCancelled(?array $run): bool
+    {
+        return $run !== null && $run[0]->isCancelled($run[1], $run[2]);
+    }
+
+    /** @param array{0:RunRegistry,1:string,2:string}|null $run */
+    protected function endRun(?array $run): void
+    {
+        if ($run !== null) {
+            $run[0]->remove($run[1], $run[2]);
         }
     }
 }

@@ -144,7 +144,9 @@ interface DriverInterface
     public function createStatement(string $name, string $type = 'table'): string;
 
     /**
-     * @param array $opts page(1-based), per_page, order[{column,dir}], filters[{column,op,value}], search
+     * @param array $opts page(1-based), per_page, order[{column,dir}], filters[{column,op,value}], search,
+     *   is_cancelled (optional callable():bool polled between the page query and the count; true →
+     *   ApiException code `cancelled`)
      * @return array BrowseResult
      */
     public function browse(string $table, array $opts): array;
