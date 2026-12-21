@@ -117,6 +117,8 @@ statements that cannot run in a transaction (PG VACUUM/CREATE DATABASE/… CONCU
 VACUUM, SQL Server CREATE/ALTER DATABASE/BACKUP …) and MySQL implicit-commit DDL in dry runs
 (warning in atomic mode). `run_id` (client random, `[A-Za-z0-9_-]{8,64}`) registers
 `{driver, backend id, conn, started}` in `Sql\RunRegistry` under sha256(session id | run id);
+`table.browse` takes the same `run_id` (browse Stop button; `Sql\CancellableRun` maps the
+interruption to `cancelled`, and the driver skips the COUNT(*) once the run is flagged).
 `sql.cancel` (not a WRITE route) finds it for the same session only, flags it and calls
 `DriverInterface::cancelBackend()` on a second connection (MySQL `KILL QUERY`, PG
 `pg_cancel_backend`, SQL Server `KILL` = whole session; SQLite: capability `cancel` false).
@@ -160,7 +162,7 @@ Downloads (export) stream a file instead of JSON (`action=export.download`, form
 | `db.erd` | `conn,db,schema?` | `{tables:[{name,columns:[{name,type,primary,nullable}]}], relations:[{from_table,from_columns,to_table,to_columns,name,on_delete,on_update}]}` |
 | `table.info` | `conn,db,schema?,table` | `TableInfo` (see interface) |
 | `table.ddl` | `…table,type?(table/view/routine/trigger)` | `{sql}` |
-| `table.browse` | `…table,page,per_page,order:[{column,dir}],filters:[{column,op,value}],search?` | `BrowseResult` |
+| `table.browse` | `…table,page,per_page,order:[{column,dir}],filters:[{column,op,value}],search?,run_id?` | `BrowseResult` (error code `cancelled` when stopped via `sql.cancel`) |
 | `table.insert` | `…table,values:{col:val}` | `{affected,insert_id}` |
 | `table.update` | `…table,key:{pkcol:val},values:{col:val}` | `{affected}` |
 | `table.delete` | `…table,keys:[{pkcol:val}]` | `{affected}` |
@@ -179,7 +181,7 @@ Downloads (export) stream a file instead of JSON (`action=export.download`, form
 | `event.info` / `event.save` / `event.drop` | `…,name` / `…,definition:EventDefinition,original?:{name},preview?` | `EventDefinition+{sql}` / plan (MySQL only, caps `events`) |
 | `sql.execute` | `conn,db?,schema?,sql,limit?(default 1000),stop_on_error?,tx?(none/atomic/dryrun),run_id?` | `{results:[QueryResult+{error_code?:'cancelled'}],tx,rolled_back,cancelled,warnings:[string]}` |
 | `sql.explain` | `conn,db?,sql,run_id?` | `QueryResult` (error code `cancelled` when stopped) |
-| `sql.cancel` | `conn,run_id` | `{cancelled,found}`; stops the running `sql.execute` or `sql.explain` of this session with that `run_id` |
+| `sql.cancel` | `conn,run_id` | `{cancelled,found}`; stops the running `sql.execute`, `sql.explain` or `table.browse` of this session with that `run_id` |
 | `sql.format` | `sql` | `{sql}` |
 | `sql.completions` | `conn,db,schema?` | `{tables:{name:[cols]}, functions:[…], keywords:[…]}` |
 | `diff.compare` | `source:{conn,db,schema?},target:{conn,db,schema?},options:{include:{tables,views,routines,triggers,events},ignore:{comments,auto_increment,collation,column_order,definer},detect_renames}` (both connections of this session, same driver, else 400) | `{changes:[Change],summary,driver,options,source,target}` |

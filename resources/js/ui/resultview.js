@@ -36,6 +36,7 @@ function setExportButton(grid, count, n) {
  * @param {object} q  QueryResult (+ error_code, more_results)
  * @param {object} [o]
  * @param {string} [o.quote]  identifier quote char for grid copy-as-SQL
+ * @param {string} [o.dialect]  driver id for SQL literals in copy actions (mysql, pgsql, sqlite, sqlsrv)
  * @param {string} [o.ariaLabel]
  * @param {boolean} [o.editable]  first grid inline-editable
  * @param {Function} [o.onEdit]  datagrid onEdit
@@ -66,7 +67,7 @@ export function createResultView(q, o = {}) {
     columns: o.columns || q.columns.map((c) => ({ name: c.name, type: c.type })),
     rows: q.rows,
     tableName: o.tableName || 'result',
-    quote: o.quote,
+    quote: o.quote, dialect: o.dialect,
     ariaLabel: label,
     editable: !!o.editable,
     onEdit: o.onEdit,
@@ -87,7 +88,7 @@ export function createResultView(q, o = {}) {
     let exportGrid = null;
     if (m.is_result_set) {
       const g = createDataGrid({
-        columns: m.columns.map((c) => ({ name: c.name, type: c.type })), rows: m.rows, tableName: 'result', quote: o.quote,
+        columns: m.columns.map((c) => ({ name: c.name, type: c.type })), rows: m.rows, tableName: 'result', quote: o.quote, dialect: o.dialect,
         ariaLabel: `${label}: ${setLabel}`, editable: false, className: 'min-h-0 flex-1',
       });
       grids.push(g);

@@ -311,6 +311,7 @@ export default {
       const tb = activeTab();
       const view = createResultView(q, {
         quote,
+        dialect: overview?.info?.driver,
         columns: q.is_result_set ? q.columns.map((c) => ({ name: c.name, type: c.type, primary: !!q.editable?.primary_key?.includes(c.name) && c.table === q.editable?.table })) : undefined,
         tableName: q.editable?.table || 'result',
         editable: !!editable,

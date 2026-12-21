@@ -1,0 +1,77 @@
+// Run: node --test resources/js/ui/sqlliteral.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { dialectOf, quoteIdent, sqlLiteral, inList, insertSql } from './sqlliteral.js';
+
+test('dialectOf prefers the driver id and falls back to the quote', () => {
+  assert.equal(dialectOf('sqlsrv'), 'sqlsrv');
+  assert.equal(dialectOf(undefined, '`'), 'mysql');
+  assert.equal(dialectOf(undefined, '"'), 'pgsql');
+  assert.equal(dialectOf(null), 'mysql');
+});
+
+test('identifiers double their quote character', () => {
+  assert.equal(quoteIdent('a`b', 'mysql'), '`a``b`');
+  assert.equal(quoteIdent('a"b', 'pgsql'), '"a""b"');
+  assert.equal(quoteIdent('x', 'sqlsrv'), '"x"');
+});
+
+test('string literals per dialect', () => {
+  assert.equal(sqlLiteral("a'b", 'pgsql'), "'a''b'");
+  assert.equal(sqlLiteral('a\\b', 'pgsql'), "'a\\b'");
+  assert.equal(sqlLiteral('a\\b', 'mysql'), "'a\\\\b'");
+  assert.equal(sqlLiteral("it's", 'mysql'), "'it''s'");
+  assert.equal(sqlLiteral('a\0b', 'mysql'), "'a\\0b'");
+  assert.equal(sqlLiteral('a\\b', 'sqlite'), "'a\\b'");
+  assert.equal(sqlLiteral('plain', 'sqlsrv'), "'plain'");
+  assert.equal(sqlLiteral('Grüße', 'sqlsrv'), "N'Grüße'");
+  assert.equal(sqlLiteral('Grüße', 'pgsql'), "'Grüße'");
+});
+
+test('numbers, booleans, NULL, JSON and binary', () => {
+  assert.equal(sqlLiteral(null, 'mysql'), 'NULL');
+  assert.equal(sqlLiteral(undefined, 'mysql'), 'NULL');
+  assert.equal(sqlLiteral(42, 'mysql'), '42');
+  assert.equal(sqlLiteral(-1.5, 'pgsql'), '-1.5');
+  assert.equal(sqlLiteral(true, 'pgsql'), 'TRUE');
+  assert.equal(sqlLiteral(false, 'mysql'), '0');
+  assert.equal(sqlLiteral({ a: "x'" }, 'pgsql'), `'{"a":"x''"}'`);
+  assert.equal(sqlLiteral({ $binary: true, length: 4 }, 'mysql'), 'NULL');
+  // numeric column: big integers / decimals arrive as strings and stay unquoted
+  assert.equal(sqlLiteral('9007199254740993', 'mysql', { numeric: true }), '9007199254740993');
+  assert.equal(sqlLiteral('12.50', 'pgsql', { numeric: true }), '12.50');
+  assert.equal(sqlLiteral('12.50', 'pgsql'), "'12.50'");
+  assert.equal(sqlLiteral('NaN', 'pgsql', { numeric: true }), "'NaN'");
+  assert.equal(sqlLiteral('1; DROP', 'mysql', { numeric: true }), "'1; DROP'");
+});
+
+test('IN list: NULLs omitted, deduplicated, order kept', () => {
+  assert.equal(inList([1, 2, "a'b", null, 2, 'a\'b', 1], 'pgsql'), "IN (1, 2, 'a''b')");
+  assert.equal(inList(['3', '1', '3'], 'mysql', { numeric: true }), 'IN (3, 1)');
+  assert.equal(inList([null, undefined, { $binary: true }], 'mysql'), null);
+  assert.equal(inList([], 'mysql'), null);
+  assert.equal(inList(['ü'], 'sqlsrv'), "IN (N'ü')");
+});
+
+test('multi-row INSERT', () => {
+  const cols = [{ name: 'id', numeric: true }, { name: 'name' }];
+  assert.equal(
+    insertSql({ table: 't', columns: cols, rows: [[1, 'a'], ['2', null]], dialect: 'mysql' }),
+    "INSERT INTO `t` (`id`, `name`) VALUES\n  (1, 'a'),\n  (2, NULL);",
+  );
+  assert.equal(
+    insertSql({ table: 'my"t', columns: cols, rows: [[1, "o'k"]], dialect: 'pgsql' }),
+    'INSERT INTO "my""t" ("id", "name") VALUES\n  (1, \'o\'\'k\');',
+  );
+});
+
+test('SQL Server INSERT is split every 1000 rows', () => {
+  const rows = Array.from({ length: 2001 }, (_, i) => [i]);
+  const sql = insertSql({ table: 't', columns: [{ name: 'id', numeric: true }], rows, dialect: 'sqlsrv' });
+  const stmts = sql.split(';\n');
+  assert.equal(stmts.length, 3);
+  assert.equal((sql.match(/INSERT INTO/g) || []).length, 3);
+  assert.ok(sql.endsWith('  (2000);'));
+  const one = insertSql({ table: 't', columns: [{ name: 'id', numeric: true }], rows, dialect: 'pgsql' });
+  assert.equal((one.match(/INSERT INTO/g) || []).length, 1);
+});

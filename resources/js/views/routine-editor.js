@@ -592,7 +592,7 @@ export default {
       const results = res.results || [];
       const body = h('div', { class: 'flex min-h-0 flex-1 flex-col overflow-auto' });
       results.forEach((q) => {
-        const v = createResultView(q, { quote, ariaLabel: t('routines.exec.results'), setHeight: 'h-56' });
+        const v = createResultView(q, { quote, dialect: driver, ariaLabel: t('routines.exec.results'), setHeight: 'h-56' });
         resultViews.push(v);
         body.appendChild(q.is_result_set && !q.more_results?.length ? h('div', { class: 'flex h-56 shrink-0 flex-col' }, v.el) : v.el);
       });

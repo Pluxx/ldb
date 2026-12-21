@@ -7,7 +7,7 @@
 import { h, cls, uid, debounce } from './dom.js';
 import { icon } from './icons.js';
 import { openModal } from './modal.js';
-import { t } from '../i18n/index.js';
+import { t, fmtNumber } from '../i18n/index.js';
 
 const INT = /^(tiny|small|medium|big)?int|^integer|^serial|^bigserial|^year/i;
 const DEC = /^dec|^numeric|^float|^double|^real|^money/i;
@@ -250,4 +250,103 @@ function fkPicker(input, column, fk, search) {
   });
   const btn = h('span', { class: 'pointer-events-none absolute end-2 top-2 text-subtle', title: t('rowform.fkHint', { table: fk.ref_table }) }, icon('link', 'size-4'));
   return h('span', {}, list, btn);
+}
+
+/**
+ * Read-only record view: one row shown vertically (field name → value) with the row form's field
+ * layout, long values wrapped, NULL / DEFAULT / binary badges, JSON pretty-printed and foreign-key
+ * links. Previous / next buttons and ←/→ (mirrored in RTL) or j/k move through the rows.
+ * @param {object} o
+ * @param {string} o.title
+ * @param {{name: string, type?: string, primary?: boolean, fk?: {table: string, column: string}|null}[]} o.columns
+ * @param {number} o.count  number of rows
+ * @param {number} o.index  row to show first (0-based)
+ * @param {(index: number) => any[]} o.getRow
+ * @param {(col: object, value: any, index: number) => void} [o.onFkClick]  follow a foreign key (dialog closes first)
+ * @param {(index: number) => boolean} [o.canEdit]  with onEdit: whether "Edit" is enabled for the row
+ * @param {(index: number) => void} [o.onEdit]  open the edit flow (dialog closes first); omit to hide "Edit"
+ * @param {(index: number) => void} [o.onIndex]  the shown row changed
+ * @returns {import('./modal.js').ModalHandle}
+ */
+export function openRecordView(o) {
+  let index = Math.max(0, Math.min(o.count - 1, o.index));
+  const list = h('div', { class: 'grid gap-3' });
+  const pos = h('span', { class: 'min-w-0 text-[12.5px] text-muted tabular-nums', 'aria-live': 'polite' });
+  const prevBtn = h('button', { type: 'button', class: 'btn btn-sm btn-icon', 'aria-label': t('grid.recordPrev'), title: `${t('grid.recordPrev')} (k)`, onClick: () => go(-1) }, icon('chevron-left'));
+  const nextBtn = h('button', { type: 'button', class: 'btn btn-sm btn-icon', 'aria-label': t('grid.recordNext'), title: `${t('grid.recordNext')} (j)`, onClick: () => go(1) }, icon('chevron-right'));
+  const editBtn = o.onEdit ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => { const k = index; m.close(); o.onEdit(k); } }, icon('pencil'), t('browse.edit')) : null;
+  const closeBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onClick: () => m.close() }, t('common.close'));
+  prevBtn.disabled = index <= 0;
+  nextBtn.disabled = index >= o.count - 1;
+  const m = openModal({
+    title: o.title,
+    body: list,
+    size: 'lg',
+    actions: [h('div', { class: 'me-auto flex items-center gap-1.5' }, prevBtn, pos, nextBtn), editBtn, closeBtn].filter(Boolean),
+    initialFocus: nextBtn.disabled ? closeBtn : nextBtn,
+  });
+
+  function valueNode(v, col, k) {
+    const box = 'min-w-0 rounded-lg border border-border bg-surface-2/40 px-3 py-2 text-[13px]';
+    if (v === undefined) return h('div', { class: box }, h('span', { class: 'badge badge-null' }, 'DEFAULT'));
+    if (v === null) return h('div', { class: box }, h('span', { class: 'badge badge-null' }, 'NULL'));
+    if (typeof v === 'object' && v.$binary !== undefined) {
+      return h('div', { class: box }, h('span', { class: 'badge', title: t('grid.binaryTitle') }, icon('binary'), t('grid.binary')));
+    }
+    const isJson = typeof v === 'object' || /json/i.test(col.type || '');
+    let str = typeof v === 'object' ? JSON.stringify(v) : String(v);
+    if (isJson) str = prettyJson(str);
+    const text = h('span', { class: cls('min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]', isJson && 'font-mono text-[12.5px]'), dir: isJson ? 'ltr' : 'auto' }, str);
+    const fk = col.fk && o.onFkClick
+      ? h('button', { type: 'button', class: 'hit-24 inline-flex shrink-0 rounded p-0.5 text-info hover:bg-info/10', title: t('grid.followFk', { table: col.fk.table }), 'aria-label': t('grid.followFk', { table: col.fk.table }), onClick: () => { m.close(); o.onFkClick(col, v, k); } }, icon('arrow-right', 'size-3.5'))
+      : null;
+    return h('div', { class: cls(box, 'flex items-start gap-2') }, text, fk);
+  }
+
+  function render() {
+    const row = o.getRow(index) || [];
+    list.replaceChildren(...o.columns.map((col, i) => h('div', { class: 'grid gap-1' },
+      h('div', { class: 'flex min-w-0 items-baseline gap-2' },
+        h('span', { class: 'label mb-0 min-w-0 truncate', dir: 'auto' },
+          col.primary ? icon('key-round', 'me-1 inline size-3 text-warning') : (col.fk ? icon('link', 'me-1 inline size-3 text-info') : null), col.name),
+        col.type ? h('span', { class: 'min-w-0 truncate font-mono text-[11px] text-subtle', dir: 'ltr' }, String(col.type).toLowerCase()) : null),
+      valueNode(row[i], col, index))));
+    pos.textContent = t('grid.recordPosition', { n: fmtNumber(index + 1), total: fmtNumber(o.count) });
+    prevBtn.disabled = index <= 0;
+    nextBtn.disabled = index >= o.count - 1;
+    if (editBtn) {
+      const ok = o.canEdit ? o.canEdit(index) : true;
+      editBtn.disabled = !ok;
+    }
+    m.body.scrollTop = 0;
+  }
+
+  function go(delta) {
+    const next = index + delta;
+    if (next < 0 || next >= o.count) return;
+    const had = document.activeElement;
+    index = next;
+    render();
+    o.onIndex?.(index);
+    // keep focus inside the dialog when the focused button got disabled at either end
+    if (had === nextBtn && nextBtn.disabled) prevBtn.focus();
+    else if (had === prevBtn && prevBtn.disabled) nextBtn.focus();
+  }
+
+  m.dialog.addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    const rtl = document.documentElement.dir === 'rtl';
+    let d = 0;
+    if (e.key === 'j') d = 1;
+    else if (e.key === 'k') d = -1;
+    else if (e.key === 'ArrowRight') d = rtl ? -1 : 1;
+    else if (e.key === 'ArrowLeft') d = rtl ? 1 : -1;
+    if (!d) return;
+    e.preventDefault();
+    go(d);
+  });
+
+  render();
+  return m;
 }

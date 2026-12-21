@@ -645,8 +645,10 @@ is the default.
 
 ### 6.1 Browse
 
-The toolbar contains **Filter**, the **Search all columns** field, **Insert**, **Edit**,
-**Duplicate**, **Delete**, **Export**, **Copy link**, the **Edit settings** gear and **Refresh**.
+The toolbar contains **Filter**, the **Search all columns** field, **Columns**, **Insert**,
+**Edit**, **Duplicate**, **Delete**, **Export**, **Copy link**, **Record view**, the **Edit
+settings** gear, **Auto-refresh** and **Refresh**. On phones the less frequent items (Duplicate,
+Delete, Export, Copy link, Columns, Record view, Auto-refresh) are in the **More actions** menu.
 Below the grid are the paging controls. A bar under the toolbar shows the SQL that was run, its
 duration and **Open in SQL editor**.
 
@@ -667,6 +669,24 @@ duration and **Open in SQL editor**.
   are ignored.
 - **Binary values** appear as **BINARY** and cannot be edited inline. **View full value**
   (context menu) shows a value in full, with JSON formatted.
+- **Show and hide columns**: **Columns** opens a checklist of the table's columns (with a
+  **Find column** box for tables with more than 15 columns). Changes apply at once. **Show all**
+  checks every listed column (only the ones matching the search, if you searched); **Reset** shows
+  all columns again and forgets the saved choice. You can also right-click a column header and
+  choose **Hide column**. At least one column stays visible. The choice is stored in the browser
+  per server, database and table; the primary key can be hidden too (editing still works). A
+  link with a column selection (from the **Search** tab or **Copy link**) shows its columns for
+  that visit only, with an **All columns** chip; changing the checklist replaces it with a saved
+  choice.
+- **Auto-refresh**: the timer button reloads the page every 5, 15, 30 or 60 seconds; the button
+  then shows the interval and a dot (grey while paused). Reloads keep the selection and do not
+  show the loading overlay. Auto-refresh pauses while the browser tab is hidden, while row
+  changes are pending, while a cell editor or a dialog is open, and while a load is running. It
+  is not saved: every table starts with **Auto-refresh off**. If a reload fails, auto-refresh
+  switches itself off.
+- **Stopping a slow load**: when loading a page (rows and row count) takes a moment, the
+  loading overlay shows **Stop**. It cancels the queries on the server like **Stop** in the SQL
+  editor ([7.5](#75-stopping-queries)) and keeps the rows shown before. Not available for SQLite.
 
 ### 6.2 Editing rows
 
@@ -728,11 +748,39 @@ scope (**Current page** or **N selected rows**) and offers **Copy as TSV**, **Co
 opens the full [export page](#10-import-and-export)). The cell context menu also has **Copy
 value**.
 
+**Copy as SQL INSERT** builds one multi-row `INSERT` (SQL Server: one statement per 1,000 rows)
+with string literals in the connection's dialect: MySQL/MariaDB escape backslashes, SQL Server
+uses `N'…'` for non-ASCII text, PostgreSQL writes booleans as `TRUE`/`FALSE`. Big integers and
+decimals of numeric columns stay unquoted. Binary values become `NULL` (they are not loaded).
+
+**Copy {column} as IN list** (cell context menu) copies the column's values of the selected rows
+(or of the clicked row) as `IN (1, 2, 'a''b')`: NULLs are left out and duplicates removed. The
+column header's context menu offers the same for the selected rows or, with no selection, for
+all loaded rows. These menus are also available in SQL editor results.
+
 ### 6.6 Share links
 
 **Copy link** copies a URL that reproduces the current view: filters, sorting, search, visible
 columns, page and page size. It never contains data or credentials. Whoever opens it must log in
 to a matching server first (see [4.6](#46-links-and-reconnecting)).
+
+### 6.7 Selection statistics
+
+When two or more rows are selected, a status bar under the grid summarizes the column of the
+active cell (move with the arrow keys or click another column): **N rows selected**, **Not
+NULL**, and for numeric columns **Sum**, **Avg**, **Min** and **Max**; for date and time
+columns **Min** and **Max**. Decimal values are summed exactly. Only the loaded rows are counted
+(**Loaded rows only**): to summarize a whole table use the SQL editor. The bar is also shown
+for SQL editor results.
+
+### 6.8 Record view
+
+**Record view** (toolbar, or **View as record** in the cell context menu) shows the active row
+vertically: field name, type and value, with long values wrapped, JSON formatted, **NULL** /
+**BINARY** badges and foreign-key links. The previous and next buttons, ←/→ (mirrored in
+right-to-left languages) or j/k move through the rows of the page in their displayed order.
+**Edit** closes the view and opens the row form (hidden on read-only connections, disabled
+without a primary key). In SQL editor results the record view is read-only.
 
 ---
 
@@ -812,7 +860,8 @@ Limits you must know:
 
 ### 7.5 Stopping queries
 
-**Stop** (or Esc) asks the server to cancel the running query. It works on MySQL/MariaDB,
+**Stop** (or Esc) asks the server to cancel the running query (the browse view offers the same
+for slow page loads, see [6.1](#61-browse)). It works on MySQL/MariaDB,
 PostgreSQL and SQL Server; it is not offered for SQLite. A stopped run shows **Cancelled**, and in
 Atomic mode everything is rolled back. If the query cannot be stopped, LDB reports that it may
 have finished already or that the database user lacks the privilege to cancel it. On SQL Server,

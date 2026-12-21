@@ -14,8 +14,19 @@
  * in the SQL review dialog and applies it in one transaction. Paging, sorting, filtering and
  * leaving the view ask to apply or discard first. "Save edits immediately" keeps the old
  * one-request-per-edit behaviour.
+ *
+ * Columns: the toolbar "Columns" dialog (and "Hide column" in the header context menu) hides
+ * columns; the choice is saved in localStorage per server + database + schema + table
+ * (`browse.hiddenColumns`). A `?cols=` link limits the columns for this visit only (chip); the
+ * first change in the dialog replaces it with a saved choice.
+ * Record view (toolbar / row menu): the active row vertically with previous / next.
+ * Auto-refresh (Off / 5 / 15 / 30 / 60 s, per visit, not saved): quiet reloads that keep the
+ * selection; paused while the tab is hidden, changes are pending, a cell editor or a dialog is
+ * open, or a request is running.
+ * Stop: with capability `cancel`, every load sends a `run_id`; the Stop button in the loading
+ * overlay cancels the page query and the count through sql.cancel (as in the SQL editor).
  */
-import { h, debounce, copyText, downloadText, modKey, isMac } from '../ui/dom.js';
+import { h, cls, setChildren, debounce, copyText, downloadText, modKey, isMac } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { createDataGrid } from '../ui/datagrid.js';
 import { createFilterBuilder } from '../ui/filterbuilder.js';
@@ -37,6 +48,17 @@ import { createPendingRows } from './_pending-rows.js';
 
 const PAGE_SIZES = [25, 50, 100, 250, 500, 1000];
 const MODE_KEY = 'browse.editMode'; // 'batch' (default) | 'immediate'
+const COLS_KEY = 'browse.hiddenColumns'; // {"driver|server|db|schema|table": [hidden column names]}
+const COLS_MAX_TABLES = 200;
+const AUTO_REFRESH = [0, 5, 15, 30, 60]; // seconds; 0 = off
+const COLS_SEARCH_FROM = 15;
+
+/** Random token for table.browse/sql.cancel (server accepts [A-Za-z0-9_-]{8,64}). */
+function newRunId() {
+  const a = new Uint8Array(12);
+  crypto.getRandomValues(a);
+  return Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 let abort = null;
 let cleanup = null;
@@ -60,7 +82,7 @@ export default {
       order: fromJson(ctx.params.order) || [],
       filters: Array.isArray(initialFilters) ? initialFilters : [],
       search: ctx.params.search || '',
-      visible: fromJson(ctx.params.cols),
+      urlCols: fromJson(ctx.params.cols), // ?cols= limit for this visit (chip), else the saved hidden set
       result: null,
       selection: [],
     };
@@ -69,7 +91,34 @@ export default {
     const allRows = () => pending.rows();
     const hasPending = () => batch && !ro && pending.count() > 0;
     const overview = await getOverview(conn).catch(() => null);
-    const quote = overview?.info?.driver && overview.info.driver !== 'mysql' ? '"' : '`';
+    const driver = overview?.info?.driver;
+    const quote = driver && driver !== 'mysql' ? '"' : '`';
+    const canCancel = !!overview?.capabilities?.cancel; // not SQLite (in-process engine)
+
+    // ----- hidden columns (saved per server + db + schema + table)
+    const meta = connections().find((c) => String(c.id) === String(conn));
+    const colsScope = [meta?.driver || '', meta?.server || meta?.preset || conn, db || '', schema || '', table].join('|');
+    const readHidden = () => {
+      const v = (storage.get(COLS_KEY, {}) || {})[colsScope];
+      return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+    };
+    let hidden = new Set(readHidden());
+    function saveHidden() {
+      const all = { ...(storage.get(COLS_KEY, {}) || {}) };
+      delete all[colsScope]; // re-insert last: the oldest tables are dropped first
+      if (hidden.size) all[colsScope] = [...hidden];
+      const keys = Object.keys(all);
+      keys.slice(0, Math.max(0, keys.length - COLS_MAX_TABLES)).forEach((k) => { delete all[k]; });
+      storage.set(COLS_KEY, all);
+    }
+    const allColumnNames = () => (state.result?.columns || []).map((c) => c.name);
+    /** Visible column names for the grid (null = all). */
+    function visibleColumns() {
+      if (state.urlCols) return state.urlCols;
+      if (!hidden.size || !state.result) return null;
+      const names = allColumnNames().filter((n) => !hidden.has(n));
+      return names.length && names.length < allColumnNames().length ? names : null;
+    }
 
     // ----- toolbar
     const tbBtn = (ic, label, onClick, extra = '') => h('button', { type: 'button', class: `btn btn-sm ${extra}`, onClick, 'aria-label': label, title: label }, icon(ic), h('span', { class: 'hidden md:inline' }, label));
@@ -91,19 +140,46 @@ export default {
     const exportBtn = tbBtn('download', t('browse.export'), null, 'max-sm:hidden');
     bindMenu(exportBtn, () => exportItems(), { align: 'end' });
     const moreBtn = h('button', { type: 'button', class: 'btn btn-sm btn-icon sm:hidden', 'aria-label': t('common.more') }, icon('ellipsis'));
-    bindMenu(moreBtn, () => (ro ? [...exportItems(), { separator: true }, { label: t('share.copyLink'), icon: 'link', onSelect: () => copyViewLink() }] : [
+    // phones: the secondary toolbar items live here
+    const viewItems = () => [
+      { separator: true },
+      { label: t('browse.columns'), icon: 'columns', onSelect: () => openColumns() },
+      { label: t('browse.recordView'), icon: 'file-text', disabled: !state.result?.rows?.length, onSelect: () => openRecord() },
+      { separator: true },
+      { header: t('browse.autoRefresh') },
+      ...AUTO_REFRESH.map((sec) => ({ label: autoLabel(sec), checked: autoSec === sec, onSelect: () => setAuto(sec) })),
+    ];
+    bindMenu(moreBtn, () => (ro ? [...exportItems(), { separator: true }, { label: t('share.copyLink'), icon: 'link', onSelect: () => copyViewLink() }, ...viewItems()] : [
       { label: t('browse.duplicate'), icon: 'copy-plus', disabled: dupBtn.disabled, onSelect: () => rowForm('duplicate') },
       { label: t('browse.delete'), icon: 'trash', danger: true, disabled: delBtn.disabled, onSelect: () => deleteRows(state.selection) },
       { separator: true },
       ...exportItems(),
       { separator: true },
       { label: t('share.copyLink'), icon: 'link', onSelect: () => copyViewLink() },
+      ...viewItems(),
     ]), { align: 'end' });
     const colsBtn = h('button', {
-      type: 'button', class: 'btn btn-sm', hidden: !state.visible, title: t('tableSearch.showAllColumns'),
-      onClick: () => { state.visible = null; colsBtn.hidden = true; grid.setData({ rows: state.result?.rows || [], visible: null }); },
+      type: 'button', class: 'btn btn-sm', hidden: !state.urlCols, title: t('tableSearch.showAllColumns'),
+      onClick: () => { state.urlCols = null; applyColumns(); },
     }, icon('columns'), h('span', { class: 'hidden md:inline' }, t('tableSearch.showAllColumns')), icon('x', 'size-3.5'));
-    const refreshBtn = refreshButton(guarded(() => {}));
+    const hiddenCount = h('span', { class: 'badge badge-accent h-4 px-1 text-[10px]', hidden: true });
+    const columnsBtn = h('button', { type: 'button', class: 'btn btn-sm max-sm:hidden', 'aria-haspopup': 'dialog', 'aria-label': t('browse.columns'), title: t('browse.columns'), onClick: () => openColumns() },
+      icon('eye-off'), h('span', { class: 'hidden 2xl:inline' }, t('browse.columns')), hiddenCount);
+    const recordBtn = h('button', { type: 'button', class: 'btn btn-sm btn-icon max-sm:hidden', 'aria-haspopup': 'dialog', 'aria-label': t('browse.recordView'), title: t('browse.recordView'), onClick: () => openRecord() }, icon('file-text'));
+    let autoSec = 0;
+    const autoLabel = (sec) => (sec ? t('browse.autoEvery', { n: sec }) : t('browse.autoOff'));
+    // compact menu button (a radio list Off / 5 / 15 / 30 / 60 s); shows the interval and a dot while on
+    const autoDot = h('span', { class: 'size-2 shrink-0 rounded-full', 'aria-hidden': 'true', hidden: true });
+    const autoText = h('span', { class: 'text-[12px] tabular-nums', hidden: true });
+    const autoBtn = h('button', { type: 'button', class: 'btn btn-sm max-sm:hidden', 'aria-label': t('browse.autoRefresh'), title: t('browse.autoRefresh') }, icon('timer'), autoText, autoDot);
+    bindMenu(autoBtn, () => [
+      { header: t('browse.autoRefresh') },
+      ...AUTO_REFRESH.map((sec) => ({ label: autoLabel(sec), checked: autoSec === sec, onSelect: () => setAuto(sec) })),
+    ], { align: 'end', label: t('browse.autoRefresh') });
+    const refreshBtn = refreshButton(guarded(() => {}), { class: 'relative' });
+    // phones (auto-refresh button hidden there): a dot on Refresh while auto-refresh is on
+    const autoMobileDot = h('span', { class: 'pointer-events-none absolute end-0.5 top-0.5 size-1.5 rounded-full bg-accent sm:hidden', 'aria-hidden': 'true', hidden: true });
+    refreshBtn.appendChild(autoMobileDot);
     const linkBtn = tbBtn('link', t('share.copyLink'), () => copyViewLink(), 'max-sm:hidden');
     const modeBtn = h('button', { type: 'button', class: 'btn btn-sm btn-icon', 'aria-label': t('browse.pending.settings'), title: t('browse.pending.settings'), hidden: ro }, icon('settings'));
     bindMenu(modeBtn, () => [
@@ -115,9 +191,10 @@ export default {
     const toolbar = h('div', { class: 'flex flex-wrap items-center gap-1.5 border-b border-border bg-surface px-3 py-2', role: 'toolbar', 'aria-label': t('browse.toolbar') },
       filterBtn,
       h('div', { class: 'relative min-w-[8rem] flex-1 sm:max-w-xs' }, searchIn),
+      columnsBtn,
       colsBtn,
       h('div', { class: 'flex-1 max-sm:hidden' }),
-      insertBtn, editBtn, dupBtn, delBtn, exportBtn, linkBtn, modeBtn, moreBtn, refreshBtn);
+      insertBtn, editBtn, dupBtn, delBtn, exportBtn, linkBtn, recordBtn, modeBtn, moreBtn, autoBtn, refreshBtn);
 
     // ----- filters
     const filterPanel = h('div', { id: 'browse-filters', hidden: true });
@@ -147,6 +224,20 @@ export default {
       ariaLabel: t('browse.gridLabel', { table }),
       tableName: table,
       quote,
+      dialect: driver,
+      headerMenu: (ci) => {
+        const name = state.result?.columns?.[ci]?.name;
+        if (name === undefined) return [];
+        return [
+          { label: t('browse.hideColumn'), icon: 'eye-off', disabled: (visibleColumns() || allColumnNames()).length <= 1, onSelect: () => hideColumn(name) },
+          { label: t('browse.columnsMenu'), icon: 'columns', onSelect: () => openColumns() },
+        ];
+      },
+      record: {
+        title: table,
+        canEdit: (di) => canWrite() && !(batch && pending.rowState(di) === 'deleted'),
+        onEdit: ro ? undefined : (di) => { grid.setSelection([di]); rowForm('edit'); },
+      },
       rowOffset: () => (state.page - 1) * state.perPage,
       rowTotal: () => state.result?.total,
       editable: (col) => canWrite() && !!col,
@@ -250,13 +341,27 @@ export default {
       lastBtn.disabled = !tp || state.page >= tp;
     }
 
+    /**
+     * Load the current page.
+     * @param {{selectKeys?: string[], quiet?: boolean}} [opts]  quiet: auto-refresh (no overlay, no Stop)
+     */
     async function load(opts = {}) {
       abort?.abort();
       abort = new AbortController();
       const my = abort;
-      grid.setLoading(true);
+      const run = canCancel && !opts.quiet ? { runId: newRunId(), stopping: false, ctrl: my } : null;
+      loadRun = run;
+      inFlight = true;
+      clearTimeout(stopTimer);
+      if (!opts.quiet) {
+        stopBtn.hidden = true;
+        stopBtn.disabled = false;
+        setChildren(stopBtn, icon('square'), h('span', {}, t('sql.stop')));
+        grid.setLoading(true, run ? stopBtn : null);
+        if (run) stopTimer = setTimeout(() => { stopBtn.hidden = false; }, 400);
+      }
       try {
-        const res = await api('table.browse', { ...base, page: state.page, per_page: state.perPage, order: state.order, filters: state.filters, search: state.search || undefined }, { signal: my.signal });
+        const res = await api('table.browse', { ...base, page: state.page, per_page: state.perPage, order: state.order, filters: state.filters, search: state.search || undefined, run_id: run?.runId }, { signal: my.signal });
         if (my !== abort) return;
         if (state.page > 1 && !res.rows.length && res.total > 0) { // page from a link is past the end
           state.page = Math.max(1, Math.ceil(res.total / state.perPage));
@@ -277,7 +382,8 @@ export default {
           filterPanel.replaceChildren(builder.el);
           if (state.filters.length) toggleFilters(true);
         }
-        grid.setData({ columns: res.columns, rows: allRows(), sort: state.order, visible: state.visible });
+        grid.setData({ columns: res.columns, rows: allRows(), sort: state.order, visible: visibleColumns() });
+        updateColumnsBtn();
         if (opts.selectKeys) {
           const want = new Set(opts.selectKeys);
           grid.setSelection(res.rows.map((row, i) => (want.has(keyStr(keyOf(row))) ? i : -1)).filter((i) => i >= 0));
@@ -292,10 +398,170 @@ export default {
         updateFilterBadge();
       } catch (e) {
         if (e.code === 'aborted') return;
+        if (e.code === 'cancelled') { toast.info(t('browse.loadStopped')); return; }
+        if (opts.quiet && autoSec) { setAuto(0); toastError(e, t('browse.autoStopped')); return; }
         toastError(e, t('browse.loadFailed'));
       } finally {
-        if (my === abort) grid.setLoading(false);
+        if (my === abort) {
+          grid.setLoading(false);
+          clearTimeout(stopTimer);
+          inFlight = false;
+          loadRun = null;
+          lastLoadAt = Date.now();
+          updateAuto();
+        }
       }
+    }
+
+    // ----- Stop (sql.cancel with the load's run_id; retried while the run is not registered yet)
+    let loadRun = null;
+    let stopTimer = null;
+    const stopBtn = h('button', { type: 'button', class: 'btn btn-sm pointer-events-auto', title: t('browse.stopHint'), onClick: () => stopLoad() }, icon('square'), h('span', {}, t('sql.stop')));
+    async function stopLoad() {
+      const run = loadRun;
+      if (!run || run.stopping) return;
+      run.stopping = true;
+      stopBtn.disabled = true;
+      setChildren(stopBtn, icon('loader', 'spin'), h('span', {}, t('sql.stopping')));
+      for (let attempt = 0; attempt < 6 && loadRun === run; attempt++) {
+        try {
+          const res = await api('sql.cancel', { conn, run_id: run.runId });
+          if (res?.cancelled) return; // the browse request now ends with "cancelled"
+          if (res?.found) break;      // found but the engine refused (privileges)
+        } catch (e) {
+          if (loadRun === run) toastError(e);
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      if (loadRun === run) {
+        // the server could not stop it: at least free the view (the query may run on)
+        toast.warning(t('sql.cancelFailed'));
+        run.ctrl.abort();
+      }
+    }
+
+    // ----- auto-refresh (per visit; quiet reloads that keep the selection)
+    let inFlight = false;
+    let lastLoadAt = 0;
+    const autoPaused = () => document.hidden || hasPending() || grid.isEditing() || inFlight || !!document.querySelector('dialog[open]');
+    function updateAuto() {
+      autoDot.hidden = !autoSec;
+      autoText.hidden = !autoSec;
+      autoBtn.classList.toggle('text-accent', !!autoSec);
+      autoMobileDot.hidden = !autoSec;
+      if (!autoSec) {
+        autoBtn.title = t('browse.autoRefresh');
+        autoBtn.setAttribute('aria-label', t('browse.autoRefresh'));
+        return;
+      }
+      const paused = autoPaused() && !inFlight;
+      const label = paused ? t('browse.autoPaused') : t('browse.autoActive', { n: autoSec });
+      autoText.textContent = t('browse.autoShort', { n: autoSec });
+      autoDot.className = cls('size-2 shrink-0 rounded-full', paused ? 'bg-subtle' : 'bg-accent motion-safe:animate-pulse');
+      autoBtn.title = label;
+      autoBtn.setAttribute('aria-label', label);
+    }
+    function setAuto(sec) {
+      autoSec = AUTO_REFRESH.includes(sec) ? sec : 0;
+      lastLoadAt = Date.now();
+      updateAuto();
+      if (autoSec) announce(t('browse.autoActive', { n: autoSec }));
+    }
+    const autoTimer = setInterval(() => {
+      if (!autoSec || !el.isConnected) return;
+      updateAuto();
+      if (autoPaused() || Date.now() - lastLoadAt < autoSec * 1000) return;
+      const pk = state.result?.primary_key?.length;
+      const selectKeys = pk ? state.selection.filter((di) => !pending.isNew(di)).map((di) => keyStr(keyOf(allRows()[di]))) : undefined;
+      load({ quiet: true, selectKeys });
+    }, 1000);
+
+    // ----- columns
+    function updateColumnsBtn() {
+      const n = state.urlCols ? 0 : allColumnNames().filter((c) => hidden.has(c)).length;
+      hiddenCount.hidden = !n;
+      hiddenCount.textContent = String(n);
+      const label = n ? `${t('browse.columns')} (${plural('browse.columnsHidden', n)})` : t('browse.columns');
+      columnsBtn.title = label;
+      columnsBtn.setAttribute('aria-label', label);
+      colsBtn.hidden = !state.urlCols;
+    }
+    function applyColumns() {
+      grid.setData({ rows: allRows(), visible: visibleColumns() });
+      updateColumnsBtn();
+    }
+    /** Save the visible set as the table's hidden columns (replaces a ?cols= limit). */
+    function setVisible(names) {
+      const keep = new Set(names);
+      hidden = new Set(allColumnNames().filter((n) => !keep.has(n)));
+      state.urlCols = null;
+      saveHidden();
+      applyColumns();
+    }
+    function hideColumn(name) {
+      const vis = (visibleColumns() || allColumnNames()).filter((n) => n !== name);
+      if (!vis.length) return;
+      setVisible(vis);
+      announce(t('browse.columnHidden', { column: name }));
+    }
+
+    function openColumns() {
+      const cols = state.result?.columns || [];
+      if (!cols.length) return;
+      const shown = new Set(visibleColumns() || allColumnNames());
+      const boxes = [];
+      const count = h('p', { class: 'text-xs text-muted tabular-nums', 'aria-live': 'polite' });
+      const sync = () => {
+        const checked = boxes.filter((b) => b.input.checked);
+        checked.forEach((b) => { b.input.disabled = checked.length === 1; }); // keep at least one column
+        boxes.filter((b) => !b.input.checked).forEach((b) => { b.input.disabled = false; });
+        count.textContent = t('browse.columnsShown', { n: fmtNumber(checked.length), total: fmtNumber(cols.length) });
+      };
+      const commit = () => { setVisible(boxes.filter((b) => b.input.checked).map((b) => b.name)); sync(); };
+      const list = h('ul', { class: 'grid gap-0.5', 'aria-label': t('browse.columns') }, cols.map((c) => {
+        const input = h('input', { type: 'checkbox', class: 'checkbox', checked: shown.has(c.name), onChange: commit });
+        const li = h('li', {}, h('label', { class: 'flex min-h-9 cursor-pointer items-center gap-2.5 rounded-md px-2 py-1 hover:bg-surface-2' },
+          input,
+          c.primary ? icon('key-round', 'size-3 shrink-0 text-warning') : null,
+          h('span', { class: 'min-w-0 flex-1 truncate text-[13px]', dir: 'auto' }, c.name),
+          c.type ? h('span', { class: 'max-w-[40%] shrink-0 truncate font-mono text-[11px] text-subtle', dir: 'ltr' }, String(c.type).toLowerCase()) : null));
+        boxes.push({ name: c.name, input, li });
+        return li;
+      }));
+      const filterIn = cols.length > COLS_SEARCH_FROM ? h('input', {
+        type: 'search', class: 'input input-sm w-full', placeholder: t('browse.columnsSearch'), 'aria-label': t('browse.columnsSearch'), dir: 'auto',
+        onInput: () => {
+          const q = filterIn.value.trim().toLowerCase();
+          boxes.forEach((b) => { b.li.hidden = !!q && !b.name.toLowerCase().includes(q); });
+        },
+      }) : null;
+      const showAll = h('button', { type: 'button', class: 'btn btn-sm', onClick: () => { boxes.forEach((b) => { if (!b.li.hidden) b.input.checked = true; }); commit(); } }, icon('eye'), t('browse.columnsShowAll'));
+      const reset = h('button', { type: 'button', class: 'btn btn-sm btn-ghost me-auto', title: t('browse.columnsResetHint'), onClick: () => {
+        hidden = new Set();
+        state.urlCols = null;
+        saveHidden();
+        applyColumns();
+        boxes.forEach((b) => { b.input.checked = true; });
+        sync();
+      } }, icon('history'), t('browse.columnsReset'));
+      let m;
+      const done = h('button', { type: 'button', class: 'btn btn-primary btn-sm', onClick: () => m.close() }, t('browse.columnsDone'));
+      m = openModal({
+        title: t('browse.columnsTitle', { table }),
+        size: 'sm',
+        body: h('div', { class: 'grid gap-3' }, filterIn, count, list),
+        actions: [reset, showAll, done],
+        initialFocus: filterIn || boxes.find((b) => b.input.checked)?.input,
+      });
+      sync();
+    }
+
+    // ----- record view (active row, else the single selected row)
+    function openRecord() {
+      if (!state.result?.rows?.length) return;
+      const di = state.selection.length === 1 ? state.selection[0] : (grid.getActive().row ?? 0);
+      grid.openRecord(di);
     }
 
     /** Copy a link that reproduces this view (filters, order, search, columns, page, page size). Never data or credentials. */
@@ -305,7 +571,7 @@ export default {
         where: state.filters.length ? JSON.stringify(state.filters) : undefined,
         order: state.order.length ? JSON.stringify(state.order) : undefined,
         search: state.search || undefined,
-        cols: state.visible ? JSON.stringify(state.visible) : undefined,
+        cols: visibleColumns() ? JSON.stringify(visibleColumns()) : undefined,
         page: state.page > 1 ? state.page : undefined,
         per_page: state.perPage,
         srv: hint || undefined,
@@ -561,9 +827,14 @@ export default {
     window.addEventListener('beforeunload', onBeforeUnload);
     window.addEventListener('keydown', onKey, true);
     setLeaveGuard(() => resolvePending());
+    const onVisibility = () => updateAuto();
+    document.addEventListener('visibilitychange', onVisibility);
     cleanup = () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('visibilitychange', onVisibility);
+      clearInterval(autoTimer);
+      clearTimeout(stopTimer);
     };
 
     function exportItems() {

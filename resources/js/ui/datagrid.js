@@ -8,7 +8,12 @@
  *   long-text truncation with an expand button, dir="auto" cells, FK links
  * - inline edit: double-click / Enter / F2, Enter or Tab commits, Esc cancels, blur commits
  * - row selection: checkboxes, Shift-range, Space, Ctrl/Cmd+A
- * - copy: Ctrl/Cmd+C, context menu (cell, rows as TSV / JSON / SQL INSERT)
+ * - copy: Ctrl/Cmd+C, context menu (cell, rows as TSV / JSON / multi-row SQL INSERT, a column's
+ *   values as an `IN (…)` list; literals per dialect, see ui/sqlliteral.js)
+ * - header context menu (copy the column as IN list + caller items, e.g. "Hide column")
+ * - selection statistics bar: with 2+ selected rows, count / non-null / sum / avg / min / max of
+ *   the active column over the selected (loaded) rows (ui/selstats.js)
+ * - record view: one row vertically with previous / next (ui/rowform.js openRecordView)
  * - keyboard navigation (arrows, Home/End, PageUp/PageDown, Ctrl+Home/End) with a roving tabindex
  *   (one tab stop; header row = row -1, checkbox column = column -1), empty and loading states
  * - pending-change states (rowLabel/cellLabel) are exposed as visually hidden text, not only colour
@@ -20,7 +25,10 @@ import { bindContextMenu } from './menu.js';
 import { viewerDialog } from './modal.js';
 import { toast, toastError } from './toast.js';
 import { spinner, emptyState } from './feedback.js';
-import { t, fmtBytes } from '../i18n/index.js';
+import { t, plural, fmtBytes, locale } from '../i18n/index.js';
+import { dialectOf, inList, insertSql } from './sqlliteral.js';
+import { columnKind, selectionStats, formatNumber } from './selstats.js';
+import { openRecordView } from './rowform.js';
 
 const NUMERIC_TYPE = /^(tiny|small|medium|big)?int|^integer|^dec|^numeric|^float|^double|^real|^money|^smallmoney|^serial|^bigserial|^number|^bit\b|^year/i;
 const JSON_TYPE = /json/i;
@@ -52,6 +60,9 @@ const LONG_TEXT = 120;
  * @property {(indexes: number[]) => void} setSelection
  * @property {() => GridColumn[]} getColumns
  * @property {() => void} focus
+ * @property {() => {row: number|null, col: number|null}} getActive  data row / data column of the active cell
+ * @property {() => boolean} isEditing           an inline editor is open
+ * @property {(di?: number) => void} openRecord  record view of a data row (default: the active row)
  * @property {() => void} destroy
  */
 
@@ -78,7 +89,14 @@ const LONG_TEXT = 120;
  * @param {(rowIndex: number, colIndex: number) => boolean} [o.onCellEscape]  Esc on the active cell
  *   (not editing); return true when handled (e.g. a pending edit was reverted)
  * @param {string} [o.tableName]  used by "Copy as SQL INSERT"
- * @param {string} [o.quote='`']  identifier quote for SQL copy
+ * @param {string} [o.quote='`']  identifier quote for SQL copy (used to guess the dialect without o.dialect)
+ * @param {'mysql'|'pgsql'|'sqlite'|'sqlsrv'} [o.dialect]  SQL literal dialect for copy actions
+ * @param {(colIndex: number) => import('./menu.js').MenuItem[]} [o.headerMenu]  extra header context-menu items
+ * @param {boolean} [o.stats=true]  selection statistics bar (selectable grids)
+ * @param {object} [o.record]  record view options
+ * @param {string} [o.record.title]  dialog title (default: tableName)
+ * @param {(rowIndex: number) => boolean} [o.record.canEdit]  show "Edit" for the row
+ * @param {(rowIndex: number) => void} [o.record.onEdit]  "Edit" action (the dialog closes first)
  * @param {string} [o.emptyMessage]
  * @param {string} [o.ariaLabel]
  * @param {string} [o.className]
@@ -103,6 +121,8 @@ export function createDataGrid(o) {
   let RH = 32;
   let rendered = [-1, -1];
   let initialized = false;
+  const dialect = dialectOf(o.dialect, o.quote);
+  const statsOn = selectable && o.stats !== false;
 
   const colgroup = h('colgroup');
   /** Absolute row offset of the first data row (browse passes the page offset). */
@@ -114,7 +134,9 @@ export function createDataGrid(o) {
   // The scroll box is only a tab stop while the active cell is not rendered (virtualized away / no rows).
   const scroll = h('div', { class: 'dg-scroll min-h-0 flex-1', tabindex: '0' }, table, hint);
   const overlay = h('div', { class: 'pointer-events-none absolute inset-x-0 bottom-0 top-9 flex items-start justify-center', hidden: true });
-  const el = h('div', { class: cls('relative flex min-h-0 flex-col bg-surface', o.className) }, scroll, overlay);
+  // selection statistics (status bar under the rows; aria-live so a new selection is announced politely)
+  const statsBar = h('div', { class: 'dg-stats flex min-h-7 shrink-0 items-center gap-x-3 overflow-x-auto whitespace-nowrap border-t border-border bg-surface-2/60 px-3 py-1 text-[12px] tabular-nums', role: 'status', 'aria-live': 'polite', hidden: true });
+  const el = h('div', { class: cls('relative flex min-h-0 flex-col bg-surface', o.className) }, scroll, statsBar, overlay);
 
   const isRtl = () => document.documentElement.dir === 'rtl';
   const canEdit = (ci) => {
@@ -159,6 +181,7 @@ export function createDataGrid(o) {
     renderBody(true);
     updateOverlay();
     if (initialized) emitSelection(); else updateHeadCheckbox();
+    updateStats();
   }
 
   function buildOrder() {
@@ -238,6 +261,7 @@ export function createDataGrid(o) {
         style: sticky ? { insetInlineStart: `${selectable ? CHECK_W : 0}px` } : null,
         'aria-sort': sdir ? (sdir === 'ASC' ? 'ascending' : 'descending') : 'none',
         'aria-colindex': String(di + 1 + (selectable ? 1 : 0)),
+        'data-ci': String(ci),
       }, btn, handle));
     });
     table.style.width = `${totalWidth()}px`;
@@ -409,7 +433,49 @@ export function createDataGrid(o) {
   /* ------------------------------------------------------------ selection */
   function emitSelection() {
     updateHeadCheckbox();
+    updateStats();
     o.onSelectionChange?.([...selected].sort((a, b) => a - b));
+  }
+
+  /* ------------------------------------------------------------ selection statistics */
+  let statsKey = '';
+  /** Data column the statistics describe: the active cell's column (first column from the checkbox). */
+  const statsColumn = () => (display.length ? display[Math.max(0, Math.min(display.length - 1, active.c))] : -1);
+  function updateStats() {
+    if (!statsOn) return;
+    const ci = statsColumn();
+    if (selected.size < 2 || ci < 0 || !columns[ci]) {
+      statsKey = '';
+      statsBar.hidden = true;
+      statsBar.replaceChildren();
+      return;
+    }
+    const idx = [...selected].sort((a, b) => a - b);
+    const values = idx.map((i) => rows[i]?.[ci]);
+    const col = columns[ci];
+    const st = selectionStats(values, columnKind(col.type, values));
+    const loc = locale();
+    const num = (v, frac = 6) => formatNumber(typeof v === 'number' ? v : String(v), loc, frac);
+    const item = (label, value, title) => h('span', { class: 'inline-flex items-baseline gap-1', title: title || null },
+      h('span', { class: 'text-muted' }, label), h('span', { class: 'font-medium', dir: 'auto' }, value));
+    const parts = [
+      h('span', { class: 'inline-flex items-center gap-1 font-medium' }, plural('grid.stats.rows', st.count)),
+      h('span', { class: 'min-w-0 max-w-[12rem] truncate font-mono text-[11.5px]', dir: 'auto', title: col.name }, col.name),
+      item(t('grid.stats.nonNull'), num(st.nonNull, 0)),
+    ];
+    if (st.kind === 'number' && st.numeric) {
+      parts.push(item(t('grid.stats.sum'), num(st.sum, 10)), item(t('grid.stats.avg'), num(st.avg, 4)),
+        item(t('grid.stats.min'), num(st.min, 10)), item(t('grid.stats.max'), num(st.max, 10)));
+    } else if (st.kind === 'date' && st.min !== undefined) {
+      parts.push(item(t('grid.stats.min'), String(st.min)), item(t('grid.stats.max'), String(st.max)));
+    }
+    parts.push(h('span', { class: 'ms-auto ps-2 text-[11px] text-subtle' }, t('grid.stats.loadedOnly')));
+    // skip the DOM work when nothing changed (arrow keys within the same column)
+    const key = `${ci}|${idx.length}|${parts.map((p) => p.textContent).join('|')}`;
+    if (key === statsKey) return;
+    statsKey = key;
+    statsBar.replaceChildren(...parts);
+    statsBar.hidden = false;
   }
   function updateHeadCheckbox() {
     const cb = headRow.querySelector('input[type=checkbox]');
@@ -439,11 +505,13 @@ export function createDataGrid(o) {
     r = Math.max(-1, Math.min(order.length - 1, r));
     c = Math.max(selectable ? -1 : 0, Math.min(display.length - 1, c));
     cellEl(active.r, active.c)?.classList.remove('dg-active');
+    const colChanged = c !== active.c;
     active = { r, c };
     if (scrollTo) scrollIntoView(r, c);
     renderBody();
     cellEl(r, c)?.classList.add('dg-active');
     syncTabStop(focused);
+    if (colChanged) updateStats();
   }
   function scrollIntoView(r, c) {
     const headH = headRow.getBoundingClientRect().height || RH;
@@ -563,18 +631,7 @@ export function createDataGrid(o) {
       return JSON.stringify(data.map((r) => Object.fromEntries(cols.map((c, i) => [c, r[i] && typeof r[i] === 'object' && r[i].$binary !== undefined ? null : r[i]]))), null, 2);
     }
     if (format === 'sql') {
-      const q = o.quote || '`';
-      const qi = (n) => q + String(n).split(q).join(q + q) + q;
-      const lit = (v) => {
-        if (v === null || v === undefined) return 'NULL';
-        if (typeof v === 'number') return String(v);
-        if (typeof v === 'object') return v.$binary !== undefined ? 'NULL' : `'${JSON.stringify(v).replace(/'/g, "''")}'`;
-        let s = String(v).replace(/'/g, "''");
-        if (q === '`') s = s.replace(/\\/g, '\\\\');
-        return `'${s}'`;
-      };
-      const values = data.map((r) => `  (${r.map(lit).join(', ')})`).join(',\n');
-      return `INSERT INTO ${qi(o.tableName || 'table')} (${cols.map(qi).join(', ')}) VALUES\n${values};`;
+      return insertSql({ table: o.tableName || 'table', columns: columns.map((c, i) => ({ name: c.name, numeric: numeric[i] })), rows: data, dialect });
     }
     const head = cols.map(tsvField).join('\t');
     return [head, ...data.map((r) => r.map((v) => tsvField(cellText(v))).join('\t'))].join('\n');
@@ -589,6 +646,36 @@ export function createDataGrid(o) {
   function targetRows(r) {
     const di = order[r];
     return selected.size && selected.has(di) ? [...selected].sort((a, b) => a - b) : [di];
+  }
+
+  /** `IN (…)` list of a data column over data rows (null when every value is NULL). */
+  function columnInList(ci, indexes) {
+    return inList(indexes.map((i) => rows[i]?.[ci]), dialect, { numeric: numeric[ci] });
+  }
+  async function copyInList(ci, indexes) {
+    const sql = columnInList(ci, indexes);
+    if (sql === null) { toast.info(t('grid.inListEmpty')); return; }
+    await copy(sql);
+  }
+
+  /** Record view of a data row; previous / next follow the displayed order. */
+  function openRecord(di) {
+    if (!rows.length) return;
+    let r = di === undefined ? Math.max(0, active.r) : order.indexOf(di);
+    if (r < 0) r = 0;
+    const rec = o.record || {};
+    openRecordView({
+      title: rec.title || o.tableName || t('grid.record'),
+      columns,
+      count: order.length,
+      index: r,
+      offset: rowOffset(),
+      getRow: (k) => rows[order[k]],
+      onFkClick: o.onFkClick ? (col, value, k) => o.onFkClick(col, value, order[k]) : undefined,
+      canEdit: rec.onEdit ? (k) => (rec.canEdit ? rec.canEdit(order[k]) : true) : undefined,
+      onEdit: rec.onEdit ? (k) => rec.onEdit(order[k]) : undefined,
+      onIndex: (k) => { if (k !== active.r) setActive(k, Math.max(0, active.c), { scrollTo: true }); },
+    });
   }
 
   function openValue(r, dc) {
@@ -644,9 +731,11 @@ export function createDataGrid(o) {
     else return;
     if (r === active.r && c === active.c) return;
     cellEl(active.r, active.c)?.classList.remove('dg-active');
+    const colChanged = c !== active.c;
     active = { r, c };
     cellEl(r, c)?.classList.add('dg-active');
     syncTabStop(false);
+    if (colChanged) updateStats();
   });
 
   tbody.addEventListener('dblclick', (e) => {
@@ -729,8 +818,10 @@ export function createDataGrid(o) {
       { label: multi ? t('grid.copyRowsTsv', { n: idx.length }) : t('grid.copyRowTsv'), icon: 'table-2', onSelect: () => copy(serialize(idx, 'tsv'), idx.length) },
       { label: t('grid.copyJson'), icon: 'braces', onSelect: () => copy(serialize(idx, 'json'), idx.length) },
       { label: t('grid.copySql'), icon: 'code', onSelect: () => copy(serialize(idx, 'sql'), idx.length) },
+      { label: t('grid.copyInList', { column: col.name }), icon: 'list-filter', dir: 'auto', onSelect: () => copyInList(ci, idx) },
       { separator: true },
       { label: t('grid.viewValue'), icon: 'maximize', disabled: v === null || (typeof v === 'object' && v?.$binary !== undefined), onSelect: () => openValue(r, dc) },
+      { label: t('grid.viewRecord'), icon: 'file-text', onSelect: () => openRecord(di) },
     ];
     if (col.fk && o.onFkClick && v !== null) items.push({ label: t('grid.followFk', { table: col.fk.table }), icon: 'arrow-right', onSelect: () => o.onFkClick(col, v, di) });
     if (canEdit(ci)) {
@@ -742,15 +833,34 @@ export function createDataGrid(o) {
     return items;
   });
 
+  // header context menu: the column's values as an IN list (selected rows, else all loaded rows) + caller items
+  bindContextMenu(headRow, (e) => {
+    const th = e.target?.closest?.('th[data-ci]');
+    if (!th) return null;
+    const ci = Number(th.dataset.ci);
+    const col = columns[ci];
+    if (!col) return null;
+    const idx = selected.size ? [...selected].sort((a, b) => a - b) : rows.map((_, i) => i);
+    const items = [
+      { header: col.name, dir: 'auto' },
+      { label: selected.size ? t('grid.copyInListSelected') : t('grid.copyInListAll'), icon: 'list-filter', disabled: !rows.length, onSelect: () => copyInList(ci, idx) },
+    ];
+    const extra = o.headerMenu?.(ci) || [];
+    if (extra.length) items.push({ separator: true }, ...extra);
+    return items;
+  });
+
   const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => renderBody()) : null;
   ro?.observe(scroll);
 
+  let loadingExtra = null;
   function updateOverlay() {
     overlay.replaceChildren();
     if (loading) {
       overlay.hidden = false;
-      overlay.className = 'absolute inset-x-0 bottom-0 top-9 flex items-start justify-center bg-surface/60 pt-16';
+      overlay.className = 'absolute inset-x-0 bottom-0 top-9 flex flex-col items-center justify-start gap-3 bg-surface/60 pt-16';
       overlay.appendChild(spinner({ size: 'size-5', label: t('common.loading') }));
+      if (loadingExtra) overlay.appendChild(loadingExtra);
     } else if (!rows.length) {
       overlay.hidden = false;
       overlay.className = 'pointer-events-none absolute inset-x-0 bottom-0 top-9 flex items-start justify-center';
@@ -767,13 +877,14 @@ export function createDataGrid(o) {
   return {
     el,
     setData,
-    setLoading(b) { loading = b; updateOverlay(); },
+    /** @param {boolean} b @param {Node|null} [extra]  shown under the spinner (e.g. a Stop button) */
+    setLoading(b, extra = null) { loading = b; loadingExtra = b ? extra : null; updateOverlay(); },
     getSelection: () => [...selected].sort((a, b) => a - b),
     getSelectedRows: () => rowsFor([...selected].sort((a, b) => a - b)),
     clearSelection() { selected.clear(); renderBody(true); emitSelection(); },
     getRow: (i) => rows[i],
     updateRow(i, row) { rows[i] = row; renderBody(true); },
-    redraw() { renderBody(true); },
+    redraw() { renderBody(true); updateStats(); },
     setSelection(indexes) {
       selected.clear();
       (indexes || []).forEach((i) => { if (i >= 0 && i < rows.length) selected.add(i); });
@@ -781,6 +892,9 @@ export function createDataGrid(o) {
       emitSelection();
     },
     getColumns: () => columns,
+    getActive: () => ({ row: active.r >= 0 && order.length ? order[active.r] ?? null : null, col: active.c >= 0 && display.length ? display[active.c] ?? null : null }),
+    isEditing: () => !!editing,
+    openRecord,
     /** Serialize data rows (by index) as 'tsv' | 'json' | 'sql'. */
     serialize,
     focus: focusActive,
