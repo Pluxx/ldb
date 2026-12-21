@@ -195,13 +195,20 @@ final class ConfigTest extends TestCase
         }
     }
 
-    public function testDirectLoginTwoFactorBypassWarns(): void
+    public function testRemovedOptionWarnsAndHasNoEffect(): void
     {
-        $base = ['direct_login' => true, 'direct_login_origins' => ['https://panel.example.com'], 'direct_login_bypass_2fa' => true];
-        $c = Config::load($this->file($base + ['secret_key' => str_repeat('k', 32), 'data_dir' => '/srv/ldb']), [], false);
-        $this->assertStringContainsString("'direct_login_bypass_2fa' is on while two-factor authentication is set up", implode("\n", $c->warnings()));
-        // Without 2FA there is nothing to bypass.
-        $this->assertSame([], Config::load($this->file($base), [], false)->warnings());
+        $this->assertArrayNotHasKey('direct_login_bypass_2fa', Config::defaults());
+        // Leftover key in config.php: a clear warning (not "unknown option", not fatal), and ignored.
+        $c = Config::load($this->file(['direct_login_bypass_2fa' => true]), [], false);
+        $w = implode("\n", $c->warnings());
+        $this->assertStringContainsString("Option 'direct_login_bypass_2fa' was removed and has no effect. Direct logins always ask for the two-factor code", $w);
+        $this->assertStringNotContainsString('Unknown option', $w);
+        // Leftover environment variable: same, and never applied.
+        $c = Config::load('/nonexistent', ['LDB_DIRECT_LOGIN_BYPASS_2FA' => '1'], false);
+        $w = implode("\n", $c->warnings());
+        $this->assertStringContainsString('Environment variable LDB_DIRECT_LOGIN_BYPASS_2FA was removed and has no effect.', $w);
+        $this->assertStringNotContainsString('Unknown environment variable', $w);
+        $this->assertNull($c->get('direct_login_bypass_2fa'));
     }
 
     public function testShortSecretsWarn(): void

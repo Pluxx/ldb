@@ -78,6 +78,11 @@ final class ConfigEnv
             $known[self::varName((string) $key)] = (string) $key;
         }
         foreach ($env as $name => $raw) {
+            $removed = strtolower(substr($name, strlen(self::PREFIX)));
+            if (!isset($known[$name]) && strncmp($name, self::PREFIX, strlen(self::PREFIX)) === 0 && isset(ConfigValidator::REMOVED[$removed])) {
+                $warnings[] = 'Environment variable ' . $name . ' was removed and has no effect. ' . ConfigValidator::REMOVED[$removed];
+                continue;
+            }
             if (!isset($known[$name])) {
                 $hint = ConfigValidator::suggest(
                     strtolower(substr($name, strlen(self::PREFIX))),

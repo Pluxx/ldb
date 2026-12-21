@@ -339,7 +339,6 @@ is missing, defaults are used.
 | `direct_login` | `false` | Let control panels log users in by posting the plain database credentials to `signon.php`. Also needs `direct_login_origins`. See [12.4](#124-direct-login-from-control-panels). |
 | `direct_login_origins` | `[]` | Origins of the panel pages that may post a direct login, for example `['https://panel.example.com']`. Required; empty keeps direct login off. |
 | `direct_login_allowed_presets` | `[]` | Preset ids direct login may use (`[]` = all presets, plus free hosts and SQLite files as the login form allows them). |
-| `direct_login_bypass_2fa` | `false` | Skip the two-factor code step (and the `twofa_required` setup) for direct logins. This weakens two-factor authentication: a script can post a direct login with any `Origin`, so anyone who knows the password skips the code. Leave it off where 2FA matters. |
 | `frame_ancestors` | `[]` | Origins that may show LDB in an iframe (`Content-Security-Policy: frame-ancestors`). `[]` = none. Only works for panels on the same site; see [12.4](#124-direct-login-from-control-panels). |
 | `secret_key` | `''` | Key (at least 32 bytes) for the encrypted two-factor records. Empty means two-factor authentication is unavailable. |
 | `data_dir` | `null` | Persistent private directory for two-factor records (stored in `<data_dir>/twofa`). Two-factor authentication needs an explicit value. |
@@ -1648,9 +1647,9 @@ so the form must be posted by a page of the panel itself. The panel page must no
 referrer policy `no-referrer` or `same-origin`, because the browser then sends `Origin: null`.
 After that, the login goes through exactly the same checks as the login form: presets,
 `only_presets`, free hosts, the SQLite password and `sqlite_paths`, and forced read-only (a form
-can add read-only, never remove it). Logins with two-factor authentication enabled get the normal
-code step, unless `direct_login_bypass_2fa` is set (then anyone who knows the password skips the
-code, also with a script outside the panel). Failures show a generic page, the reason
+can add read-only, never remove it). Logins with two-factor authentication enabled always get the
+normal code step, and logins that must still set it up (`twofa_required`) go to the setup first.
+Failures show a generic page, the reason
 goes to the PHP error log (never the password), and they are rate-limited per IP.
 
 **Sessions.** On success LDB adds the connection to the browser's session, regenerates the

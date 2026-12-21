@@ -18,6 +18,12 @@ final class ConfigValidator
     private const ENVS = ['production', 'staging', 'development', 'test', 'prod', 'stage', 'dev', 'testing'];
     private const THEMES = ['light', 'dark', 'system'];
 
+    /** Options that no longer exist: a leftover key (or LDB_* variable) is ignored with this explanation. */
+    public const REMOVED = [
+        'direct_login_bypass_2fa' => 'Direct logins always ask for the two-factor code, because a direct login cannot prove that it comes '
+            . 'from the panel. For sign-ons without the code step, use SSO tokens with sso_bypass_2fa (docs/sso.md).',
+    ];
+
     /**
      * @param array<string,mixed> $values merged values (file + env), without defaults applied
      * @param array<string,mixed> $defaults
@@ -30,6 +36,10 @@ final class ConfigValidator
 
         foreach ($values as $key => $value) {
             $key = (string) $key;
+            if (isset(self::REMOVED[$key])) {
+                $warnings[] = "Option '$key' was removed and has no effect. " . self::REMOVED[$key];
+                continue;
+            }
             if (!array_key_exists($key, $defaults)) {
                 $hint = self::suggest($key, array_keys($defaults));
                 $warnings[] = "Unknown option '$key'" . ($hint !== null ? ". Did you mean '$hint'?" : '.') . ' It is ignored.';
@@ -178,11 +188,6 @@ final class ConfigValidator
                 $warnings[] = "Option '$key' has " . count($invalid) . ' invalid ' . (count($invalid) === 1 ? 'entry' : 'entries')
                     . " (ignored). Use origins like 'https://panel.example.com': scheme, host and optional port, without path or wildcard.";
             }
-        }
-        if (!empty($c['direct_login']) && !empty($c['direct_login_bypass_2fa'])
-            && is_string($c['secret_key'] ?? null) && strlen($c['secret_key']) >= self::MIN_SECRET_BYTES) {
-            $warnings[] = "'direct_login_bypass_2fa' is on while two-factor authentication is set up: anyone who knows a database password "
-                . 'can skip the second factor through signon.php (a script can send any Origin header). See SECURITY.md, "Direct login".';
         }
         if (!empty($c['direct_login']) && Origin::parseList($c['direct_login_origins'] ?? [])[0] === []) {
             $warnings[] = "'direct_login' is on but 'direct_login_origins' has no valid origin, so direct login stays off. Add the origin of your panel, e.g. 'https://panel.example.com'.";

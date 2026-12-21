@@ -70,8 +70,6 @@ final class Config
         'direct_login_origins' => [],
         // Preset ids direct login may use ([] = all presets; free hosts/SQLite as on the login form).
         'direct_login_allowed_presets' => [],
-        // Skip the 2FA code step for direct logins. Weakens 2FA: the password alone is then enough (SECURITY.md).
-        'direct_login_bypass_2fa' => false,
         // Origins that may show LDB in an iframe (CSP frame-ancestors); [] = none (X-Frame-Options: DENY).
         'frame_ancestors' => [],
         // Two-factor authentication (SECURITY.md → Two-factor authentication). Key (≥ 32 bytes)

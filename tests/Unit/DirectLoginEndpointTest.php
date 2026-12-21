@@ -11,7 +11,6 @@ use Ldb\Auth\Totp;
 use Ldb\Auth\TwoFactor;
 use Ldb\Config;
 use Ldb\Db\DriverFactory;
-use Ldb\Http\ApiException;
 use Ldb\Http\Request;
 use Ldb\Http\Response;
 use Ldb\Kernel;
@@ -234,27 +233,52 @@ final class DirectLoginEndpointTest extends TestCase
         $this->assertSame('index.php#/login?add=1', self::location($r));
     }
 
-    public function testTwoFactorBypass(): void
+    public function testTwoFactorCodeStepCannotBeSkipped(): void
     {
-        $config = $this->config(['direct_login_bypass_2fa' => true]);
+        // The removed direct_login_bypass_2fa option (left in a config) and sso_bypass_2fa change nothing.
+        $config = $this->config(['direct_login_bypass_2fa' => true, 'sso_bypass_2fa' => true]);
         $secret = Totp::generateSecret();
         $tf = new TwoFactor($config, null, static fn(): int => time() - 30);
         $identity = TwoFactor::identity(['driver' => 'sqlite', 'file' => (string) realpath($this->db)]);
         $this->assertIsArray($tf->enroll($identity, $secret, Totp::code($secret, time() - 30), 'test'));
 
-        $r = $this->post($config, $this->fields());
-        $this->assertMatchesRegularExpression('~^index\.php#/c/[A-Za-z0-9_-]+/db/app\.sqlite$~', self::location($r));
-        $this->assertCount(1, $this->session($config)->connectionIds());
-        // The bypass is for direct logins only: the form still asks for the code, SSO still refuses.
+        $r = $this->post($config, $this->fields(['redirect' => '#/c/{conn}/sql']));
+        $this->assertSame(303, $r->status(), $this->log());
+        $this->assertSame('index.php#/login', self::location($r));
+        $session = $this->session($config);
+        $this->assertSame([], $session->connectionIds(), 'nothing stored before the second factor');
+        $this->assertNotNull($session->transient(LoginService::PENDING));
+
+        // Only SSO honours sso_bypass_2fa; the login form asks for the code as well.
         $input = ['preset' => 'lite', 'database' => $this->db, 'password' => self::SQLITE_PASSWORD];
         $service = new LoginService($config, $this->session($config), new DriverFactory($config));
+        $this->assertTrue($service->login($input, 'login|test', null, LoginService::VIA_DIRECT)['twofa_required']);
         $this->assertTrue($service->login($input, 'login|test')['twofa_required']);
-        try {
-            $service->login($input, 'sso|test', null, LoginService::VIA_SSO);
-            $this->fail('SSO login of a 2FA-enabled identity accepted');
-        } catch (ApiException $e) {
-            $this->assertSame('twofa_required', $e->getErrorCode());
-        }
+        $this->assertArrayHasKey('conn', $service->login($input, 'sso|test', null, LoginService::VIA_SSO));
+    }
+
+    public function testTwofaRequiredGoesToEnrollmentFirst(): void
+    {
+        $config = $this->config(['twofa_required' => true, 'direct_login_bypass_2fa' => true]);
+        $r = $this->post($config, $this->fields(['redirect' => '#/c/{conn}/sql']));
+        $this->assertSame(303, $r->status(), $this->log());
+        $session = $this->session($config);
+        $ids = $session->connectionIds();
+        $this->assertCount(1, $ids);
+        $this->assertTrue($session->connections()[0]['twofa_enroll'] ?? false, 'connection must enroll before use');
+        // The app opens the setup for such a connection (guard in app.js); the API enforces it:
+        // everything except auth.* / twofa enrollment answers twofa_enroll_required.
+        $kernel = new Kernel($config);
+        $server = ['REMOTE_ADDR' => self::IP];
+        $list = $kernel->handle(new Request('GET', ['action' => 'db.list'], ['action' => 'db.list', 'conn' => $ids[0]], [], [], $server));
+        $this->assertSame(403, $list->status());
+        $this->assertSame('twofa_enroll_required', json_decode((string) $list->body(), true)['error']['code'] ?? null);
+        $status = json_decode((string) $kernel->handle(new Request('GET', ['action' => 'auth.status'], ['action' => 'auth.status'], [], [], $server))->body(), true);
+        $tf = $kernel->handle(new Request('POST', ['action' => 'twofa.status'], ['conn' => $ids[0]], [
+            'Content-Type' => 'application/json', 'X-CSRF-Token' => $status['data']['csrf'],
+        ], [], $server));
+        $this->assertSame(200, $tf->status(), (string) $tf->body());
+        $this->assertTrue(json_decode((string) $tf->body(), true)['data']['enroll_required']);
     }
 
     public function testRateLimitedPerIpSharedWithLoginForm(): void
