@@ -116,6 +116,16 @@ export default {
   'sidebar.menu.refresh': 'Aktualisieren',
   'sidebar.menu.dropTable': 'Tabelle löschen',
   'sidebar.menu.dropView': 'Ansicht löschen',
+  'sidebar.menu.pin': 'Anheften',
+  'sidebar.menu.unpin': 'Lösen',
+  'sidebar.pinned': 'Angeheftet',
+  'palette.group.recent': 'Zuletzt',
+  'palette.group.pinned': 'Angeheftet',
+  'palette.action.pinTable': '{name} anheften',
+  'palette.action.unpinTable': '{name} lösen',
+  'palette.pinnedToast': '{name} angeheftet',
+  'palette.unpinnedToast': '{name} gelöst',
+  'palette.pinToggle': 'anheften / lösen',
 
   // ---- command palette
   'palette.open': 'Suchen oder springen zu…',
@@ -405,7 +415,6 @@ export default {
   'sql.resultSetN': 'Ergebnismenge {n}',
   'sql.resultSetsCount.one': '{n} Ergebnismenge',
   'sql.resultSetsCount.other': '{n} Ergebnismengen',
-  'sql.exportFirstSet': 'Export und Kopieren gelten nur für die erste Ergebnismenge',
   'sql.resultError': 'Fehler {n}',
   'sql.failed': 'Fehlgeschlagen',
   'sql.rows.one': '{n} Zeile',
@@ -452,6 +461,8 @@ export default {
   'sql.rolledBackAtomic': 'Eine Anweisung ist fehlgeschlagen oder die Abfrage wurde abgebrochen: Alle Änderungen wurden zurückgerollt',
   'sql.committed': 'Committet',
   'sql.committedHint': 'Alle Anweisungen waren erfolgreich und wurden gemeinsam committet',
+  'sql.exportSet': 'Ergebnismenge {n} exportieren',
+  'sql.historyStats': '{n}× · Ø {avg} · p95 {p95}',
 
   // ---- ER diagram
   'erd.tables.one': '{n} Tabelle',

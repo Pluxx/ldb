@@ -115,6 +115,16 @@ export default {
   'sidebar.menu.refresh': '刷新',
   'sidebar.menu.dropTable': '删除表',
   'sidebar.menu.dropView': '删除视图',
+  'sidebar.menu.pin': '固定',
+  'sidebar.menu.unpin': '取消固定',
+  'sidebar.pinned': '已固定',
+  'palette.group.recent': '最近',
+  'palette.group.pinned': '已固定',
+  'palette.action.pinTable': '固定 {name}',
+  'palette.action.unpinTable': '取消固定 {name}',
+  'palette.pinnedToast': '已固定 {name}',
+  'palette.unpinnedToast': '已取消固定 {name}',
+  'palette.pinToggle': '固定 / 取消固定',
 
   // ---- command palette
   'palette.open': '搜索或跳转到…',
@@ -404,7 +414,6 @@ export default {
   'sql.resultSetN': '结果集 {n}',
   'sql.resultSetsCount.one': '{n} 个结果集',
   'sql.resultSetsCount.other': '{n} 个结果集',
-  'sql.exportFirstSet': '导出和复制仅适用于第一个结果集',
   'sql.resultError': '错误 {n}',
   'sql.failed': '失败',
   'sql.rows.one': '{n} 行',
@@ -451,6 +460,8 @@ export default {
   'sql.rolledBackAtomic': '有语句失败或查询已被取消：所有更改均已回滚',
   'sql.committed': '已提交',
   'sql.committedHint': '所有语句均已成功并一并提交',
+  'sql.exportSet': '导出结果集 {n}',
+  'sql.historyStats': '{n} 次 · 平均 {avg} · p95 {p95}',
 
   // ---- ER diagram (views/erd.js)
   'erd.tables.one': '{n} 个表',

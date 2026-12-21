@@ -22,7 +22,6 @@ This file lists the roadmap and the known limitations. Contributions are welcome
 - [ ] Optional server-side storage for saved queries, history and preferences
 - [ ] Optional audit log (who changed what and when)
 - [ ] Stop button in the browse view
-- [ ] Export of every result set from the SQL editor (currently the first one)
 
 ## Known limitations
 

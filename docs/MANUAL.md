@@ -471,6 +471,10 @@ about the server.
   (**Insert** and **Operations** are not offered for views). Routines, triggers and events offer
   **Edit**, **DDL**, **Copy name** and **Drop**.
 - Write actions are removed on read-only connections.
+- **Pin** (and **Unpin**) in a table's or view's menu keeps it in a collapsible **Pinned** section at
+  the top of the tree for the database you are in. Pins are stored per server in your browser
+  (names only, up to 50) and survive reconnects. The last 15 tables you opened are remembered the
+  same way and shown in the command palette.
 - Drag the edge of the sidebar to resize it (200 to 520 px); the width is remembered.
 - Below the large-screen breakpoint the sidebar becomes an off-canvas drawer opened with
   **Toggle sidebar**; Esc closes it.
@@ -485,6 +489,11 @@ They are hidden on small screens.
 Press **Ctrl+K** (**Cmd+K** on macOS), or click **Search or jump to…**. Type to filter, then use
 the Up and Down arrows and Enter. Esc closes it. Some actions (for example **Import into…**) open
 a second level that lists databases; Backspace on an empty field goes back.
+
+With an empty field the palette first lists your **Recent** tables (the last 15 opened on this
+server) and then your **Pinned** tables. Pinned and recent tables also rank higher when you type.
+Press **Shift+Enter** on a table to pin or unpin it; **Pin {name}** / **Unpin {name}** does the same
+for the table you are viewing.
 
 The palette offers:
 
@@ -703,7 +712,8 @@ tab in the results (**Result 1**, **Result 2**, …; failures show **Error N**).
 number of rows (or **N rows affected**), the duration, an **Insert ID** where the engine gives
 one, and the SQL. **Truncated** means the row limit was hit; raise **Row limit** or add `LIMIT`.
 Statements that return several result sets (for example procedure calls) show **N result sets**
-as sub-tabs; export and copy then apply to the first set only.
+as separate result sets, each with its own **Export** menu (**Copy as TSV**, **Copy as JSON**,
+**Download JSON**, **Download TSV**) in the set's header, so every set can be exported.
 
 While a query runs the **Run** button turns into **Stop** and a timer is shown. See
 [7.5](#75-stopping-queries).
@@ -760,8 +770,12 @@ Dry run mode. Switch it off with the gear → **Confirm risky statements**.
 
 ### 7.7 History
 
-**History** lists the last 200 runs with database, time, duration and a success or failure mark.
-Click an entry to load it into the editor (in a new tab when the editor is not empty). Use the
+**History** lists the last 200 runs. Each statement appears once (the latest run), with database,
+time, duration, the number of rows returned or affected and a success or failure mark. Statements
+that differ only in whitespace, line breaks or letter case count as the same statement. When a
+statement was run more than once, the entry also shows the run count, the average duration and the
+95th percentile (**p95**) of the successful runs, for example `5× · avg 12 ms · p95 30 ms`. Entries
+saved by older versions have no row count and still work. Click an entry to load it into the editor (in a new tab when the editor is not empty). Use the
 search field to filter and **Clear history** to empty it. History is stored in your browser only.
 
 ### 7.8 Saved queries

@@ -17,6 +17,8 @@ import { toast } from './ui/toast.js';
 import { startRouter, navigate, refresh, href, currentRoute } from './router.js';
 import { mountShell } from './layout/shell.js';
 import { getCaps, getDatabases, getObjects, clearCache } from './data.js';
+import { recentTables, pinnedTables, noteTableOpened, toggleTablePin } from './nav/live.js';
+import { refKey } from './nav/pins.js';
 import { setAuth, logout, changeLocale, isReadOnly } from './session.js';
 
 let shell = null;
@@ -59,6 +61,7 @@ function guard(route) {
 
 async function mount(route) {
   appStore.set({ route });
+  if (route.conn && route.db && route.table && authed()) noteTableOpened(route.conn, { db: route.db, schema: route.schema, name: route.table });
   if (!route.layout || enrollConn()) {
     // No shell (sidebar, overview requests) while 2FA enrollment is enforced.
     if (shell) { shell.destroy(); shell = null; }
@@ -97,6 +100,12 @@ async function paletteItems() {
     );
     if (route.table && route.db) {
       items.push({ id: 'a:exportTable', group: A, icon: 'download', label: t('palette.action.exportTable', { name: route.table }), run: () => navigate(href.export(conn, { db: route.db, schema: route.schema, tables: route.table })) });
+      const cur = { db: route.db, schema: route.schema, name: route.table };
+      const isPin = pinnedTables(conn).some((r) => refKey(r) === refKey(cur));
+      items.push({
+        id: 'a:pinTable', group: A, icon: 'pin', label: t(isPin ? 'palette.action.unpinTable' : 'palette.action.pinTable', { name: route.table }), keywords: 'pin favorite star bookmark',
+        run: () => toast.success(t(toggleTablePin(conn, cur) ? 'palette.pinnedToast' : 'palette.unpinnedToast', { name: route.table })),
+      });
     }
     if (route.db) {
       items.push(
@@ -169,6 +178,23 @@ async function paletteItems() {
     const D = t('palette.group.databases');
     dbs.forEach((d) => items.push({ id: `d:${d.name}`, group: D, icon: 'database', label: d.name, run: () => navigate(href.db(conn, d.name)) }));
     const T = t('palette.group.tables');
+    const pinned = pinnedTables(conn);
+    const recent = recentTables(conn);
+    const pinRank = new Map(pinned.map((r, i) => [refKey(r), i]));
+    const recentRank = new Map(recent.map((r, i) => [refKey(r), i]));
+    const pinToggle = (ref) => () => {
+      const now = toggleTablePin(conn, ref);
+      toast.success(t(now ? 'palette.pinnedToast' : 'palette.unpinnedToast', { name: ref.name }));
+    };
+    const tableItem = (idPrefix, group, ref, extra) => ({
+      id: `${idPrefix}:${ref.db}.${ref.name}`, group, icon: 'table', label: ref.name, hint: ref.db, ...extra,
+      run: () => navigate(href.table(conn, ref.db, ref.schema, ref.name, 'browse')), alt: pinToggle(ref),
+    });
+    const top = [
+      ...recent.map((ref) => tableItem('r', t('palette.group.recent'), ref, { icon: 'clock', emptyOnly: true })),
+      ...pinned.map((ref) => tableItem('p', t('palette.group.pinned'), ref, { icon: 'pin', emptyOnly: true })),
+    ];
+    items.unshift(...top);
     const wanted = [...new Set([route.db, ...dbs.map((d) => d.name)].filter(Boolean))].slice(0, 12);
     const objs = await Promise.all(wanted.map((db) => getObjects(conn, db, db === route.db ? route.schema : undefined).then((o) => [db, o], () => [db, null])));
     for (const [db, o] of objs) {
@@ -178,7 +204,14 @@ async function paletteItems() {
         if (seen.has(tb.name)) continue;
         seen.add(tb.name);
         const schema = db === route.db ? route.schema : undefined;
-        items.push({ id: `t:${db}.${tb.name}`, group: T, icon: tb.type === 'view' ? 'eye' : 'table', label: tb.name, hint: db, run: () => navigate(href.table(conn, db, schema, tb.name, 'browse')) });
+        const ref = { db, schema, name: tb.name };
+        const pr = pinRank.get(refKey(ref));
+        const rr = recentRank.get(refKey(ref));
+        items.push({
+          id: `t:${db}.${tb.name}`, group: T, icon: pr !== undefined ? 'pin' : tb.type === 'view' ? 'eye' : 'table', label: tb.name, hint: db,
+          boost: pr !== undefined ? 40 : rr !== undefined ? 20 - rr : 0,
+          run: () => navigate(href.table(conn, db, schema, tb.name, 'browse')), alt: pinToggle(ref),
+        });
         if (db === route.db) items.push({ id: `s:${db}.${tb.name}`, group: T, icon: 'columns', label: t('structure.paletteStructure', { name: tb.name }), hint: db, keywords: 'structure columns alter', run: () => navigate(href.table(conn, db, schema, tb.name, 'structure')) });
       }
     }

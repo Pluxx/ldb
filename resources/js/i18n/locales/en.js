@@ -122,6 +122,16 @@ export default {
   'sidebar.menu.refresh': 'Refresh',
   'sidebar.menu.dropTable': 'Drop table',
   'sidebar.menu.dropView': 'Drop view',
+  'sidebar.menu.pin': 'Pin',
+  'sidebar.menu.unpin': 'Unpin',
+  'sidebar.pinned': 'Pinned',
+  'palette.group.recent': 'Recent',
+  'palette.group.pinned': 'Pinned',
+  'palette.action.pinTable': 'Pin {name}',
+  'palette.action.unpinTable': 'Unpin {name}',
+  'palette.pinnedToast': 'Pinned {name}',
+  'palette.unpinnedToast': 'Unpinned {name}',
+  'palette.pinToggle': 'pin / unpin',
 
   // ---- command palette
   'palette.open': 'Search or jump to…',
@@ -411,7 +421,6 @@ export default {
   'sql.resultSetN': 'Result set {n}',
   'sql.resultSetsCount.one': '{n} result set',
   'sql.resultSetsCount.other': '{n} result sets',
-  'sql.exportFirstSet': 'Export and copy apply to the first result set only',
   'sql.resultError': 'Error {n}',
   'sql.failed': 'Failed',
   'sql.rows.one': '{n} row',
@@ -458,6 +467,8 @@ export default {
   'sql.rolledBackAtomic': 'A statement failed or the query was cancelled: all changes were rolled back',
   'sql.committed': 'Committed',
   'sql.committedHint': 'All statements succeeded and were committed together',
+  'sql.exportSet': 'Export result set {n}',
+  'sql.historyStats': '{n}× · avg {avg} · p95 {p95}',
 
   // ---- ER diagram (views/erd.js)
   'erd.tables.one': '{n} table',

@@ -15,6 +15,7 @@ import { appStore, bus, storage } from '../store.js';
 import { href, navigate, currentRoute } from '../router.js';
 import { getDatabases, getObjects, getSchemas, getCaps, invalidate } from '../data.js';
 import { isReadOnly, withoutWrites } from '../session.js';
+import { pinnedTables, isTablePinned, toggleTablePin, forgetTable } from '../nav/live.js';
 
 /**
  * Create the sidebar.
@@ -248,6 +249,23 @@ export function createSidebar() {
     return out;
   }
 
+  /** "Pinned" section for the database of the current route (current server only). */
+  function pinnedRowsFor(r) {
+    if (!conn || !r.db || String(r.conn) !== String(conn)) return null;
+    const list = pinnedTables(conn).filter((x) => x.db === r.db && (x.schema || '') === (caps.schemas ? (r.schema || '') : '') && match(x.name));
+    if (!list.length) return null;
+    const open = filter ? true : !expanded.has('pinned|closed');
+    return row({
+      kind: 'group', db: r.db, schema: r.schema, level: 1, key: 'pinned', icon: 'pin', label: t('sidebar.pinned'), count: list.length,
+      expandable: true, open, onToggle: () => toggle('pinned|closed'),
+      children: list.map((x) => row({
+        kind: 'table', db: x.db, schema: x.schema, name: x.name, level: 2, icon: 'table', label: x.name, title: x.name,
+        current: r.db === x.db && (r.schema ?? '') === (x.schema ?? '') && r.table === x.name,
+        href: href.table(conn, x.db, x.schema, x.name, 'browse'),
+      })),
+    });
+  }
+
   function render() {
     const focusedKey = document.activeElement?.closest?.('[data-tree-row]') ? rowId(document.activeElement.closest('[data-tree-row]')) : null;
     tree.replaceChildren();
@@ -262,6 +280,8 @@ export function createSidebar() {
       return;
     }
     const r = route || {};
+    const pinnedRows = pinnedRowsFor(r);
+    if (pinnedRows) tree.appendChild(pinnedRows);
     for (const d of databases) {
       const objKey = caps.schemas ? `s|${d.name}` : `o|${d.name}|`;
       const loaded = nodes.get(objKey);
@@ -381,6 +401,9 @@ export function createSidebar() {
         { label: t('table.tab.ddl'), icon: 'file-code', onSelect: tbl('ddl') },
         ...(kind === 'table' ? [{ label: t('table.tab.ops'), icon: 'wrench', onSelect: tbl('ops') }] : []),
         { label: t('common.copyName'), icon: 'copy', onSelect: copy },
+        isTablePinned(conn, { db, schema, name })
+          ? { label: t('sidebar.menu.unpin'), icon: 'pin-off', onSelect: () => toggleTablePin(conn, { db, schema, name }) }
+          : { label: t('sidebar.menu.pin'), icon: 'pin', onSelect: () => toggleTablePin(conn, { db, schema, name }) },
         { separator: true },
         ...(kind === 'table' ? [{ label: t('db.bulk.empty'), icon: 'eraser', danger: true, write: true, onSelect: () => tableAction('table.empty', db, schema, name) }] : []),
         { label: kind === 'view' ? t('sidebar.menu.dropView') : t('sidebar.menu.dropTable'), icon: 'trash', danger: true, write: true, onSelect: () => tableAction('table.drop', db, schema, name) },
@@ -452,6 +475,7 @@ export function createSidebar() {
     try {
       await api(action, { conn, db, schema, tables: [name] });
       toast.success(drop ? t('db.dropped', { n: 1 }) : t('db.emptied', { n: 1 }));
+      if (drop) forgetTable(conn, { db, schema, name });
       nodes.delete(`o|${db}|${schema ?? ''}`);
       invalidate(conn, db);
       const cur = currentRoute();
@@ -459,6 +483,7 @@ export function createSidebar() {
     } catch (e) { toastError(e); }
   }
 
+  offs.push(bus.on('pins:changed', (p) => { if (p && String(p.conn) === String(conn)) render(); }));
   offs.push(bus.on('data:changed', (p) => {
     if (!p || String(p.conn) !== String(conn)) return;
     if (p.db === undefined) { nodes.clear(); loadDatabases(true); return; }

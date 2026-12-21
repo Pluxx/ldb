@@ -120,6 +120,16 @@ export default {
   'sidebar.menu.refresh': 'Actualizar',
   'sidebar.menu.dropTable': 'Eliminar tabla',
   'sidebar.menu.dropView': 'Eliminar vista',
+  'sidebar.menu.pin': 'Fijar',
+  'sidebar.menu.unpin': 'Desfijar',
+  'sidebar.pinned': 'Fijadas',
+  'palette.group.recent': 'Recientes',
+  'palette.group.pinned': 'Fijadas',
+  'palette.action.pinTable': 'Fijar {name}',
+  'palette.action.unpinTable': 'Desfijar {name}',
+  'palette.pinnedToast': '{name} fijada',
+  'palette.unpinnedToast': '{name} desfijada',
+  'palette.pinToggle': 'fijar / desfijar',
 
   // ---- command palette
   'palette.open': 'Buscar o ir a…',
@@ -423,7 +433,6 @@ export default {
   'sql.resultSetsCount.one': '{n} conjunto de resultados',
   'sql.resultSetsCount.other': '{n} conjuntos de resultados',
   'sql.resultSetsCount.many': '{n} conjuntos de resultados',
-  'sql.exportFirstSet': 'Exportar y copiar solo se aplican al primer conjunto de resultados',
   'sql.resultError': 'Error {n}',
   'sql.failed': 'Error',
   'sql.rows.one': '{n} fila',
@@ -472,6 +481,8 @@ export default {
   'sql.rolledBackAtomic': 'Una sentencia falló o se canceló la consulta: se revirtieron todos los cambios',
   'sql.committed': 'Confirmado',
   'sql.committedHint': 'Todas las sentencias tuvieron éxito y se confirmaron juntas',
+  'sql.exportSet': 'Exportar el conjunto de resultados {n}',
+  'sql.historyStats': '{n}× · prom. {avg} · p95 {p95}',
 
   // ---- ER diagram (views/erd.js)
   'erd.tables.one': '{n} tabla',
