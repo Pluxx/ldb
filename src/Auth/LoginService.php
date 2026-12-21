@@ -73,7 +73,8 @@ final class LoginService
      * yet — the verified parameters are kept as an encrypted, short-lived pending login and
      * ['twofa_required' => true] is returned; verifySecondFactor() completes it. SSO logins
      * (VIA_SSO) of 2FA-enabled identities are refused unless `sso_bypass_2fa` is set; direct
-     * logins (VIA_DIRECT) get the normal code step unless `direct_login_bypass_2fa` is set.
+     * logins (VIA_DIRECT) always get the normal code step (and the twofa_required setup), because
+     * nothing proves that a direct login comes from the panel.
      * @param array<string,mixed> $input auth.login parameters
      * @param bool|null $allowArbitrary override for free host entry (null = login-page policy)
      * @param string $via login channel (VIA_* constant)
@@ -120,13 +121,12 @@ final class LoginService
     }
 
     /**
-     * No second factor: `sso_bypass_2fa` (the token proves the panel vouches for the user) or
-     * `direct_login_bypass_2fa` (nothing proves the panel sent it: the password alone is enough).
+     * No second factor: only SSO with `sso_bypass_2fa` (the token, created with the shared secret,
+     * proves that the panel vouches for the user). Direct logins never skip it.
      */
     private function bypassesTwoFactor(string $via): bool
     {
-        return ($via === self::VIA_SSO && $this->config->bool('sso_bypass_2fa'))
-            || ($via === self::VIA_DIRECT && $this->config->bool('direct_login_bypass_2fa'));
+        return $via === self::VIA_SSO && $this->config->bool('sso_bypass_2fa');
     }
 
     /**

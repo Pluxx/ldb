@@ -154,7 +154,6 @@ In `config/config.php`:
 'direct_login' => true,
 'direct_login_origins' => ['https://panel.example.com'], // required: the origin(s) of the panel pages
 'direct_login_allowed_presets' => ['mariadb'],           // [] = all presets (and free hosts/SQLite as on the login form)
-'direct_login_bypass_2fa' => false,                      // true = no 2FA code step; weakens 2FA, see Rules below
 ```
 
 The same from the environment (handy with Docker; lists are comma-separated):
@@ -228,12 +227,11 @@ Every field must be a single value of at most 4096 bytes. Other fields are ignor
   also refuses free hosts and SQLite files.
 - **Two-factor authentication:** when the login has 2FA enabled, LDB keeps the verified login
   as a pending sign-in and opens the normal code step (`index.php#/login`). After the code, the
-  user lands on the server overview. With `direct_login_bypass_2fa` the code step is skipped
-  (and so is the `twofa_required` setup). Please note that this is not limited to your panel: the
-  `Origin` check only stops other websites in the browser, and a script can send any `Origin`. With
-  the option on, anyone who knows a database password can skip the second factor by posting to
-  `signon.php` directly. Leave it off where 2FA matters; SSO tokens with `sso_bypass_2fa` do not
-  have this gap, because only the panel can create a token.
+  user lands on the server overview. A login that must still set up 2FA (`twofa_required`) is
+  sent to the setup first. This always happens: the `Origin` check only stops other websites in the
+  browser, and a script can send any `Origin`, so skipping the code for direct logins would let
+  anyone who knows a password skip it. If your panel should vouch for its users instead, please use
+  SSO tokens with `sso_bypass_2fa` (only the panel can create a token).
 - **Rate limit:** failures after the origin check (bad fields, wrong password, unknown preset …)
   count per client IP (per /64 for IPv6) with `login_max_attempts` per `login_window`, in the
   same counter as the login form (no extra guesses for an attacker). Requests refused earlier (method, content type,
@@ -276,7 +274,7 @@ connections), regenerates the session ID and answers `303` to `index.php#…`.
 | Replay | one-time, expires in seconds | a captured form can be posted again as long as the password is valid |
 | Who can start a login | holders of the secret (any credentials, every allowed server) | anyone who knows the DB password (in a browser only from a page of an allowed origin; scripts can send any `Origin`) |
 | Origin restriction | none needed (the secret authenticates the panel) | `direct_login_origins` (login-CSRF protection) |
-| 2FA-enabled logins | refused unless `sso_bypass_2fa` | normal code step unless `direct_login_bypass_2fa` (then skipped for anyone who knows the password) |
+| 2FA-enabled logins | refused unless `sso_bypass_2fa` | normal code step, always |
 | GET links | possible (not recommended) | never |
 
 Prefer **SSO tokens** when the panel should not show database passwords to the browser, for example when the

@@ -167,7 +167,8 @@ return [
     // Direct login for control panels (see docs/sso.md "Direct login" and SECURITY.md): a page of
     // your panel posts the plain DB user and password as a form to signon.php, and the user lands
     // in LDB without the login form. Needs no shared secret, but only works when the form is
-    // posted by a page of one of the panel origins below. Off by default.
+    // posted by a page of one of the panel origins below. Logins with 2FA always get the code
+    // step (use SSO tokens with sso_bypass_2fa to skip it). Off by default.
     'direct_login' => false,
     // Panel origins (scheme://host[:port], no path) allowed to post it, e.g. ['https://panel.example.com'].
     // Required: with an empty list direct login stays off.
@@ -175,10 +176,6 @@ return [
     // Preset ids direct login may use; [] = all presets (plus free hosts and SQLite files exactly
     // as the login form allows them). A non-empty list allows only those presets.
     'direct_login_allowed_presets' => [],
-    // Skip the 2FA code step (and twofa_required setup) for direct logins. Weakens 2FA: a script can
-    // post a direct login with any Origin, so the password alone is then enough (SECURITY.md).
-    // Otherwise a login with 2FA enabled is asked for its code as usual.
-    'direct_login_bypass_2fa' => false,
     // Origins that may show LDB in an iframe, e.g. ['https://panel.example.com']. [] = none
     // (X-Frame-Options: DENY). Cross-site iframes still do not work: see docs/sso.md.
     'frame_ancestors' => [],

@@ -280,7 +280,7 @@ final class DirectLoginTest extends TestCase
         $config = new Config();
         $this->assertFalse(DirectLogin::enabled($config));
         $this->assertSame([[], []], DirectLogin::origins($config));
-        $this->assertFalse($config->bool('direct_login_bypass_2fa'));
+        $this->assertArrayNotHasKey('direct_login_bypass_2fa', Config::defaults());
         $this->assertSame([], $config->get('direct_login_allowed_presets'));
         $this->assertSame([], $config->get('frame_ancestors'));
 
@@ -302,13 +302,11 @@ final class DirectLoginTest extends TestCase
             'LDB_DIRECT_LOGIN' => '1',
             'LDB_DIRECT_LOGIN_ORIGINS' => 'https://panel.example.com, http://panel2.example.com:8080',
             'LDB_DIRECT_LOGIN_ALLOWED_PRESETS' => 'mariadb',
-            'LDB_DIRECT_LOGIN_BYPASS_2FA' => 'no',
             'LDB_FRAME_ANCESTORS' => 'https://panel.example.com',
         ], false);
         $this->assertTrue(DirectLogin::enabled($c));
         $this->assertSame([[self::PANEL, 'http://panel2.example.com:8080'], []], DirectLogin::origins($c));
         $this->assertSame(['mariadb'], $c->get('direct_login_allowed_presets'));
-        $this->assertFalse($c->bool('direct_login_bypass_2fa'));
         $this->assertSame(self::PANEL, Origin::frameAncestors($c));
         $this->assertSame([], $c->warnings());
 
