@@ -83,8 +83,9 @@ export function mountShell(root) {
     icon('lock'), h('span', { class: 'hidden sm:inline' }, t('readonly.badge')));
   // Environment tag of the preset (config 'env'): coloured badge + stripe on <html data-env>.
   const envBadge = h('span', { class: 'badge', hidden: true });
-  const connBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm min-w-0 gap-1.5 text-fg', 'aria-label': t('topbar.connection') },
-    icon('server', 'text-muted'), connLabel, envBadge, roBadge, icon('chevron-down', 'size-3.5 text-muted'));
+  // Accessible name = purpose + the visible label (WCAG 2.5.3 label in name), so no aria-label.
+  const connBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm min-w-0 gap-1.5 text-fg' },
+    h('span', { class: 'sr-only' }, t('topbar.connection')), icon('server', 'text-muted'), connLabel, envBadge, roBadge, icon('chevron-down', 'size-3.5 text-muted'));
   bindMenu(connBtn, () => {
     const { auth, route } = appStore.get();
     const items = [{ header: t('topbar.connections') }];
@@ -109,11 +110,12 @@ export function mountShell(root) {
   const paletteBtn = h('button', {
     type: 'button',
     class: 'flex h-9 min-w-0 items-center gap-2 rounded-lg border border-border bg-surface-2/60 px-2.5 text-[13px] text-muted hover:border-border-strong hover:text-fg max-md:w-9 max-md:justify-center max-md:px-0 md:w-64',
-    'aria-label': t('palette.open'),
     'aria-keyshortcuts': isMac() ? 'Meta+K' : 'Control+K',
     onClick: () => openPalette(),
-  }, icon('search'), h('span', { class: 'hidden flex-1 truncate text-start md:inline' }, t('palette.trigger')),
-  h('span', { class: 'hidden items-center gap-0.5 md:flex' }, h('kbd', { class: 'kbd' }, mod), h('kbd', { class: 'kbd' }, 'K')));
+  // name = the visible text (WCAG 2.5.3), kept for screen readers on narrow screens where only the icon shows
+  }, icon('search'), h('span', { class: 'flex-1 truncate text-start max-md:sr-only' }, t('palette.open')),
+  // the shortcut hint is announced through aria-keyshortcuts, not as part of the name
+  h('span', { class: 'hidden items-center gap-0.5 md:flex', 'aria-hidden': 'true' }, h('kbd', { class: 'kbd' }, mod), h('kbd', { class: 'kbd' }, 'K')));
 
   const themeBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-icon', 'aria-label': t('theme.label'), title: t('theme.label') });
   const renderThemeBtn = () => themeBtn.replaceChildren(icon(themeIcon(appStore.get().theme)));
@@ -142,8 +144,8 @@ export function mountShell(root) {
   });
   renderWidthBtn();
 
-  const langBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm h-9 gap-1.5 max-sm:w-9 max-sm:px-0', 'aria-label': t('lang.label'), title: t('lang.label') },
-    icon('languages'), h('span', { class: 'hidden text-xs uppercase sm:inline' }, locale()));
+  const langBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm h-9 gap-1.5 max-sm:w-9 max-sm:px-0', title: t('lang.label') },
+    icon('languages'), h('span', { class: 'sr-only' }, t('lang.label')), h('span', { class: 'hidden text-xs uppercase sm:inline' }, locale()));
   bindMenu(langBtn, () => LOCALES.map((l) => ({
     label: l.name, lang: l.code, checked: l.code === locale(), onSelect: () => changeLocale(l.code),
   })), { align: 'end', label: t('lang.label') });

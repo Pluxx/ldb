@@ -73,7 +73,7 @@ export default {
       bulkBar.hidden = n === 0;
       if (!n) return;
       const names = [...selected];
-      bulkBar.replaceChildren(
+      setChildren(bulkBar, // skips the null entries (read-only, no maintenance)
         h('span', { class: 'me-auto font-medium' }, plural('db.bulk.selected', n)),
         h('button', { type: 'button', class: 'btn btn-sm', onClick: () => navigate(href.export(conn, { db, schema, tables: names.join(',') })) }, icon('download'), t('db.bulk.export')),
         caps.maintenance !== false && !ro ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => maintenance(names, 'optimize') }, icon('sparkles'), t('db.bulk.optimize')) : null,

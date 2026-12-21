@@ -295,7 +295,7 @@ export default {
     }
 
     // ----- corner controls (language / theme)
-    const langBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm gap-1.5', 'aria-label': t('lang.label') }, icon('languages'), LOCALES.find((l) => l.code === locale())?.name);
+    const langBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm gap-1.5', title: t('lang.label') }, icon('languages'), h('span', { class: 'sr-only' }, t('lang.label')), LOCALES.find((l) => l.code === locale())?.name);
     bindMenu(langBtn, () => LOCALES.map((l) => ({ label: l.name, lang: l.code, checked: l.code === locale(), onSelect: () => changeLocale(l.code) })), { align: 'end' });
     const themeBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('theme.label') }, icon(themeIcon(appStore.get().theme)));
     bindMenu(themeBtn, () => ['light', 'dark', 'system'].map((p) => ({ label: t(`theme.${p}`), icon: themeIcon(p), checked: appStore.get().theme === p, onSelect: () => { setTheme(p); themeBtn.replaceChildren(icon(themeIcon(p))); } })), { align: 'end' });

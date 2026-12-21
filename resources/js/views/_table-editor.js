@@ -373,7 +373,9 @@ export function createTypePicker(o) {
     if (!open) show();
     render();
     place();
-    setActive(items.length ? 0 : -1);
+    // an exact match lists every type: keep the typed one active, so Enter does not pick the first type
+    const exact = items.findIndex((x) => x.ty.toLowerCase() === input.value.trim().toLowerCase());
+    setActive(exact >= 0 ? exact : (items.length ? 0 : -1));
     commit();
   });
   input.addEventListener('click', () => (open ? hide() : show()));

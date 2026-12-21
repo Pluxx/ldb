@@ -235,7 +235,7 @@ export default {
     const sqlMeta = h('span', { class: 'shrink-0 text-xs text-muted tabular-nums' });
     const sqlBar = h('div', { class: 'flex items-center gap-2 border-b border-border bg-surface-2/40 px-3 py-1.5', hidden: true },
       icon('terminal', 'size-3.5 text-muted'), sqlCode, sqlMeta,
-      h('button', { type: 'button', class: 'btn btn-ghost btn-sm shrink-0', onClick: () => openInEditor() }, icon('external-link'), h('span', { class: 'hidden sm:inline' }, t('browse.openInEditor'))));
+      h('button', { type: 'button', class: 'btn btn-ghost btn-sm shrink-0', 'aria-label': t('browse.openInEditor'), title: t('browse.openInEditor'), onClick: () => openInEditor() }, icon('external-link'), h('span', { class: 'hidden sm:inline' }, t('browse.openInEditor'))));
 
     // ----- grid
     const grid = createDataGrid({

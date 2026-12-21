@@ -4,7 +4,7 @@
  * change is staged in a pending AlterSpec; "Review & apply" previews it through
  * table.alter {preview:true}, shows the generated SQL and executes it on confirm.
  */
-import { h, cls, isMobile, copyText } from '../ui/dom.js';
+import { h, cls, isMobile, copyText, setChildren } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { confirmDialog, viewerDialog } from '../ui/modal.js';
 import { bindMenu } from '../ui/menu.js';
@@ -400,7 +400,7 @@ export default {
       if (!list.length) { bar.replaceChildren(); return; }
       const toggle = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-expanded': String(listOpen), 'aria-controls': 'st-pending-list', onClick: () => { listOpen = !listOpen; drawBar(); } },
         icon(listOpen ? 'chevron-down' : 'chevron-up'), h('span', { class: 'font-medium text-fg' }, plural('structure.pending.count', list.length)));
-      bar.replaceChildren(
+      setChildren(bar, // skips the null list while collapsed
         listOpen ? h('ul', { id: 'st-pending-list', class: 'mb-2 max-h-40 space-y-0.5 overflow-auto text-[12.5px]' }, list.map(([ic, text]) => h('li', { class: 'flex items-center gap-2', dir: 'auto' }, icon(ic, 'size-3.5 text-muted'), text))) : null,
         h('div', { class: 'flex flex-wrap items-center gap-2' },
           toggle,
