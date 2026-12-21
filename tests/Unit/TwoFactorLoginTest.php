@@ -307,7 +307,7 @@ final class TwoFactorLoginTest extends TestCase
         $input = ['driver' => 'sqlite', 'file' => $this->db];
         $service = new LoginService($config, $session, new DriverFactory($config));
         try {
-            $service->login($input, 'sso|test', true, true);
+            $service->login($input, 'sso|test', true, LoginService::VIA_SSO);
             $this->fail('SSO login of a 2FA-enabled identity accepted');
         } catch (ApiException $e) {
             $this->assertSame('twofa_required', $e->getErrorCode());
@@ -315,7 +315,7 @@ final class TwoFactorLoginTest extends TestCase
         $this->assertSame([], $session->connectionIds());
 
         $bypass = $this->config(['sso_bypass_2fa' => true]);
-        $result = (new LoginService($bypass, $session, new DriverFactory($bypass)))->login($input, 'sso|test', true, true);
+        $result = (new LoginService($bypass, $session, new DriverFactory($bypass)))->login($input, 'sso|test', true, LoginService::VIA_SSO);
         $this->assertArrayHasKey('conn', $result);
         $this->assertArrayNotHasKey('twofa_required', $result);
 

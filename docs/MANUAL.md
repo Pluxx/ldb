@@ -159,7 +159,7 @@ still the safer setup.
 A complete example is in `docs/nginx.conf.example`. The points that matter:
 
 - `root` is the `public/` directory.
-- Only `index.php`, `api.php` and `sso.php` are executed; every other `*.php` request returns 404.
+- Only `index.php`, `api.php`, `sso.php` and `signon.php` are executed; every other `*.php` request returns 404.
 - `client_max_body_size` should match `upload_max` (and PHP's `upload_max_filesize` and
   `post_max_size`).
 - For `api.php`, set `fastcgi_buffering off` so exports stream, and a long `fastcgi_read_timeout`
@@ -335,6 +335,11 @@ is missing, defaults are used.
 | `sso_allowed_presets` | `[]` | Preset ids SSO may target (`[]` = all presets). |
 | `sso_allow_arbitrary_server` | `false` | Allow SSO tokens that name a driver/host/port instead of a preset (never together with `only_presets`). |
 | `sso_nonce_dir` | `null` | Private directory for used SSO token nonces (replay protection). Default: a private directory in the system temp directory. |
+| `direct_login` | `false` | Let control panels log users in by posting the plain database credentials to `signon.php`. Also needs `direct_login_origins`. See [12.4](#124-direct-login-from-control-panels). |
+| `direct_login_origins` | `[]` | Origins of the panel pages that may post a direct login, for example `['https://panel.example.com']`. Required; empty keeps direct login off. |
+| `direct_login_allowed_presets` | `[]` | Preset ids direct login may use (`[]` = all presets, plus free hosts and SQLite files as the login form allows them). |
+| `direct_login_bypass_2fa` | `false` | Skip the two-factor code step (and the `twofa_required` setup) for direct logins. |
+| `frame_ancestors` | `[]` | Origins that may show LDB in an iframe (`Content-Security-Policy: frame-ancestors`). `[]` = none. Only works for panels on the same site; see [12.4](#124-direct-login-from-control-panels). |
 | `secret_key` | `''` | Key (at least 32 bytes) for the encrypted two-factor records. Empty means two-factor authentication is unavailable. |
 | `data_dir` | `null` | Persistent private directory for two-factor records (stored in `<data_dir>/twofa`). Two-factor authentication needs an explicit value. |
 | `twofa_required` | `false` | `true` (every login) or a list of preset ids: logins must set up two-factor authentication before they can use anything. |
@@ -421,7 +426,7 @@ Out of the box LDB is restrictive:
 - Cookies are `HttpOnly` and `SameSite=Strict`; the `Secure` flag is set automatically over HTTPS.
 - Login attempts are rate limited per client IP.
 
-See [12.5](#125-production-checklist) for a checklist.
+See [12.6](#126-production-checklist) for a checklist.
 
 ---
 
@@ -1462,15 +1467,77 @@ error log (token expired, replay, preset not allowed, unusable nonce directory, 
 
 The token format, claims and code samples for PHP and Python are in [sso.md](sso.md).
 
-### 12.4 Rate limiting
+### 12.4 Direct login from control panels
+
+Direct login lets a hosting or control panel open LDB for its users without the login form and
+without a shared secret: a page of the panel posts the plain database user and password as an
+HTML form to `signon.php`. It is off by default.
+
+**Setup**
+
+```php
+'direct_login' => true,
+'direct_login_origins' => ['https://panel.example.com'], // the origin of the panel pages (required)
+'direct_login_allowed_presets' => ['mariadb'],           // [] = all presets
+```
+
+Or from the environment (for example with Docker):
+`LDB_DIRECT_LOGIN=1 LDB_DIRECT_LOGIN_ORIGINS=https://panel.example.com LDB_DIRECT_LOGIN_ALLOWED_PRESETS=mariadb`.
+`php bin/setup --check` warns about origins that are not valid (for example with a path) and
+about `direct_login` without any valid origin.
+
+On nginx, add the `location = /signon.php` block from `docs/nginx.conf.example`.
+
+**The form** (on a page of `https://panel.example.com`):
+
+```html
+<form method="post" action="https://ldb.example.com/signon.php" target="_blank">
+  <input type="hidden" name="preset" value="mariadb">
+  <input type="hidden" name="user" value="shop_42">
+  <input type="hidden" name="password" value="…">
+  <input type="hidden" name="database" value="shop_42">
+  <button>Open database tool</button>
+</form>
+```
+
+Optional fields: `schema`, `read_only` (`1`), `label` and `redirect` (an app route such as
+`#/c/{conn}/sql`). Instead of `preset`, a form may send `driver`, `host` and `port`, but only if
+the login form allows free hosts and `direct_login_allowed_presets` is empty.
+
+**What LDB checks.** Only `POST` with the normal form encoding, without a query string. The
+browser's `Origin` header (or, without it, the `Referer`) must be one of `direct_login_origins`.
+This stops other websites from logging your users into an account of their choice (login CSRF),
+so the form must be posted by a page of the panel itself. The panel page must not use the
+referrer policy `no-referrer` or `same-origin`, because the browser then sends `Origin: null`.
+After that, the login goes through exactly the same checks as the login form: presets,
+`only_presets`, free hosts, the SQLite password and `sqlite_paths`, and forced read-only (a form
+can add read-only, never remove it). Logins with two-factor authentication enabled get the normal
+code step, unless `direct_login_bypass_2fa` is set. Failures show a generic page, the reason
+goes to the PHP error log (never the password), and they are rate-limited per IP.
+
+**Sessions.** On success LDB adds the connection to the browser's session, regenerates the
+session ID and opens the app. A panel on another site starts a new LDB session, because the
+`SameSite=Strict` cookies are not sent with a cross-site POST; a panel on the same site (for
+example `panel.example.com` and `db.example.com`) adds the connection to the existing session.
+
+**Iframes.** LDB cannot be framed by default. `'frame_ancestors' => ['https://panel.example.com']`
+allows these origins to show LDB in an iframe. This works only when the panel and LDB are on the
+same site: in a cross-site iframe, browsers do not store or send LDB's `SameSite=Strict` cookies,
+so no session survives. For a panel on another site, please open LDB in a new tab.
+
+When to prefer SSO tokens, the full field list and troubleshooting are in
+[sso.md](sso.md#direct-login-plain-credentials). Please read the direct-login section in
+[SECURITY.md](../SECURITY.md) first.
+
+### 12.5 Rate limiting
 
 Failed logins are counted per client IP (per /64 for IPv6): `login_max_attempts` (default 5) per
 `login_window` seconds (default 300). The counters live in `rate_limit_dir`, which must be private
 (mode 0700, owned by the PHP user); otherwise the limiter is disabled and a message is logged.
-Wrong two-factor codes count toward the same limit, and failed SSO attempts have a separate
-counter with the same limits. LDB uses only the connection's `REMOTE_ADDR` and ignores proxy headers such as `X-Forwarded-For`, because clients can forge them. Behind a reverse proxy all users therefore share the proxy's address, and the limit applies to them together, unless the web server rewrites `REMOTE_ADDR` (for example `mod_remoteip` or nginx `realip`).
+Wrong two-factor codes count toward the same limit, and failed SSO attempts and failed direct
+logins each have a separate counter with the same limits. LDB uses only the connection's `REMOTE_ADDR` and ignores proxy headers such as `X-Forwarded-For`, because clients can forge them. Behind a reverse proxy all users therefore share the proxy's address, and the limit applies to them together, unless the web server rewrites `REMOTE_ADDR` (for example `mod_remoteip` or nginx `realip`).
 
-### 12.5 Production checklist
+### 12.6 Production checklist
 
 1. Document root is `public/`.
 2. HTTPS only. Behind a TLS proxy, pass `HTTPS=on` to PHP or set `'cookie_secure' => true`.

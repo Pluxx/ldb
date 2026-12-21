@@ -170,6 +170,12 @@ final class Request
         return $this->params;
     }
 
+    /** @return array<string,mixed> query-string parameters only */
+    public function queryParams(): array
+    {
+        return $this->query;
+    }
+
     public function header(string $name): ?string
     {
         return $this->headers[strtolower($name)] ?? null;

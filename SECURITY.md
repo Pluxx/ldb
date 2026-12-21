@@ -16,11 +16,11 @@ Please report security problems privately, either by e-mail to dev@phongluutran.
 
 | Attacker | What protects the installation |
 |---|---|
-| Anonymous visitor | Every API action except `auth.status`/`auth.login` requires a session holding a working DB login. `sso.php` (off by default) only accepts tokens encrypted with `sso_secret`. Login is rate-limited per IP (per /64 for IPv6). Please note that the client IP is currently taken from `REMOTE_ADDR` only (see "Behind a reverse proxy" below). Only preset servers can be used unless `allow_arbitrary_server` is enabled (default off), so LDB cannot be used to scan the internal network. Connection values are quoted or rejected before they go into the PDO DSN, so a database name like `x host=10.0.0.1` cannot change which server is used. SQLite requires `sqlite_password_hash`. |
+| Anonymous visitor | Every API action except `auth.status`/`auth.login` requires a session holding a working DB login. `sso.php` (off by default) only accepts tokens encrypted with `sso_secret`. `signon.php` (direct login, off by default) only accepts form posts from the panel origins in `direct_login_origins`, and the credentials still have to be correct. Login is rate-limited per IP (per /64 for IPv6). Please note that the client IP is currently taken from `REMOTE_ADDR` only (see "Behind a reverse proxy" below). Only preset servers can be used unless `allow_arbitrary_server` is enabled (default off), so LDB cannot be used to scan the internal network. Connection values are quoted or rejected before they go into the PDO DSN, so a database name like `x host=10.0.0.1` cannot change which server is used. SQLite requires `sqlite_password_hash`. |
 | Low-privilege DB user | Can only do what their DB account allows. The application adds nothing beyond that, except for SQLite: there `ATTACH DATABASE` and `VACUUM INTO` are blocked because they could read or write files outside `sqlite_paths` (for example a `.php` file in the web root). `load_extension()` is disabled by PHP. MySQL `LOAD DATA LOCAL INFILE` is disabled, so a hostile server cannot read files from the web server. |
 | Hostile data in the database (names, cells, comments, routine bodies, error messages) | The UI builds the DOM only through text nodes and attributes. It does not use `innerHTML`, `eval` or inline handlers, and the CSP blocks inline scripts. Identifiers are always quoted with the driver's `quoteIdentifier()`; values are bound. CSV exports neutralise formula cells (`excel_safe`, default on). |
 | Malicious import file | Uploads must be real `is_uploaded_file()` uploads within `upload_max`, and are stored under a random temp name that is deleted afterwards. Archives (gz/bz2/zip) are decompressed as a stream into the database and never extracted to disk (no zip-slip). Statements run with the user's own DB privileges. |
-| Other websites (CSRF, clickjacking) | Cookies are `HttpOnly; SameSite=Strict` (and `Secure` over HTTPS or with `cookie_secure`). Every POST needs the `X-CSRF-Token` header. The export form uses a `csrf` field instead. POSTs marked by the browser as `Sec-Fetch-Site: cross-site` or `same-site` are rejected. Login only accepts `application/json`, which blocks login-CSRF. `frame-ancestors 'none'` and `X-Frame-Options: DENY` are sent, except on export downloads, which use `'self'`/`SAMEORIGIN` so the UI's hidden frame can read errors. Also sent: `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy: same-origin`. |
+| Other websites (CSRF, clickjacking) | Cookies are `HttpOnly; SameSite=Strict` (and `Secure` over HTTPS or with `cookie_secure`). Every POST needs the `X-CSRF-Token` header. The export form uses a `csrf` field instead. POSTs marked by the browser as `Sec-Fetch-Site: cross-site` or `same-site` are rejected. Login only accepts `application/json`, which blocks login-CSRF. Direct login (`signon.php`) accepts form posts only with an `Origin` (or `Referer`) from `direct_login_origins`. `frame-ancestors 'none'` and `X-Frame-Options: DENY` are sent, except on export downloads, which use `'self'`/`SAMEORIGIN` so the UI's hidden frame can read errors. `frame_ancestors` (default empty) replaces this with `frame-ancestors <listed origins>`. Also sent: `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy: same-origin`. |
 | Stolen session file / shared hosting | DB passwords in the session are encrypted with AES-256-GCM. The key lives only in a separate `ldb_k` cookie and is rotated on logout. The session ID is regenerated on login and logout (`use_strict_mode`). There is an idle timeout (`session_idle_timeout`). The rate-limiter directory must be private (0700, owned by the PHP user), or the limiter is disabled and a message is logged. |
 | Attacker who knows a DB password | Optional two-factor authentication per login (TOTP app + single-use recovery codes, `twofa_required` to enforce it): the password alone no longer opens LDB. Code attempts are limited per IP, per login and per pending login. See *Two-factor authentication*. |
 
@@ -84,6 +84,11 @@ rate-limit bucket, and that `X-Forwarded-For` is deliberately ignored, because i
 | `twofa_required` | `false` | `true` or a list of preset ids: logins must set up 2FA before anything else |
 | `twofa_max_failures` / `twofa_window` | `10` / `900` | Wrong second-factor codes per login (identity) per window |
 | `sso_bypass_2fa` | `false` | SSO links may log in to logins that have 2FA enabled |
+| `direct_login` | `false` | Direct login: panels post plain credentials to `signon.php`, see below |
+| `direct_login_origins` | `[]` | Panel origins allowed to post a direct login (required; empty = off) |
+| `direct_login_allowed_presets` | `[]` | Presets direct login may use (`[]` = all, plus free hosts/SQLite as on the login form) |
+| `direct_login_bypass_2fa` | `false` | Direct logins skip the 2FA code step |
+| `frame_ancestors` | `[]` | Origins that may frame LDB (`[]` = none: `frame-ancestors 'none'`, `X-Frame-Options: DENY`) |
 
 ## Single sign-on links
 
@@ -118,6 +123,58 @@ rate-limit bucket, and that `X-Forwarded-For` is deliberately ignored, because i
 - As with any link-based SSO, a user who forwards a fresh link gives the recipient that
   connection. A cross-site link starts a new browser session (the `SameSite=Strict` cookies
   are not sent), so it does not merge into a session the recipient already has.
+
+## Direct login (plain credentials)
+
+`public/signon.php` logs a browser in from a form that a page of a control panel posts with the
+plain database user and password (setup and examples: [docs/sso.md](docs/sso.md#direct-login-plain-credentials)).
+It is off unless `direct_login` is `true` **and** `direct_login_origins` lists at least one valid origin.
+
+- **No new secret, no new power.** Direct login does not let anyone in who could not use the
+  login form: the credentials must be correct, and the login goes through the same code
+  (`Auth\LoginService` → `DriverFactory::resolveLogin()`) with the same checks (presets,
+  `only_presets`, free hosts only with `allow_arbitrary_server`, host validation, the SQLite
+  password and `sqlite_paths`, forced read-only; a form can add read-only but never remove it).
+  `direct_login_allowed_presets` narrows the presets and then also refuses free hosts and SQLite files.
+- **Login CSRF.** Without a check, any website could post its own credentials and log a visitor
+  into a database of the attacker's choice. The visitor might then type data into it. LDB therefore requires an `Origin`
+  header that exactly matches one of `direct_login_origins` (scheme, host and port; no wildcards).
+  The `Referer` is used only when a browser sends no `Origin` at all, and `Origin: null` never matches. A wrong
+  `Origin` is not rescued by a matching `Referer`. Browsers do not let pages forge these headers.
+  Scripts outside a browser can, but they still need the password, exactly as with the login form.
+  **Every page of an allowed origin can start a direct login**, so only list origins that you control
+  completely (not a shared host with user content).
+- **Only POST, only form encoding, no query string.** GET is refused, so credentials are never
+  accepted from a URL (browser history, access logs, `Referer`). A request with `password` or
+  `user` in its URL is refused and logged by field name only, so that you can change that password.
+- **Brute force:** failures after the origin check count per IP (per /64 for IPv6) with
+  `login_max_attempts`/`login_window`, in a counter separate from the login form and SSO. An attacker
+  therefore gets that many guesses per window on each endpoint. Please keep `direct_login` off if you do not use it.
+  Requests refused before the origin check passes (method, content type, query string, origin) are not counted, so that a website cannot use its visitors' browsers to lock them out.
+- **Two-factor authentication** is not skipped: a login with 2FA enabled gets the normal code step
+  (pending login in the session, `auth.verify2fa`). `direct_login_bypass_2fa` skips the code step and the
+  `twofa_required` setup. Please enable it only when the panel authenticates its users strongly itself, because the
+  password alone then opens LDB from the panel.
+- **The password is visible to the browser.** It is in the panel's page and in the POST body
+  (protected by HTTPS). A captured request can be replayed for as long as the password is valid.
+  There is no expiry or nonce, unlike SSO tokens. Please prefer SSO tokens when users should not see their DB password.
+- **Logging:** failures show one generic page; the reason goes to the PHP error log with the
+  client address. The password is never logged. Only the origin of a `Referer` is logged, never its path.
+- **Sessions:** the session ID is regenerated on login. Cross-site panels start a new LDB session
+  (the `SameSite=Strict` cookies are not sent with the cross-site POST), which replaces an LDB session the browser already had.
+  Panels on the same site add the connection to the existing session.
+
+### Embedding in an iframe (`frame_ancestors`)
+
+By default LDB sends `frame-ancestors 'none'` and `X-Frame-Options: DENY`, so no page can frame it
+(clickjacking). `frame_ancestors` lists origins that may frame it; LDB then sends
+`frame-ancestors <origins>` and no `X-Frame-Options`, which cannot list origins. Invalid entries
+(paths, wildcards, quotes, `*`) are ignored. Those pages can then overlay or restyle the frame, so
+please only list panels that you trust like LDB itself. The session cookies stay `SameSite=Strict`, so a
+framed LDB only keeps its session when the panel is on the same site as LDB. In a cross-site
+iframe, browsers neither store nor send these cookies (and many browsers block third-party cookies
+anyway). LDB deliberately has no `SameSite=None` option, because that would send the session cookie with
+requests from every website and leave only the CSRF token and `Sec-Fetch-Site` checks as protection.
 
 ## Two-factor authentication
 

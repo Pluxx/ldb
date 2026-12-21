@@ -4,7 +4,8 @@
  * Honors auth.status settings: allow_arbitrary_server=false / only_presets → preset choice
  * only (no host/port), sqlite_enabled → SQLite option.
  * Two-factor logins: auth.login answers {twofa_required} → code step (auth.verify2fa with a
- * TOTP or recovery code); a reload while a login is pending (status.twofa_pending) resumes it.
+ * TOTP or recovery code); a reload while a login is pending (status.twofa_pending) resumes it,
+ * also in "add connection" mode (a panel's direct login of a 2FA login lands on #/login?add=1).
  */
 import { h, cls, uid } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
@@ -315,7 +316,7 @@ export default {
     );
     if (state.preset) applyPreset();
     sync();
-    if (status.twofa_pending && !status.authenticated) { showCodeStep(); return; }
+    if (status.twofa_pending && (!status.authenticated || adding)) { showCodeStep(); return; }
     cardBody.replaceChildren(form);
     const focusTarget = state.driver === 'sqlite' ? fileIn : (userIn.value ? passIn : (serverRow.hidden ? userIn : hostIn));
     setTimeout(() => focusTarget.focus(), 0);
