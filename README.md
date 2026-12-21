@@ -174,6 +174,7 @@ MariaDB 11, MySQL 8.0 and PostgreSQL 17 with a multilingual demo database `ldb_d
 | SQLite | files in `/var/www/data` | any file name below it; the SQLite password is `sqlite` (dev only) |
 
 The default image has no SQL Server driver, to keep it small. Please see [SQL Server](#sql-server) for the `mssql` profile.
+To change single options without editing the file, add `LDB_<OPTION>` variables to the `app` service (for example `LDB_READ_ONLY=1`); they override `config/config.php`.
 `docker compose down` stops the stack. The volumes keep the data.
 
 ### Upgrading
@@ -213,31 +214,14 @@ existing column. A SQL dump of SQL Server tables uses `GO` batch separators for 
 
 ## Configuration
 
-Configuration is optional. Please copy `config/config.sample.php` to `config/config.php` and change what you need. Every key has a default. The full reference, including server presets and the SQLite setup, is in the [manual](docs/MANUAL.md#3-configuration).
+Configuration is optional: without it LDB offers the local MySQL/MariaDB and PostgreSQL servers. The quickest way to set it up:
 
-| Key | Default | Description |
-|---|---|---|
-| `servers` | `[]` | Preset servers on the login page: `['id','label','driver','host','port','database'?]` (`driver`: `mysql`, `pgsql`, `sqlsrv`). With no presets and `allow_arbitrary_server` off, localhost MySQL and PostgreSQL presets are offered |
-| `only_presets` | `false` | Only the presets can be used, no free host entry |
-| `allow_arbitrary_server` | `false` | Let the login form accept any host and port. This is off by default, so that LDB cannot be used to probe internal hosts |
-| `sqlite_paths` | `[]` | Directories or glob patterns where SQLite files may be opened/created. Empty disables SQLite. Keep them outside the web root |
-| `sqlite_password_hash` | `''` | `password_hash()` output; required for SQLite logins (SQLite has no users) |
-| `sqlite_allow_no_password` | `false` | Allow SQLite logins without a password (trusted networks only) |
-| `session_idle_timeout` | `1800` | Seconds of inactivity before logout |
-| `query_timeout` | `30` | Statement timeout in seconds, where the engine supports it (MySQL: `SELECT` only) |
-| `connect_timeout` | `10` | Connect timeout in seconds |
-| `max_rows_browse` | `1000` | Maximum rows per page when browsing |
-| `upload_max` | `67108864` | Import size limit in bytes (php.ini limits also apply) |
-| `cookie_secure` | `null` | Force `Secure` cookies (for example behind a TLS proxy); `null` detects this automatically |
-| `login_max_attempts` / `login_window` | `5` / `300` | Failed logins allowed per client IP per window (in seconds). Please note that the client IP is currently taken from `REMOTE_ADDR` only, so all users behind a reverse proxy share one counter |
-| `rate_limit_dir` | `null` | Private directory for rate-limit counters (default: a 0700 directory in the system temp dir) |
-| `sso_secret` | `''` | Shared secret (≥ 32 bytes) for single sign-on links from control panels; empty disables SSO. See [docs/sso.md](docs/sso.md) |
-| `sso_ttl` / `sso_allowed_presets` / `sso_allow_arbitrary_server` | `60` / `[]` / `false` | SSO token lifetime (max 300 s), presets SSO may target (`[]` = all), allow tokens with free host instead of a preset |
-| `secret_key` / `data_dir` | `''` / `null` | Two-factor authentication (TOTP + recovery codes): key ≥ 32 bytes and a persistent private directory for the encrypted records. See [SECURITY.md](SECURITY.md#two-factor-authentication) |
-| `twofa_required` / `sso_bypass_2fa` | `false` / `false` | Require 2FA (`true` or a list of preset ids); let SSO links log in to 2FA-enabled logins |
-| `session_name` | `ldb_sid` | Session cookie name |
-| `debug` | `false` | Detailed errors in API responses. Never enable in production |
-| `theme_default` | `'system'` | `light`, `dark` or `system` |
+```sh
+php bin/setup            # interactive wizard, writes config/config.php
+php bin/setup --check    # validate the configuration
+```
+
+Alternatively copy `config/config.sample.php` (every option, grouped and commented) to `config/config.php`, or set options from the environment as `LDB_<OPTION>` (for example `LDB_READ_ONLY=1`, `LDB_SERVERS='[{"id":"db","driver":"mysql","host":"db"}]'`), which is handy with Docker. Defaults are overridden by the file, and the file by the environment. See the [manual](docs/MANUAL.md#30-quick-setup) for the quick setup and the [full option reference](docs/MANUAL.md#31-all-options).
 
 Generate the SQLite password hash:
 
