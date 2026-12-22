@@ -87,7 +87,7 @@ export function mountPrivileges(el, o) {
   const head = h('div', { class: 'flex flex-wrap items-center gap-2 border-b border-border px-4 py-3' });
   const tabsBox = h('div', { class: 'border-b border-border px-2' });
   const content = h('div', { class: 'min-h-0 flex-1 space-y-4 overflow-auto p-4' }, skeleton({ rows: 6 }));
-  const bar = h('div', { 'data-toast-avoid': true, class: 'sticky bottom-0 z-10 border-t border-accent/30 bg-surface/95 px-3 py-2 backdrop-blur pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4', role: 'region', 'aria-label': t('privs.pending.label'), hidden: true });
+  const bar = h('div', { 'data-toast-avoid': true, class: 'sticky bottom-0 z-10 border-t border-accent/30 bg-surface px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4', role: 'region', 'aria-label': t('privs.pending.label'), hidden: true });
   el.replaceChildren(h('div', { class: 'flex h-full min-h-0 flex-col' }, head, tabsBox, content, bar));
 
   const editor = { model, readOnly: ro, redraw: draw, changed: drawBar };

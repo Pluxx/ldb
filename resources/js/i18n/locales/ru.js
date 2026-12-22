@@ -1,5 +1,5 @@
 /**
- * UI strings: Russian (Русский). Translated from en.js (same keys). Missing keys fall back to English.
+ * UI strings: Russian (Русский). Translated from en.js (same keys).
  */
 export default {
   'common.cancel': 'Отмена',
@@ -121,6 +121,8 @@ export default {
   'palette.pinToggle': 'закрепить / открепить',
   'palette.open': 'Поиск или переход…',
   'palette.label': 'Палитра команд',
+  'shortcuts.title': 'Сочетания клавиш',
+  'shortcuts.comment': 'Закомментировать или раскомментировать строки',
   'palette.placeholder': 'Введите таблицу, базу данных или команду…',
   'palette.empty': 'Нет результатов',
   'palette.navigate': 'навигация',
@@ -392,6 +394,8 @@ export default {
   'browse.hideColumn': 'Скрыть столбец',
   'browse.columnHidden': 'Столбец {column} скрыт',
   'browse.recordView': 'Просмотр записи',
+  'browse.referencing': 'Строки, ссылающиеся на эту',
+  'browse.setSelected': 'Задать {column} в выбранных строках',
   'browse.autoRefresh': 'Автообновление',
   'browse.autoOff': 'Автообновление выключено',
   'browse.autoEvery': 'Каждые {n} с',
@@ -446,7 +450,6 @@ export default {
   'browse.rowUpdated': 'Строка обновлена',
   'browse.noPrimaryKey': 'Для редактирования нужен первичный ключ',
   'browse.loadFailed': 'Не удалось загрузить строки',
-  'browse.error.save': 'Не удалось сохранить',
   'browse.openInEditor': 'Открыть в редакторе SQL',
   'browse.range': '{from}–{to} из {total}',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -517,6 +520,8 @@ export default {
   'filter.add': 'Добавить условие',
   'filter.remove': 'Удалить условие',
   'filter.clear': 'Сбросить',
+  'filter.saved': 'Сохранённые фильтры',
+  'filter.save': 'Сохранить фильтр',
   'filter.apply': 'Применить',
   'filter.column': 'Столбец',
   'filter.operator': 'Оператор',
@@ -550,6 +555,8 @@ export default {
   'grid.copyRowsTsv': 'Копировать строки ({n}) как TSV',
   'grid.copyJson': 'Копировать как JSON',
   'grid.copySql': 'Копировать как SQL INSERT',
+  'grid.copyUpdate': 'Копировать как SQL UPDATE',
+  'grid.copyWhere': 'Копировать как SQL WHERE',
   'grid.copiedRows': 'Скопировано строк: {n}',
   'grid.copyFailed': 'Не удалось скопировать',
   'rowform.titleInsert': 'Вставка строки в {table}',
@@ -587,6 +594,10 @@ export default {
   'sql.format': 'Форматировать',
   'sql.limit': 'Лимит строк',
   'sql.limitN': 'Лимит {n}',
+  'sql.params.title': 'Значения переменных',
+  'sql.params.text': 'Текст',
+  'sql.params.number': 'Число',
+  'sql.params.invalid': 'Введите число',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': 'Результаты',
   'sql.noResults': 'Выполните запрос, чтобы увидеть результаты',

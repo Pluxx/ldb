@@ -39,6 +39,7 @@ final class TableController extends AbstractController
         $max = max(1, $this->config->int('max_rows_browse', 1000));
         $opts = [
             'page' => max(1, $this->request->int('page', 1)),
+            'last_page' => $this->request->bool('last_page'),
             'per_page' => min($max, max(1, $this->request->int('per_page', min(50, $max)))),
             'order' => $this->request->arr('order'),
             'filters' => $this->request->arr('filters'),

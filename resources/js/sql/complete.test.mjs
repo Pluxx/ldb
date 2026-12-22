@@ -115,3 +115,23 @@ test('on demand: without prefix, and inside a word replaces the whole word', () 
 test('works before the schema is loaded', () => {
   assert.equal(suggest('sel', 3, null, {}).items[0].text, 'SELECT');
 });
+
+test('after ON: conditions from the foreign keys', () => {
+  const relations = [
+    { table: 'orders', columns: ['user_id'], ref_table: 'users', ref_columns: ['id'] },
+    { table: 'users', columns: ['name', 'id'], ref_table: 'users', ref_columns: ['user_email', 'order'] },
+    { table: 'untouched', columns: ['x'], ref_table: 'users', ref_columns: [null] },
+  ];
+  const joins = (s, o) => (suggest(s.replace('|', ''), s.indexOf('|'), { ...comp, relations }, { quote: '`', dialect: 'mysql', ...o })?.items || [])
+    .filter((x) => x.kind === 'join').map((x) => x.insert);
+  assert.deepEqual(joins('SELECT * FROM users u JOIN orders o ON |', { space: true }), ['o.user_id = u.id']);
+  assert.deepEqual(joins('SELECT * FROM orders JOIN Users ON u|'), ['users.id = orders.user_id']);
+  assert.deepEqual(joins('SELECT * FROM users a JOIN users b ON |', { space: true }),
+    ['b.name = a.user_email AND b.id = a.`order`', 'b.user_email = a.name AND b.`order` = a.id']);
+  assert.deepEqual(joins('SELECT * FROM users U JOIN orders "O" ON |', { space: true, dialect: 'pgsql', quote: '"' }), ['"O".user_id = U.id']);
+  assert.deepEqual(joins('SELECT * FROM users u JOIN (SELECT * FROM orders) x ON |', { space: true }), []);
+  assert.deepEqual(joins('SELECT * FROM users u UNION SELECT 1 FROM untouched t JOIN orders o ON |', { space: true }), []);
+  assert.deepEqual(joins('SELECT * FROM t WHERE id IN (SELECT 1 FROM users u JOIN orders o ON |)', { space: true }), ['o.user_id = u.id']);
+  assert.deepEqual(joins('SELECT * FROM users u JOIN untouched t ON |', { space: true }), []);
+  assert.deepEqual(joins('CREATE INDEX i ON |', { space: true }), []);
+});

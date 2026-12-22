@@ -24,8 +24,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - **SQL suggestions** follow the position in the statement: tables after `FROM` / `JOIN` / `INTO`, columns of the tables in use elsewhere; aliases, CTE names, `schema.table` and comma joins are understood, columns shared by several tables are offered qualified (`u.id`), names match in the middle (`email` finds `user_email`), and names that need quotes get them.
 - **Tab completes** the word before the cursor even when the suggestion list is closed, and indents when there is nothing to complete.
+- **Browse:** the context menu of a cell filters by its value (`status = paid`, `status != paid`).
+- **SQL editor:** results can be downloaded as CSV.
+- **Browse:** go from a row to the rows of other tables that refer to it (context menu).
+- **Browse:** set one value in all selected rows.
+- **Browse:** saved filters per table, kept in the browser.
+- **Browse:** copy rows as SQL `UPDATE` or as a `WHERE` condition; column comments in the header.
+- **SQL editor:** variables (`:customer`) are asked for before a query runs.
+- **SQL editor:** join conditions from the foreign keys are suggested after `ON`.
+- **SQL editor:** the browser tab title shows when a query in a background tab is done.
+- **F1** shows the most important keyboard shortcuts.
 
 ### Changed
+- Smaller downloads: only the selected language is loaded (the other 19 languages also fetched the English texts, about 110 KB), and the login status is requested at the same time. The command palette is loaded when it is first needed, and unused CSS is gone.
+- SQL editor: labels make way before the toolbar wraps onto a second row. Column headers and the Search tab shorten the type before the column name.
+- System databases (`mysql`, `information_schema`, `master` …) no longer offer "Drop database".
 - **New logo:** an L that holds two records, in the top bar, on the login page and as the browser tab icon.
 - **New design:** square corners everywhere, white in the light and very dark grey in the dark theme, with dark red as the only accent colour; ruled and quietly banded tables, index-card tabs, drawn check boxes and radio buttons, and outlined buttons for destructive actions. New light and dark palettes, also for SQL highlighting, charts, the ER diagram (including its SVG/PNG export), the favicon and the sign-on error page.
 - **Accessibility:** WCAG 2.2 AA on every screen in both themes. Text contrast is at least 4.5:1 and control edges at least 3:1; there is one solid focus ring; links are underlined; wide tables scroll with the keyboard; "more contrast" and forced-colours settings are respected. Errors and toasts with an action stay until closed.
@@ -49,6 +62,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The configuration error page shows no details to visitors; they go to the error log and `bin/setup --check`.
 
 ### Fixed
+- **Browse: sorting by a column with equal values no longer repeats some rows on several pages and leaves out others** (all engines). On PostgreSQL an edited row also keeps its place.
+- **Browse: the end of large tables can be reached.** The total of tables with more than 500,000 rows is an estimate; it was shown as exact, "Last page" could stop too early, and an estimate that was too high could reload the page endlessly.
+- SQL suggestions appear when the table list arrives while a name is being typed, and no longer close when the focus leaves the editor only for a moment.
+- **SQL Server:** the SQL tab of a table starts with `SELECT TOP 100` instead of `LIMIT`. Tables with the same name in two schemas no longer share the text of that tab.
+- With "reduce motion", changing the theme no longer leaves text in the old colours for a moment (Safari).
+- The keyboard focus is no longer hidden behind the bar with pending changes (table structure, privileges).
 - SQL suggestions: Enter no longer replaces a finished word or a new alias (`FROM users u` became `UNION`); no suggestions inside multi-line strings and comments; aliases of other statements are ignored; tables created in the editor appear at once; switching query tabs quickly no longer mixes up databases; Shift+Tab outdents while the list is open.
 - Sidebar: the refresh button no longer leaves expanded databases on placeholders, and reloads keep the tree visible; the closed sidebar drawer on phones can no longer receive keyboard focus.
 - **SQL Server:** running a procedure with input arguments works; index health never suggests dropping a clustered index; column profiles of small tables are no longer empty; Stop no longer ends an idle or reused session; column permissions are listed correctly; with pdo_dblib new columns are nullable by default; the demo seed can be applied again safely.

@@ -49,7 +49,7 @@ export function createPendingChanges({ state, base, readOnly, grid, onChange, re
   const { pending } = state;
   let batch = storage.get(MODE_KEY) !== 'immediate';
   let announced = 0;
-  const bar = h('div', { 'data-toast-avoid': true, class: 'reveal reveal-up border-t border-accent/30 bg-surface/95 px-3 py-2 backdrop-blur sm:px-4', role: 'region', 'aria-label': t('browse.pending.label'), hidden: true });
+  const bar = h('div', { 'data-toast-avoid': true, class: 'reveal reveal-up border-t border-accent/30 bg-surface px-3 py-2 sm:px-4', role: 'region', 'aria-label': t('browse.pending.label'), hidden: true });
 
   const hasPending = () => batch && !readOnly && pending.count() > 0;
 
@@ -197,8 +197,8 @@ export function createPendingChanges({ state, base, readOnly, grid, onChange, re
       pending.editCell(di, ci, before);
       changed();
     },
-    updateRow(di, values) {
-      pending.setValues(di, values);
+    updateRows(rows, values) {
+      rows.forEach((di) => pending.setValues(di, values));
       changed();
     },
     insertRow(values) {

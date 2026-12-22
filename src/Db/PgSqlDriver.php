@@ -715,6 +715,18 @@ class PgSqlDriver extends AbstractPdoDriver
         return 'CAST(' . $quotedColumn . ' AS text)';
     }
 
+    /** The indexes do not contain the primary key: on large tables this could sort millions of rows per page. */
+    protected function breaksTies(bool $isLarge): bool
+    {
+        return !$isLarge;
+    }
+
+    /** An UPDATE moves the row within the table: without an order, an edited row jumps to another page. */
+    protected function sortsByKey(bool $isLarge): bool
+    {
+        return !$isLarge;
+    }
+
     /** Use the planner estimate instead of COUNT(*) for big unfiltered tables. */
     protected function estimateBrowseTotal(string $table): ?int
     {

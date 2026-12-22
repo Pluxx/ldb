@@ -1,6 +1,5 @@
 /**
  * UI strings: pt-BR (Portuguese (Brazil)). Translated 1:1 from en.js (same keys, same order).
- * Missing keys fall back to English.
  */
 export default {
   'common.cancel': 'Cancelar',
@@ -120,6 +119,8 @@ export default {
   'palette.pinToggle': 'fixar / desafixar',
   'palette.open': 'Pesquisar ou ir para…',
   'palette.label': 'Paleta de comandos',
+  'shortcuts.title': 'Atalhos de teclado',
+  'shortcuts.comment': 'Comentar ou descomentar linhas',
   'palette.placeholder': 'Digite uma tabela, banco de dados ou comando…',
   'palette.empty': 'Nenhum resultado',
   'palette.navigate': 'navegar',
@@ -387,6 +388,8 @@ export default {
   'browse.hideColumn': 'Ocultar coluna',
   'browse.columnHidden': 'Coluna {column} oculta',
   'browse.recordView': 'Visualização de registro',
+  'browse.referencing': 'Linhas que fazem referência a esta',
+  'browse.setSelected': 'Definir {column} nas linhas selecionadas',
   'browse.autoRefresh': 'Atualização automática',
   'browse.autoOff': 'Atualização automática desligada',
   'browse.autoEvery': 'A cada {n} s',
@@ -436,7 +439,6 @@ export default {
   'browse.rowUpdated': 'Linha atualizada',
   'browse.noPrimaryKey': 'A edição requer uma chave primária',
   'browse.loadFailed': 'Não foi possível carregar as linhas',
-  'browse.error.save': 'Não foi possível salvar',
   'browse.openInEditor': 'Abrir no editor SQL',
   'browse.range': '{from}–{to} de {total}',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -500,6 +502,8 @@ export default {
   'filter.add': 'Adicionar condição',
   'filter.remove': 'Remover condição',
   'filter.clear': 'Limpar',
+  'filter.saved': 'Filtros salvos',
+  'filter.save': 'Salvar filtro',
   'filter.apply': 'Aplicar',
   'filter.column': 'Coluna',
   'filter.operator': 'Operador',
@@ -533,6 +537,8 @@ export default {
   'grid.copyRowsTsv': 'Copiar {n} linhas como TSV',
   'grid.copyJson': 'Copiar como JSON',
   'grid.copySql': 'Copiar como SQL INSERT',
+  'grid.copyUpdate': 'Copiar como SQL UPDATE',
+  'grid.copyWhere': 'Copiar como SQL WHERE',
   'grid.copiedRows': '{n} linha(s) copiada(s)',
   'grid.copyFailed': 'Falha ao copiar',
   'rowform.titleInsert': 'Inserir linha em {table}',
@@ -570,6 +576,10 @@ export default {
   'sql.format': 'Formatar',
   'sql.limit': 'Limite de linhas',
   'sql.limitN': 'Limite {n}',
+  'sql.params.title': 'Valores das variáveis',
+  'sql.params.text': 'Texto',
+  'sql.params.number': 'Número',
+  'sql.params.invalid': 'Digite um número',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': 'Resultados',
   'sql.noResults': 'Execute uma consulta para ver os resultados',

@@ -4,7 +4,7 @@
  * for further result sets (`more_results`, e.g. CALL with several SELECTs).
  * @module ui/resultview
  */
-import { h, copyText, downloadText } from './dom.js';
+import { h, copyText, downloadCsv, downloadText } from './dom.js';
 import { icon } from './icons.js';
 import { bindMenu } from './menu.js';
 import { toast } from './toast.js';
@@ -14,23 +14,35 @@ import { t, plural } from '../i18n/index.js';
 import { highlightSql } from '../sql/highlight.js';
 
 /**
- * Export button of one result set (shown when a query returned several): copy or download the
- * set's rows as TSV / JSON, straight from its grid (no extra request).
+ * Export menu of a result set: copy or download its rows straight from the grid (no extra request).
  * @param {{serialize: (idx: number[], fmt: string) => string}} grid
+ * @param {number} count  rows in the set
+ * @param {string} filename  without extension
+ * @returns {import('./menu.js').MenuItem[]}
+ */
+export function resultExportItems(grid, count, filename) {
+  const rows = (fmt) => grid.serialize(Array.from({ length: count }, (_, i) => i), fmt);
+  const copy = (fmt) => copyText(rows(fmt)).then((ok) => (ok ? toast.success(t('grid.copiedRows', { n: count })) : toast.error(t('grid.copyFailed'))));
+  return [
+    { label: t('grid.copyRowTsv'), icon: 'table-2', onSelect: () => copy('tsv') },
+    { label: t('grid.copyJson'), icon: 'braces', onSelect: () => copy('json') },
+    { separator: true },
+    { label: t('browse.downloadCsv'), icon: 'file-down', onSelect: () => downloadCsv(`${filename}.csv`, rows('csv')) },
+    { label: t('browse.downloadJson'), icon: 'file-down', onSelect: () => downloadText(`${filename}.json`, rows('json'), 'application/json') },
+    { label: t('browse.downloadTsv'), icon: 'file-down', onSelect: () => downloadText(`${filename}.tsv`, rows('tsv'), 'text/tab-separated-values') },
+  ];
+}
+
+/**
+ * Export button of one result set (shown when a query returned several).
+ * @param {object} grid
  * @param {number} count  rows in the set
  * @param {number} n  1-based set number
  * @param {() => import('./menu.js').MenuItem[]} [extra]  more entries (after a separator), e.g. the server export
  */
 function setExportButton(grid, count, n, extra) {
   const btn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm ms-auto', 'aria-label': `${t('browse.export')}: ${t('sql.exportSet', { n })}` }, icon('download'), h('span', { class: 'hidden sm:inline' }, t('browse.export')));
-  const all = () => Array.from({ length: count }, (_, i) => i);
-  bindMenu(btn, () => [
-    { label: t('grid.copyRowTsv'), icon: 'table-2', onSelect: () => copyText(grid.serialize(all(), 'tsv')).then(() => toast.success(t('grid.copiedRows', { n: count }))) },
-    { label: t('grid.copyJson'), icon: 'braces', onSelect: () => copyText(grid.serialize(all(), 'json')).then(() => toast.success(t('grid.copiedRows', { n: count }))) },
-    { label: t('browse.downloadJson'), icon: 'file-down', onSelect: () => downloadText(`result-set-${n}.json`, grid.serialize(all(), 'json'), 'application/json') },
-    { label: t('browse.downloadTsv'), icon: 'file-down', onSelect: () => downloadText(`result-set-${n}.tsv`, grid.serialize(all(), 'tsv'), 'text/tab-separated-values') },
-    ...(extra ? [{ separator: true }, ...extra()] : []),
-  ], { align: 'end' });
+  bindMenu(btn, () => [...resultExportItems(grid, count, `result-set-${n}`), ...(extra ? [{ separator: true }, ...extra()] : [])], { align: 'end' });
   return btn;
 }
 

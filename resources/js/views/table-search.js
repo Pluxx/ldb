@@ -98,7 +98,7 @@ export default {
             h('input', { type: 'checkbox', class: 'checkbox', checked: r.show, title: t('tableSearch.show'), 'aria-label': t('tableSearch.showColumn', { column: c.name }), onChange: (e) => { r.show = e.target.checked; draw(); } }),
             c.primary ? icon('key-round', 'size-3.5 text-warning') : null,
             h('span', { class: 'min-w-0 truncate font-mono text-[12.5px]', dir: 'auto' }, c.name),
-            h('span', { class: 'ms-auto truncate font-mono text-[11px] text-subtle sm:ms-1', dir: 'ltr' }, c.full_type || c.type, c.nullable ? ' · NULL' : '')),
+            h('span', { class: 'ms-auto min-w-0 shrink-[1000] truncate font-mono text-[11px] text-subtle sm:ms-1', dir: 'ltr', title: c.full_type || c.type }, c.full_type || c.type, c.nullable ? ' · NULL' : '')),
           opSel, holder);
       }));
     }

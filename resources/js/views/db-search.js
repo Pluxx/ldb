@@ -7,6 +7,7 @@
  * since table.browse has no regex operator. The last search lives in the URL (?term=&mode=
  * &tables=) so "back" from a result restores it.
  */
+import { firstRowsSql, quoteIdent } from '../ui/sqlliteral.js';
 import { h, setChildren } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { emptyState, errorState, spinner, callout } from '../ui/feedback.js';
@@ -57,11 +58,9 @@ const filterFor = (column, term, m) => [{ column, op: m === 'exact' ? '=' : 'con
 
 /** SELECT with the regex conditions, for the SQL editor. */
 function regexSql(driver, table, columns, term) {
-  const quote = driver && driver !== 'mysql' ? '"' : '`';
-  const qi = (n) => quote + String(n).split(quote).join(quote + quote) + quote;
   const op = driver === 'pgsql' ? '~*' : 'REGEXP';
   const lit = `'${(driver === 'mysql' ? term.replace(/\\/g, '\\\\') : term).replace(/'/g, "''")}'`;
-  return `SELECT *\nFROM ${qi(table)}\nWHERE ${columns.map((c) => `${qi(c)} ${op} ${lit}`).join('\n   OR ')}\nLIMIT 100;`;
+  return firstRowsSql(table, driver, columns.map((c) => `${quoteIdent(c, driver)} ${op} ${lit}`).join('\n   OR '));
 }
 
 /** Open the matches in `columns` of a table: browse tab, or the SQL editor for a regex. */

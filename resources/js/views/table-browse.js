@@ -39,7 +39,8 @@ import { serverHint, absoluteUrl } from '../share.js';
 import { href, navigate } from '../router.js';
 import { getTableInfo, getOverview } from '../data.js';
 import { createBrowseState, jsonList } from './_browse-state.js';
-import { columnScope, createColumnChoice, createColumnButtons, openColumnsDialog } from './_browse-columns.js';
+import { createColumnChoice, createColumnButtons, openColumnsDialog } from './_browse-columns.js';
+import { tableScope } from './_table-storage.js';
 import { createFilterPanel, createSqlBar, createToolbar } from './_browse-toolbar.js';
 import { createAutoRefresh } from './_browse-refresh.js';
 import { createLoadStop } from './_browse-stop.js';
@@ -66,7 +67,7 @@ export default {
     let shown = null; // page / page size / order of the rows on screen: restored when a load is stopped or fails
 
     // ----- parts of the page
-    const columnChoice = createColumnChoice({ scope: columnScope(base), limit: jsonList(ctx.params.cols), names: state.columnNames });
+    const columnChoice = createColumnChoice({ scope: tableScope(base), limit: jsonList(ctx.params.cols), names: state.columnNames });
     const columnButtons = createColumnButtons({
       choice: columnChoice,
       order: () => state.order,
@@ -78,16 +79,16 @@ export default {
         state.page = 1;
       }),
     });
-    const filters = createFilterPanel(state, (f) => change(() => { state.filters = f; state.page = 1; filters.updateCount(); }));
+    const filters = createFilterPanel(state, tableScope(base), (f) => change(() => { state.filters = f; state.page = 1; filters.updateCount(); }));
     const sqlBar = createSqlBar(openInEditor);
     const grid = createGrid(overview?.info?.driver);
-    const edits = createPendingChanges({ state, base, readOnly: ro, grid, onChange: () => toolbar.update(), reload: load });
+    const edits = createPendingChanges({ state, base, readOnly: ro, grid, onChange: () => toolbar.update(), reload });
     const pager = createPager(state, change);
     const stop = createLoadStop(conn);
     const autoRefresh = createAutoRefresh({
       view: el,
       isBusy: () => edits.hasPending() || grid.isEditing(),
-      onTick: () => load({ quiet: true, selectKeys: state.selectedIds() }),
+      onTick: () => reload({ quiet: true, selectKeys: state.selectedIds() }),
     });
     const toolbar = createToolbar({
       state,
@@ -101,7 +102,7 @@ export default {
         copyLink: copyViewLink,
         openColumns,
         openRecord,
-        refresh: () => change(() => {}),
+        refresh: () => change(() => { state.counted = null; }),
         exportItems: () => exportMenuItems(base, state, grid),
       },
       filterButton: filters.button,
@@ -153,15 +154,13 @@ export default {
           onEdit: ro ? undefined : (di) => { grid.setSelection([di]); rowForm('edit'); },
           pageNav: {
             can: (dir) => {
-              if (dir < 0) return state.page > 1;
-              const pages = state.totalPages();
-              return pages ? state.page < pages : (state.result?.rows?.length || 0) === state.perPage;
+              return dir < 0 ? state.page > 1 : state.hasNext();
             },
             blocked: () => (edits.hasPending() ? t('grid.recordPagePending') : null),
             go: loadPage,
           },
         },
-        rowOffset: () => (state.page - 1) * state.perPage,
+        rowOffset: () => (state.page - 1) * state.pageSize(),
         rowTotal: () => state.result?.total,
         editable: (col) => state.canWrite() && !!col,
         onEdit: async (di, ci, value, orig) => {
@@ -178,9 +177,46 @@ export default {
         onFkClick: (col, value) => navigate(href.table(conn, db, schema, col.fk.table, 'browse', { where: JSON.stringify([{ column: col.fk.column, op: '=', value }]) })),
         onDeleteKey: (idx) => deleteRows(idx),
         onRowOpen: (di) => { if (ro) return; grid.clearSelection(); state.selection = [di]; rowForm('edit'); },
-        rowMenu: (idx, ci) => (ro ? [] : rowMenuItems(idx, ci)),
+        rowMenu: (idx, ci, value) => [...filterMenuItems(ci, value), ...referenceMenuItems(idx), ...(ro ? [] : [{ separator: true }, ...rowMenuItems(idx, ci, value)])],
         className: 'min-h-0 flex-1',
       });
+    }
+
+    /** Conditions for the clicked cell, e.g. "status = paid" and "status != paid". */
+    function filterMenuItems(ci, value) {
+      const { name: column, type } = state.result.columns[ci];
+      const baseType = String(type || '').split('(')[0].trim();
+      // these types can't be compared with their displayed text; the filter form ignores empty values
+      const comparable = value !== undefined && typeof value !== 'object' && value !== ''
+        && !/float|real|double|json|xml|geo|point/i.test(baseType) && !(overview?.info?.driver === 'sqlsrv' && /^n?text$/i.test(baseType));
+      if (value !== null && !comparable) return [];
+      const text = String(value);
+      const item = (op, ic) => ({
+        label: value === null ? `${column} ${op}` : `${column} ${op} ${text.length > 24 ? `${text.slice(0, 24)}…` : text}`,
+        icon: ic,
+        dir: 'auto',
+        onSelect: () => change(() => {
+          state.filters = [...state.filters, value === null ? { column, op } : { column, op, value: text }];
+          state.page = 1;
+          filters.sync();
+        }),
+      });
+      return [{ header: t('filter.title') }, item(value === null ? 'IS NULL' : '=', 'list-filter'), item(value === null ? 'IS NOT NULL' : '!=', 'filter-x')];
+    }
+
+    /** Go to the rows of other tables whose foreign key points to this row. */
+    function referenceMenuItems(idx) {
+      const row = idx.length === 1 && !state.pending.rowState(idx[0]) ? state.rows()[idx[0]] : null;
+      if (!row) return [];
+      const values = state.rowObject(row);
+      const isMySql = overview?.info?.driver === 'mysql'; // there a schema is a database
+      const items = (state.result.referenced_by || []).flatMap((ref) => {
+        const where = ref.columns.map((column, i) => ({ column, op: '=', value: values[ref.ref_columns[i]] }));
+        if (where.some((w) => w.value === null || w.value === undefined || w.value === '' || typeof w.value === 'object')) return [];
+        const target = href.table(conn, isMySql ? ref.schema || db : db, isMySql ? undefined : ref.schema || schema, ref.table, 'browse', { where: JSON.stringify(where) });
+        return [{ label: `${ref.table}.${ref.columns.join(', ')}`, dir: 'auto', icon: 'link', onSelect: () => navigate(target) }];
+      });
+      return items.length ? [{ separator: true }, { header: t('browse.referencing') }, ...items] : [];
     }
 
     // ----- columns
@@ -247,7 +283,7 @@ export default {
         fkSearch: (column, term) => api('table.fkValues', { ...base, column, term }),
         onSubmit: async (values) => {
           if (staged) {
-            if (mode === 'edit') edits.updateRow(di, values); else edits.insertRow(values);
+            if (mode === 'edit') edits.updateRows([di], values); else edits.insertRow(values);
             return true;
           }
           return mode === 'edit'
@@ -258,7 +294,29 @@ export default {
       if (!res) return;
       if (staged) { toast.success(t('browse.pending.staged')); return; }
       toast.success(mode === 'edit' ? t('browse.rowUpdated') : t('browse.rowInserted'));
-      load();
+      reload();
+    }
+
+    /** Set one column to the same value in several rows, starting from the clicked cell's value. */
+    async function setInRows(rows, ci, value) {
+      const { name } = state.result.columns[ci];
+      let info;
+      try { info = await getTableInfo(conn, db, schema, table); } catch (e) { toastError(e); return; }
+      const staged = edits.isBatch();
+      const res = await openRowForm({
+        mode: 'bulk', table, title: t('browse.setSelected', { column: name }),
+        columns: info.columns.filter((c) => c.name === name), foreignKeys: info.foreign_keys,
+        values: { [name]: value },
+        submitLabel: staged ? t('browse.pending.addToPending') : undefined,
+        fkSearch: (column, term) => api('table.fkValues', { ...base, column, term }),
+        onSubmit: async (values) => {
+          if (staged) { edits.updateRows(rows, values); return true; }
+          return api('table.applyChanges', { ...base, changes: rows.map((di) => ({ op: 'update', key: state.keyOf(state.rows()[di]), values })) });
+        },
+      });
+      if (!res) return;
+      toast.success(staged ? t('browse.pending.staged') : plural('browse.pending.applied', rows.length));
+      if (!staged) reload();
     }
 
     async function deleteRows(idx) {
@@ -272,16 +330,20 @@ export default {
         const res = await api('table.delete', { ...base, keys });
         toast.success(plural('browse.deleted', res?.affected ?? keys.length));
         grid.clearSelection();
-        load();
+        reload();
       } catch (e) { toastError(e); }
     }
 
-    function rowMenuItems(idx, ci) {
+    function rowMenuItems(idx, ci, value) {
+      const column = state.result.columns[ci];
+      const settable = idx.filter((di) => !edits.isDeleted(di));
+      const canSetInRows = settable.length > 1 && state.canWrite() && !column.primary && !value?.$binary;
       const single = idx.length === 1;
       const allDeleted = idx.length > 0 && idx.every((di) => edits.isDeleted(di));
       return [
         { label: t('browse.editRow'), icon: 'pencil', disabled: !state.canWrite() || !single, onSelect: () => { state.selection = idx; rowForm('edit'); } },
         { label: t('browse.duplicate'), icon: 'copy-plus', disabled: !single, onSelect: () => { state.selection = idx; rowForm('duplicate'); } },
+        ...(canSetInRows ? [{ label: t('browse.setSelected', { column: column.name }), icon: 'rows', dir: 'auto', onSelect: () => setInRows(settable, ci, value) }] : []),
         allDeleted
           ? { label: plural('browse.pending.restoreRows', idx.length), icon: 'history', onSelect: () => deleteRows(idx) }
           : { label: plural('browse.deleteRows', idx.length), icon: 'trash', danger: true, disabled: !state.canWrite(), onSelect: () => deleteRows(idx) },
@@ -290,16 +352,22 @@ export default {
     }
 
     // ----- loading
-    /** Resolve pending changes, then mutate the state and reload; onCancel when the user keeps editing. */
+    /** Load again after rows may have changed: a counted total is no longer right. */
+    function reload(opts) {
+      state.counted = null;
+      return load(opts);
+    }
+
+    /** Resolve pending changes, then mutate the state (may return options for load()) and reload; onCancel when the user keeps editing. */
     async function change(mutate, onCancel) {
       if (!(await edits.resolve())) { onCancel?.(); return; }
-      mutate();
-      load();
+      load(mutate() || {});
     }
 
     /**
      * Load the current page.
-     * @param {{selectKeys?: string[], quiet?: boolean}} [opts]  quiet: auto-refresh (no overlay, no Stop)
+     * @param {{selectKeys?: string[], quiet?: boolean, lastPage?: boolean}} [opts]  quiet: auto-refresh (no overlay, no Stop);
+     *   lastPage: the server counts the rows and answers with the last page
      */
     async function load(opts = {}) {
       abort?.abort();
@@ -309,12 +377,13 @@ export default {
       autoRefresh.loadStarted();
       if (!opts.quiet) grid.setLoading(true, runId ? stop.button : null);
       try {
-        const res = await api('table.browse', { ...base, page: state.page, per_page: state.perPage, order: state.order, filters: state.filters, search: state.search || undefined, run_id: runId }, { signal: my.signal });
+        const res = await api('table.browse', { ...base, page: state.page, last_page: opts.lastPage || undefined, per_page: state.perPage, order: state.order, filters: state.filters, search: state.search || undefined, run_id: runId }, { signal: my.signal });
         if (my !== abort) return;
-        if (state.page > 1 && !res.rows.length && res.total > 0) { // page from a link is past the end
-          state.page = Math.max(1, Math.ceil(res.total / state.perPage));
-          return load(opts);
-        }
+        if (state.page > 1 && !res.rows.length && !opts.lastPage) return load({ ...opts, lastPage: true }); // past the end (link, estimate, deleted rows)
+        if (opts.lastPage) {
+          state.page = res.page;
+          if (!state.filters.length && !state.search) state.counted = res.total;
+        } else if (res.total_estimated && state.counted !== null) res.total = state.counted;
         showResult(res, opts);
       } catch (e) {
         showLoadError(e, opts);

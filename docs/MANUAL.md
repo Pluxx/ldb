@@ -608,6 +608,7 @@ On macOS, use Cmd instead of Ctrl.
 | Keys | Action |
 |---|---|
 | Ctrl+K | Open the command palette |
+| F1 | Show the most important keyboard shortcuts |
 | Shift+F10 | Open the context menu of the focused cell, row or tree item |
 | Esc | Close the palette, menus, dialogs and the mobile sidebar |
 
@@ -688,11 +689,18 @@ duration and **Open in SQL editor**.
   `!=`, `<`, `>`, `<=`, `>=`, **contains**, **starts with**, **ends with**, **LIKE**,
   **NOT LIKE**, **in list**, **not in list**, **between**, **is NULL**, **is not NULL**. Lists
   are comma separated (`a, b, c`). **Apply** runs the filter; **Clear** removes it. A badge on
-  the button shows the number of conditions.
+  the button shows the number of conditions. The context menu of a
+  cell offers its value as a condition (`status = paid`, `status != paid`); as in SQL, `!=` leaves out NULL.
+- **Saved filters** (in the filter panel): **Save filter** stores the conditions under a name for this table; choose the
+  name to apply them. They are kept in this browser only, including the values you filter by, also after logging out.
+- **Column comments** from the database appear when you point at a column header, and in its context menu.
 - **Search all columns**: type to search every column of the table at once.
 - **Paging**: **First page**, **Previous page**, **Next page**, **Last page**, a page box, and
   **Rows per page** (25, 50, 100, 250, 500 or 1000, capped by `max_rows_browse`). The range shows
-  as `1-50 of 1,234`.
+  as `1-50 of 1,234`. Large tables (about 500,000 rows and more) show the server's estimate, marked
+  with `≈`; **Last page** counts the rows, so it always reaches the real end.
+- **Order of equal values**: sorting adds the primary key as the last sort term, so that rows with equal values keep their
+  page. Large PostgreSQL and SQL Server tables without a filter are the exception, because this could sort millions of rows.
 - **Query by example**: the **Search** tab lets you enter values per column, choose which
   columns to show and an **Order by**; the result opens in Browse with those filters. Empty rows
   are ignored.
@@ -736,6 +744,10 @@ the table opens the insert form directly.
 **Selecting rows.** Click the checkbox of a row, or use Space. Shift+click selects a range,
 Ctrl+click toggles one row, Ctrl+A selects all rows on the page.
 
+**One value for several rows.** Select rows, open the context menu of a cell and choose **Set {column} in the selected
+rows**. The form starts with the value of that cell. In batch mode the changes wait for your review; with
+**Save edits immediately** they are saved in one transaction.
+
 **Deleting rows.** Select rows and click **Delete** (the button then reads **Delete 3 rows**), or
 press the Delete key.
 
@@ -770,6 +782,9 @@ request each; deleting asks for a confirmation; the row form saves directly.
 Cells in a column with a foreign key show a link. Click it (or choose **Go to referenced row in
 {table}** from the context menu) to open the referenced table filtered to that row.
 
+The other way round, the context menu of a row lists the tables whose foreign keys point to it under **Rows that refer
+to this one**, for example `orders.customer_id` on a customer. Click one to see those rows.
+
 ### 6.5 Copying and downloading rows
 
 Select rows (or none, to use the whole page) and open **Export**. The menu is headed with the
@@ -782,6 +797,9 @@ value**.
 with string literals in the connection's dialect: MySQL/MariaDB escape backslashes, SQL Server
 uses `N'…'` for non-ASCII text, PostgreSQL writes booleans as `TRUE`/`FALSE`. Big integers and
 decimals of numeric columns stay unquoted. Binary values become `NULL` (they are not loaded).
+
+**Copy as SQL UPDATE** writes one `UPDATE` per row and **Copy as SQL WHERE** a condition that finds the rows, both by primary
+key (only offered when the table has one). Binary, generated and auto-increment columns are left out.
 
 **Copy {column} as IN list** (cell context menu) copies the column's values of the selected rows
 (or of the clicked row) as `IN (1, 2, 'a''b')`: NULLs are left out and duplicates removed. The
@@ -852,25 +870,32 @@ number of rows (or **N rows affected**), the duration, an **Insert ID** where th
 one, and the SQL. **Truncated** means the row limit was hit; raise **Row limit** or add `LIMIT`.
 Statements that return several result sets (for example procedure calls) show **N result sets**
 as separate result sets, each with its own **Export** menu (**Copy as TSV**, **Copy as JSON**,
-**Download JSON**, **Download TSV**) in the set's header, so every set can be exported. The first
+**Download CSV**, **Download JSON**, **Download TSV**) in the set's header, so every set can be exported. The first
 set's menu also has **Export result…** (there is no separate **Export** in the result header then).
+
+If you switch to another browser tab, the title of the LDB tab shows when the query is done (`✓ 12 rows`).
 
 While a query runs the **Run** button turns into **Stop** and a timer is shown. See
 [7.5](#75-stopping-queries).
 
 **Results menu.** **Export** in the result header offers **Copy as TSV**, **Copy as JSON**,
-**Download JSON**, **Download TSV** and **Export result…**, which opens the export page with the
+**Download CSV**, **Download JSON**, **Download TSV** and **Export result…**, which opens the export page with the
 query preselected.
 
 ### 7.3 Autocomplete, format and comments
 
 Autocomplete suggests tables, columns, functions and keywords of the selected database and
 engine, depending on the position: tables after `FROM` or `JOIN`, columns of the tables in use (also
-through aliases) elsewhere. It opens as you type; Ctrl+Space opens it on demand. Tab accepts the
+through aliases) elsewhere, and after `ON` the join conditions that follow from the foreign keys. It opens as you type; Ctrl+Space opens it on demand. Tab accepts the
 highlighted suggestion, also when the list was closed. Enter accepts too, except where the text may
 already be complete (a finished word, a new alias); there it stays a line break until you choose with
 Up / Down. **Format** (Ctrl+Shift+F) re-indents
 the SQL. Ctrl+/ toggles comments.
+
+**Variables.** Write `:name` for a value that changes, for example `WHERE customer_id = :customer`. Before the query runs,
+LDB asks for the values. Each is inserted as text, number or NULL and quoted for you; after `LIMIT` and similar words only
+numbers are accepted. Keep **Text** for text columns that hold digits, such as postal codes. The history and saved queries
+keep the variable, not the value.
 
 ### 7.4 Transaction modes
 
@@ -1127,7 +1152,7 @@ and links use `db@schema`.
 
 On the server overview, **New database** asks for a **Database name** and, where supported, a
 collation (default **Server default**). Dropping a database (**Drop database**) requires typing its
-name. SQLite has no server-level database list: to create a new SQLite database, log in with a new
+name; it is not offered for the system databases of MySQL, MariaDB and SQL Server. SQLite has no server-level database list: to create a new SQLite database, log in with a new
 file name inside an allowed directory (the file is created if its directory exists); there is no
 create or drop action for SQLite files in the interface.
 

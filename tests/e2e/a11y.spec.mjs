@@ -2,7 +2,7 @@
 // WCAG 2.0-2.2 A/AA violation of any impact, no corner is rounded, and nothing scrolls sideways
 // (also at 320 px, WCAG 1.4.10). Runs in the desktop project, and tagged screens in the RTL project.
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, routes, go, waitForGrid, DEMO_DB } from './fixtures.mjs';
+import { test, expect, routes, go, openTable, cell, dialog, waitForGrid, DEMO_DB } from './fixtures.mjs';
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
@@ -30,11 +30,7 @@ async function expectAccessible(page, label) {
   await page.emulateMedia({ reducedMotion: 'reduce' }); // colours are measured, not mid-transition values
   await page.waitForTimeout(300); // scroll boxes become tab stops shortly after rendering (ui/scrollfocus.js)
   for (const theme of ['light', 'dark']) {
-    // two frames: WebKit reports the old text colours until it has painted the new theme
-    await page.evaluate((x) => new Promise((done) => {
-      document.documentElement.setAttribute('data-theme', x);
-      requestAnimationFrame(() => requestAnimationFrame(done));
-    }), theme);
+    await page.evaluate((x) => document.documentElement.setAttribute('data-theme', x), theme);
     expect.soft(await axeViolations(page), `${label}, ${theme}: axe violations`).toEqual([]);
   }
   expect.soft(await roundedElements(page), `${label}: rounded corners`).toEqual([]);
@@ -134,6 +130,32 @@ test.describe('accessible and square: dialogs, menus and states', () => {
     await expectAccessible(page, 'pending changes');
   });
 
+  test('variables, value for several rows and shortcut overview', async ({ page, conn }) => {
+    await go(page, routes.sql(conn, { db: DEMO_DB }));
+    await page.getByRole('textbox', { name: 'SQL editor' }).fill('SELECT :a, :b LIMIT :n');
+    await page.keyboard.press('Control+Enter');
+    await dialog(page).getByRole('button', { name: 'Run' }).click();
+    await expect(dialog(page).getByRole('alert')).toBeVisible(); // :n is empty
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/params.png` });
+    await expectAccessible(page, 'values for variables');
+    await page.keyboard.press('Escape');
+
+    await openTable(page, conn, DEMO_DB, null, 'orders');
+    await cell(page, 0, 'status').click();
+    await page.keyboard.press('Control+a');
+    await cell(page, 0, 'status').click({ button: 'right' });
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/menu.png` });
+    await expectAccessible(page, 'cell menu');
+    await page.getByRole('menuitem', { name: 'Set status in the selected rows' }).click();
+    await expectAccessible(page, 'value for several rows');
+    await page.keyboard.press('Escape');
+
+    await page.keyboard.press('F1');
+    await expect(dialog(page)).toBeVisible();
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/keys.png` });
+    await expectAccessible(page, 'shortcut overview');
+  });
+
   test('command palette and confirmation dialog', { tag: '@rtl' }, async ({ page, conn }) => {
     await go(page, db('')(conn));
     await expect(firstRow(page)).toBeVisible();
@@ -169,6 +191,24 @@ test.describe('accessible and square: dialogs, menus and states', () => {
     await page.getByRole('tab', { name: /^Global/ }).click();
     await expectAccessible(page, 'privileges');
   });
+});
+
+test('the bar with pending changes never hides the focus (WCAG 2.4.11)', { tag: '@desktop-only' }, async ({ page, conn }) => {
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await go(page, table('orders', 'structure')(conn));
+  await page.getByRole('button', { name: 'Add column' }).click();
+  const bar = page.locator('main .sticky.bottom-0');
+  await expect(bar).toBeVisible();
+  const last = page.getByRole('link', { name: 'New trigger' });
+  for (let i = 0; i < 40 && !(await last.evaluate((el) => el === document.activeElement)); i++) {
+    await page.keyboard.press('Tab');
+    const hidden = await bar.evaluate((el) => {
+      const focus = document.activeElement;
+      return !el.contains(focus) && focus.getBoundingClientRect().bottom > el.getBoundingClientRect().top ? focus.outerHTML.slice(0, 120) : '';
+    });
+    expect(hidden).toBe('');
+  }
+  await expect(last).toBeFocused();
 });
 
 test.describe('dragging has a click alternative (WCAG 2.5.7)', { tag: '@desktop-only' }, () => {

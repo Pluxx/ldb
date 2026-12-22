@@ -586,6 +586,12 @@ class SqlSrvDriver extends AbstractPdoDriver
         return 'SELECT * FROM ' . $quotedTable . $where . $orderBy . $this->limitClause($limit, $offset);
     }
 
+    /** Indexes contain the clustered key, which need not be the primary key: see PgSqlDriver. */
+    protected function breaksTies(bool $isLarge): bool
+    {
+        return !$isLarge;
+    }
+
     /** '[' starts a character class in T-SQL LIKE patterns. */
     protected function likeSpecialChars(): array
     {

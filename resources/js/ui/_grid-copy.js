@@ -5,10 +5,19 @@
 import { copyText } from './dom.js';
 import { toast } from './toast.js';
 import { t } from '../i18n/index.js';
-import { inList, insertSql } from './sqlliteral.js';
+import { inList, insertSql, updateSql, whereSql } from './sqlliteral.js';
 import { cellText, isBinary } from './_grid-cells.js';
 
 const tsvField = (s) => (/[\t\n\r"]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+
+const PLAIN_NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+/** Spreadsheets run cells that start with = + - @ as formulas: same rule as CsvExporter::neutraliseFormula(). */
+const withoutFormula = (s) => (/^[=+\-@\t\r]/.test(s) && !PLAIN_NUMBER.test(s) ? `'${s}` : s);
+
+const csvField = (v) => {
+  const s = v === null || v === undefined || isBinary(v) ? '' : withoutFormula(cellText(v));
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
 
 async function copy(text, count) {
   const ok = await copyText(text);
@@ -21,16 +30,19 @@ async function copy(text, count) {
  * @param {{table?: string, dialect: string}} o  table name and literal dialect for the SQL formats
  */
 export function createGridCopy(model, o) {
-  /** Serialize data rows (by index) as 'tsv' | 'json' | 'sql'. */
+  /** Serialize data rows (by index) as 'tsv' | 'csv' (RFC 4180) | 'json' | 'sql' (INSERT) | 'update' | 'where'. */
   function serialize(indexes, format) {
     const cols = model.columns.map((c) => c.name);
     const data = indexes.map((i) => model.rows[i]);
     if (format === 'json') {
       return JSON.stringify(data.map((r) => Object.fromEntries(cols.map((c, i) => [c, isBinary(r[i]) ? null : r[i]]))), null, 2);
     }
-    if (format === 'sql') {
-      return insertSql({ table: o.table || 'table', columns: model.columns.map((c, i) => ({ name: c.name, numeric: model.numeric[i] })), rows: data, dialect: o.dialect });
+    const toSql = { sql: insertSql, update: updateSql, where: whereSql }[format];
+    if (toSql) {
+      const columns = model.columns.map((c, i) => ({ name: c.name, primary: c.primary, generated: c.generated, numeric: model.numeric[i] }));
+      return toSql({ table: o.table || 'table', columns, rows: data, dialect: o.dialect });
     }
+    if (format === 'csv') return [cols, ...data].map((r) => r.map(csvField).join(',')).join('\r\n');
     const head = cols.map(tsvField).join('\t');
     return [head, ...data.map((r) => r.map((v) => tsvField(cellText(v))).join('\t'))].join('\n');
   }

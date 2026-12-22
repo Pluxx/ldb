@@ -27,12 +27,16 @@ import { makeEntry } from '../sql/history.js';
 import { href } from '../router.js';
 import { getDatabases, getCompletions, getOverview, invalidate } from '../data.js';
 import { splitStatements } from '../sql/split.js';
+import { dialectOf, firstRowsSql } from '../ui/sqlliteral.js';
+import { keepOnOneRow } from '../ui/toolbar.js';
 import { analyzeRisk, confirmRisks, risksForTx } from '../ui/sqlguard.js';
 import { createTabStore, openRequested } from './_sql-tabs.js';
 import { createResultsPane, announceResult } from './_sql-results.js';
 import { createRunControl } from './_sql-run.js';
 import { createSavedQueries } from './_sql-saved.js';
 import { createSidePanel } from './_sql-panel.js';
+import { askParams } from './_sql-params.js';
+import { clearTitleNote } from '../ui/titlenote.js';
 
 const MUTATING = /^\s*(create|drop|alter|rename|truncate)\b/i;
 const TX_MODES = ['none', 'atomic', 'dryrun'];
@@ -119,7 +123,7 @@ export default {
   title: (ctx) => (ctx.embedded ? `${ctx.table} · ${t('table.tab.sql')}` : t('nav.sql')),
 
   async render(el, ctx) {
-    cleanup = [];
+    cleanup = [clearTitleNote];
     const { conn } = ctx;
     const embedded = !!ctx.embedded;
     const overview = await getOverview(conn).catch(() => null);
@@ -130,15 +134,16 @@ export default {
     const mod = isMac() ? '⌘' : 'Ctrl';
 
     const tabs = createTabStore({
-      key: embedded ? `sql.table.${conn}.${ctx.db}.${ctx.table}` : 'sql.tabs',
-      initialSql: embedded ? `SELECT *\nFROM ${quote}${String(ctx.table).split(quote).join(quote + quote)}${quote}\nLIMIT 100;` : '',
+      key: embedded ? `sql.table.${conn}.${ctx.db}.${ctx.schema ? `${ctx.schema}.` : ''}${ctx.table}` : 'sql.tabs',
+      initialSql: embedded ? firstRowsSql(ctx.table, dialectOf(driver)) : '',
       db: ctx.db,
       schema: ctx.schema,
     });
     if (!embedded) openRequested(tabs, ctx);
     let shownTabId = tabs.activeId(); // tab whose text the editor currently holds
     let completionSeq = 0;
-    let guarding = false; // the risk dialog is open
+    let guarding = false; // a dialog before the run (variables, risks) is open
+    const paramValues = new Map(); // last values of the variables, for this visit only
 
     // ----- editor
     const editor = createSqlEditor({
@@ -203,8 +208,8 @@ export default {
     requestAnimationFrame(() => { editor.refresh(); editor.focus(); });
 
     function createToolbar() {
-      const explainBtn = h('button', { type: 'button', class: 'btn btn-sm', title: t('sql.explain'), onClick: () => explain() }, icon('workflow'), h('span', { class: 'hidden md:inline' }, t('sql.explain')));
-      const formatBtn = h('button', { type: 'button', class: 'btn btn-sm', title: `${t('sql.format')} (${mod}+Shift+F)`, onClick: () => editor.format().catch((e) => toastError(e)) }, icon('wand'), h('span', { class: 'hidden md:inline' }, t('sql.format')));
+      const explainBtn = h('button', { type: 'button', class: 'btn btn-sm', title: t('sql.explain'), 'aria-label': t('sql.explain'), onClick: () => explain() }, icon('workflow'), h('span', { class: 'tb-label tb-label-low hidden md:inline' }, t('sql.explain')));
+      const formatBtn = h('button', { type: 'button', class: 'btn btn-sm', title: `${t('sql.format')} (${mod}+Shift+F)`, 'aria-label': t('sql.format'), onClick: () => editor.format().catch((e) => toastError(e)) }, icon('wand'), h('span', { class: 'tb-label tb-label-low hidden md:inline' }, t('sql.format')));
       const saveBtn = h('button', { type: 'button', class: 'btn btn-sm btn-icon max-sm:hidden', title: `${t('savedQueries.saveHint')} (${mod}+Shift+S)`, 'aria-label': t('savedQueries.saveHint'), 'aria-keyshortcuts': isMac() ? 'Meta+Shift+S' : 'Control+Shift+S', onClick: () => saved.saveActiveTab() }, icon('bookmark-plus'));
       const shareBtn = h('button', { type: 'button', class: 'btn btn-sm btn-icon max-2xl:hidden', title: t('share.queryLink'), 'aria-label': t('share.queryLink'), onClick: () => copyCurrentLink() }, icon('link'));
       const settingsBtn = h('button', { type: 'button', class: 'btn btn-sm btn-icon', title: t('sqlGuard.settingsLabel'), 'aria-label': t('sqlGuard.settingsLabel') }, icon('settings'));
@@ -214,8 +219,10 @@ export default {
         { separator: true },
         { label: t('sqlGuard.setting'), checked: guardEnabled(), onSelect: () => storage.set('sql.guard', !guardEnabled()) },
       ], { align: 'end' });
-      return h('div', { class: 'flex flex-wrap items-center gap-1.5 border-b border-border bg-surface px-3 py-2', role: 'toolbar', 'aria-label': t('sql.toolbar') },
+      const bar = h('div', { class: 'flex flex-wrap items-center gap-1.5 border-b border-border bg-surface px-3 py-2', role: 'toolbar', 'aria-label': t('sql.toolbar') },
         embedded ? null : dbSel, runControl.button, txPicker.el, explainBtn, formatBtn, saveBtn, shareBtn, limitSel, h('div', { class: 'flex-1' }), panel.buttons, settingsBtn);
+      cleanup.push(keepOnOneRow(bar).dispose);
+      return bar;
     }
 
     // ----- completions
@@ -334,6 +341,12 @@ export default {
       run(sql);
     }
 
+    /** Replace the variables by values the user enters. @returns {Promise<string|null>} null: cancelled */
+    async function withValues(sql) {
+      guarding = true;
+      try { return await askParams(sql, dialectOf(driver), paramValues); } finally { guarding = false; }
+    }
+
     /** Ask about risky statements (when the guard is on). @returns {Promise<boolean>} go on */
     async function confirmGuard(sql, tx) {
       if (!guardEnabled()) return true;
@@ -343,10 +356,12 @@ export default {
       try { return await confirmRisks(risks); } finally { guarding = false; }
     }
 
-    async function run(sql) {
+    async function run(text) {
       if (runControl.isRunning() || guarding) return;
-      sql = (sql || '').trim();
-      if (!sql) { toast.info(t('sql.nothingToRun')); return; }
+      const written = (text || '').trim();
+      if (!written) { toast.info(t('sql.nothingToRun')); return; }
+      const sql = await withValues(written);
+      if (sql === null) { editor.focus(); return; }
       const tx = txPicker.mode();
       if (!(await confirmGuard(sql, tx))) { editor.focus(); return; }
       const tb = tabs.active();
@@ -372,14 +387,16 @@ export default {
       } finally {
         runControl.end();
       }
-      panel.addHistory(makeEntry({ sql, db: tb.db, ok, ms: performance.now() - current.started, items: results.get(tb.id)?.items }));
+      panel.addHistory(makeEntry({ sql: written, db: tb.db, ok, ms: performance.now() - current.started, items: results.get(tb.id)?.items }));
       showFinished(tb.id);
     }
 
     async function explain() {
       if (runControl.isRunning() || guarding) return;
-      const sql = editor.getRunnable().trim();
-      if (!sql) { toast.info(t('sql.nothingToRun')); return; }
+      const written = editor.getRunnable().trim();
+      if (!written) { toast.info(t('sql.nothingToRun')); return; }
+      const sql = await withValues(written);
+      if (sql === null) { editor.focus(); return; }
       const tb = tabs.active();
       const current = runControl.begin(tb.id);
       try {

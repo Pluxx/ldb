@@ -7,7 +7,8 @@ import { suggest } from '../sql/complete.js';
 import { t, plural } from '../i18n/index.js';
 import { announce } from './toast.js';
 
-const KIND_CLS = { table: 'text-info', column: 'text-success', keyword: 'tok-kw', function: 'tok-fn' };
+const KIND_CLS = { table: 'text-info', column: 'text-success', keyword: 'tok-kw', function: 'tok-fn', join: 'text-info' };
+const kindLabel = (kind) => (kind === 'join' ? t('erd.legend.fk') : t(`editor.kind.${kind}`));
 
 /**
  * @param {object} o
@@ -26,6 +27,7 @@ export function createCompletionPopup(o) {
   const popup = h('div', { id: listId, role: 'listbox', 'aria-label': t('a11y.suggestions'), class: 'popover fixed z-[95] max-h-60 min-w-48 max-w-[min(90vw,360px)] overflow-auto p-1 font-mono text-[12.5px]', hidden: true, dir: 'ltr' });
   let completions = o.completions || null;
   let wanted = false; // user is typing a word: reopen when completions arrive late
+  let lastOpts = {};
   let items = [];
   let index = 0;
   let range = null; // [start, end] of the word being completed
@@ -36,10 +38,11 @@ export function createCompletionPopup(o) {
 
   /** @param {{force?: boolean, space?: boolean}} [opts]  see sql/complete.js */
   function open(opts = {}) {
+    lastOpts = opts;
     show(compute(opts));
   }
   function show(res) {
-    if (!res) { close(); wanted = !completions; return; }
+    if (!res) { close(); wanted = true; return; } // newer completions may have a match
     wanted = true;
     items = res.items;
     range = [res.start, res.end];
@@ -68,7 +71,7 @@ export function createCompletionPopup(o) {
     },
     h('span', { class: 'min-w-0 flex-1 truncate' }, it.text),
     h('kbd', { class: 'kbd ac-tab', 'aria-hidden': 'true' }, 'Tab'),
-    h('span', { class: cls('font-sans text-[11px]', KIND_CLS[it.kind]) }, it.detail ? `${t(`editor.kind.${it.kind}`)} · ${it.detail}` : t(`editor.kind.${it.kind}`)))));
+    h('span', { class: cls('font-sans text-[11px]', KIND_CLS[it.kind]) }, it.detail ? `${kindLabel(it.kind)} · ${it.detail}` : kindLabel(it.kind)))));
     popup.scrollTop = 0;
     ta.setAttribute('aria-activedescendant', `${listId}-${index}`);
   }
@@ -135,7 +138,7 @@ export function createCompletionPopup(o) {
     completeWord,
     setCompletions(c) { completions = c; },
     /** Show the list the user was waiting for while the completions were loading. */
-    openIfWanted() { if (wanted && document.activeElement === ta) open(); },
+    openIfWanted() { if (wanted && document.activeElement === ta) open(lastOpts); },
     destroy() { close(); popup.remove(); },
   };
 }

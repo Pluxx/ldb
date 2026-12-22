@@ -109,11 +109,12 @@ The tests expect the presets `mariadb`, `mysql`, `pgsql` and `mariadb-ro` (read-
 | `fixtures.mjs` | `test` with the `conn` (logged-in connection) and `errors` fixtures, `testDatabase()`, `LdbApi`, login, navigation, grid and toast helpers |
 | `global-setup.mjs` | reachability check, removes `ldb_e2e_*` databases older than an hour (aborted runs) |
 | `auth.spec.mjs` | login per engine, wrong password, logout, second connection + switch, read-only/production preset, server refusal, disabled direct login |
-| `browse.spec.mjs` | paging, sort, filter, search, columns (persisted), record view, selection statistics, copy as IN list, auto-refresh, Stop, batch edit/insert/delete |
+| `browse.spec.mjs` | paging, estimated totals, filter by cell value, sort, filter, search, columns (persisted), record view, selection statistics, copy as IN list, auto-refresh, Stop, batch edit/insert/delete |
 | `sql-editor.spec.mjs` | run, several result sets with export menus, history with timings, errors, risky-SQL confirmation |
 | `structure.spec.mjs` | create table, add a column, drop table |
 | `stats.spec.mjs` | health panel, column profile, top values; PostgreSQL and SQLite render |
 | `insights.spec.mjs` | size bars, duplicate/redundant indexes, table without primary key |
+| `workflow.spec.mjs` | rows that refer to a row, one value for several rows, saved filters, copy as UPDATE / WHERE, variables, join conditions, tab title, F1 |
 | `navigation.spec.mjs` | command palette, pin/unpin, pinned sidebar section, sidebar tree, breadcrumbs |
 | `import-export.spec.mjs` | CSV export (download), CSV import |
 | `interactions.spec.mjs` | actions stay on their connection, Shift ranges, rejected edits, focus, history panel, CSV column mapping, interrupted compare / ER drag, driver cards by keyboard |

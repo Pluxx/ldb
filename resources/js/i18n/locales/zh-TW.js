@@ -1,5 +1,5 @@
 /**
- * UI strings: zh-TW (Traditional Chinese, Taiwan). Translated from en.js (same keys); missing keys fall back to English.
+ * UI strings: zh-TW (Traditional Chinese, Taiwan). Translated from en.js (same keys).
  */
 export default {
   // ---- common, generic words reused everywhere
@@ -129,6 +129,8 @@ export default {
   // ---- command palette
   'palette.open': '搜尋或跳至…',
   'palette.label': '命令面板',
+  'shortcuts.title': '鍵盤快速鍵',
+  'shortcuts.comment': '將行加上或取消註解',
   'palette.placeholder': '輸入資料表、資料庫或命令…',
   'palette.empty': '沒有結果',
   'palette.navigate': '導覽',
@@ -404,6 +406,8 @@ export default {
   'browse.hideColumn': '隱藏欄位',
   'browse.columnHidden': '已隱藏欄位 {column}',
   'browse.recordView': '記錄檢視',
+  'browse.referencing': '參照此列的列',
+  'browse.setSelected': '設定所選列的 {column}',
   'browse.autoRefresh': '自動重新整理',
   'browse.autoOff': '關閉自動重新整理',
   'browse.autoEvery': '每 {n} 秒',
@@ -450,7 +454,6 @@ export default {
   'browse.rowUpdated': '已更新列',
   'browse.noPrimaryKey': '編輯需要主鍵',
   'browse.loadFailed': '無法載入列',
-  'browse.error.save': '無法儲存',
   'browse.openInEditor': '在 SQL 編輯器中開啟',
   'browse.range': '第 {from}–{to} 列，共 {total} 列',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -509,6 +512,8 @@ export default {
   'filter.add': '新增條件',
   'filter.remove': '移除條件',
   'filter.clear': '清除',
+  'filter.saved': '已儲存的篩選',
+  'filter.save': '儲存篩選',
   'filter.apply': '套用',
   'filter.column': '欄位',
   'filter.operator': '運算子',
@@ -544,6 +549,8 @@ export default {
   'grid.copyRowsTsv': '將 {n} 列複製為 TSV',
   'grid.copyJson': '複製為 JSON',
   'grid.copySql': '複製為 SQL INSERT',
+  'grid.copyUpdate': '複製為 SQL UPDATE',
+  'grid.copyWhere': '複製為 SQL WHERE',
   'grid.copiedRows': '已複製 {n} 列',
   'grid.copyFailed': '複製失敗',
 
@@ -589,6 +596,10 @@ export default {
   'sql.format': '格式化',
   'sql.limit': '列數上限',
   'sql.limitN': '上限 {n}',
+  'sql.params.title': '變數的值',
+  'sql.params.text': '文字',
+  'sql.params.number': '數字',
+  'sql.params.invalid': '請輸入數字',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': '結果',
   'sql.noResults': '執行查詢以檢視結果',

@@ -638,14 +638,14 @@ export function createDataGrid(o) {
       items.push({ label: t('grid.editCell', { column: col.name }), icon: 'pencil', onSelect: () => startEdit(model.order.indexOf(di), dc) });
       if (col.nullable !== false && value !== null) items.push({ label: t('grid.setNull'), icon: 'eraser', onSelect: () => saveValue(di, ci, null) });
     }
-    return withExtra(items, o.rowMenu?.(idx, ci));
+    return withExtra(items, o.rowMenu?.(idx, ci, value));
   }
 
   /** The column's values as an IN list (selected rows, else all loaded rows) + caller items. */
   function headerMenu(ci) {
     const idx = selection.size ? selection.list() : model.rows.map((_, i) => i);
     return withExtra([
-      { header: model.columns[ci].name, dir: 'auto' },
+      { header: [model.columns[ci].name, model.columns[ci].comment].filter(Boolean).join(': '), dir: 'auto' },
       { label: selection.size ? t('grid.copyInListSelected') : t('grid.copyInListAll'), icon: 'list-filter', disabled: !model.rows.length, onSelect: () => copy.inList(ci, idx) },
       { label: t('grid.fitWidth'), icon: 'unfold-horizontal', onSelect: () => header.fit(ci) },
     ], o.headerMenu?.(ci));

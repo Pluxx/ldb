@@ -1,5 +1,5 @@
 /**
- * UI strings: zh-CN (Simplified Chinese). Translated from en.js (same keys); missing keys fall back to English.
+ * UI strings: zh-CN (Simplified Chinese). Translated from en.js (same keys).
  */
 export default {
   // ---- common, generic words reused everywhere
@@ -129,6 +129,8 @@ export default {
   // ---- command palette
   'palette.open': '搜索或跳转到…',
   'palette.label': '命令面板',
+  'shortcuts.title': '键盘快捷键',
+  'shortcuts.comment': '注释或取消注释行',
   'palette.placeholder': '输入表、数据库或命令…',
   'palette.empty': '无结果',
   'palette.navigate': '导航',
@@ -404,6 +406,8 @@ export default {
   'browse.hideColumn': '隐藏列',
   'browse.columnHidden': '已隐藏列 {column}',
   'browse.recordView': '记录视图',
+  'browse.referencing': '引用此行的行',
+  'browse.setSelected': '设置所选行的 {column}',
   'browse.autoRefresh': '自动刷新',
   'browse.autoOff': '关闭自动刷新',
   'browse.autoEvery': '每 {n} 秒',
@@ -450,7 +454,6 @@ export default {
   'browse.rowUpdated': '已更新行',
   'browse.noPrimaryKey': '编辑需要主键',
   'browse.loadFailed': '无法加载行',
-  'browse.error.save': '无法保存',
   'browse.openInEditor': '在 SQL 编辑器中打开',
   'browse.range': '第 {from}–{to} 行，共 {total} 行',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -509,6 +512,8 @@ export default {
   'filter.add': '添加条件',
   'filter.remove': '移除条件',
   'filter.clear': '清除',
+  'filter.saved': '已保存的筛选',
+  'filter.save': '保存筛选',
   'filter.apply': '应用',
   'filter.column': '列',
   'filter.operator': '运算符',
@@ -544,6 +549,8 @@ export default {
   'grid.copyRowsTsv': '将 {n} 行复制为 TSV',
   'grid.copyJson': '复制为 JSON',
   'grid.copySql': '复制为 SQL INSERT',
+  'grid.copyUpdate': '复制为 SQL UPDATE',
+  'grid.copyWhere': '复制为 SQL WHERE',
   'grid.copiedRows': '已复制 {n} 行',
   'grid.copyFailed': '复制失败',
 
@@ -589,6 +596,10 @@ export default {
   'sql.format': '格式化',
   'sql.limit': '行数限制',
   'sql.limitN': '限制 {n}',
+  'sql.params.title': '变量的值',
+  'sql.params.text': '文本',
+  'sql.params.number': '数字',
+  'sql.params.invalid': '请输入数字',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': '结果',
   'sql.noResults': '运行查询以查看结果',

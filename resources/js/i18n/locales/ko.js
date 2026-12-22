@@ -1,5 +1,5 @@
 /**
- * UI strings: Korean (한국어). Translated from en.js (same keys). Missing keys fall back to English.
+ * UI strings: Korean (한국어). Translated from en.js (same keys).
  */
 export default {
   'common.cancel': '취소',
@@ -117,6 +117,8 @@ export default {
   'palette.pinToggle': '고정 / 해제',
   'palette.open': '검색 또는 이동…',
   'palette.label': '명령 팔레트',
+  'shortcuts.title': '키보드 단축키',
+  'shortcuts.comment': '줄 주석 처리 또는 해제',
   'palette.placeholder': '테이블, 데이터베이스 또는 명령 입력…',
   'palette.empty': '결과 없음',
   'palette.navigate': '이동',
@@ -382,6 +384,8 @@ export default {
   'browse.hideColumn': '컬럼 숨기기',
   'browse.columnHidden': '{column} 컬럼을 숨겼습니다',
   'browse.recordView': '레코드 보기',
+  'browse.referencing': '이 행을 참조하는 행',
+  'browse.setSelected': '선택한 행의 {column} 설정',
   'browse.autoRefresh': '자동 새로 고침',
   'browse.autoOff': '자동 새로 고침 끔',
   'browse.autoEvery': '{n}초마다',
@@ -428,7 +432,6 @@ export default {
   'browse.rowUpdated': '행을 업데이트했습니다',
   'browse.noPrimaryKey': '편집하려면 기본 키가 필요합니다',
   'browse.loadFailed': '행을 불러올 수 없습니다',
-  'browse.error.save': '저장할 수 없습니다',
   'browse.openInEditor': 'SQL 편집기에서 열기',
   'browse.range': '{total}개 중 {from}–{to}',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -485,6 +488,8 @@ export default {
   'filter.add': '조건 추가',
   'filter.remove': '조건 제거',
   'filter.clear': '지우기',
+  'filter.saved': '저장된 필터',
+  'filter.save': '필터 저장',
   'filter.apply': '적용',
   'filter.column': '컬럼',
   'filter.operator': '연산자',
@@ -518,6 +523,8 @@ export default {
   'grid.copyRowsTsv': '{n}개 행을 TSV로 복사',
   'grid.copyJson': 'JSON으로 복사',
   'grid.copySql': 'SQL INSERT로 복사',
+  'grid.copyUpdate': 'SQL UPDATE로 복사',
+  'grid.copyWhere': 'SQL WHERE로 복사',
   'grid.copiedRows': '{n}개 행을 복사했습니다',
   'grid.copyFailed': '복사하지 못했습니다',
   'rowform.titleInsert': '{table}에 행 삽입',
@@ -555,6 +562,10 @@ export default {
   'sql.format': '서식',
   'sql.limit': '행 제한',
   'sql.limitN': '제한 {n}',
+  'sql.params.title': '변수 값',
+  'sql.params.text': '텍스트',
+  'sql.params.number': '숫자',
+  'sql.params.invalid': '숫자를 입력하세요',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': '결과',
   'sql.noResults': '쿼리를 실행하면 결과가 표시됩니다',

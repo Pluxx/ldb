@@ -4,7 +4,8 @@
  */
 import { api, setCsrf } from './api.js';
 import { appStore, bus } from './store.js';
-import { setLocale } from './i18n/index.js';
+import { setLocale, t } from './i18n/index.js';
+import { toast } from './ui/toast.js';
 import { clearCache } from './data.js';
 import { navigate, href } from './router.js';
 
@@ -30,6 +31,17 @@ export function isReadOnly(conn) {
   if (conn && typeof conn === 'object') return !!conn.read_only;
   const c = connections().find((x) => String(x.id) === String(conn));
   return !!c?.read_only;
+}
+
+const SYSTEM_DATABASES = {
+  mysql: ['information_schema', 'performance_schema', 'mysql', 'sys'],
+  sqlsrv: ['master', 'tempdb', 'model', 'msdb'],
+};
+
+/** The server needs this database: the UI does not offer to drop it. */
+export function isSystemDatabase(conn, name) {
+  const driver = connections().find((x) => String(x.id) === String(conn))?.driver;
+  return !!SYSTEM_DATABASES[driver]?.includes(String(name).toLowerCase());
 }
 
 /** Environment tags a preset may carry (config `'env'`), mapped to a badge style. */
@@ -86,6 +98,11 @@ export async function logout(conn) {
  * @param {string} code
  */
 export async function changeLocale(code) {
-  await setLocale(code);
+  try {
+    await setLocale(code);
+  } catch {
+    toast.error(t('common.loadFailed'));
+    return;
+  }
   bus.emit('locale:changed', code);
 }

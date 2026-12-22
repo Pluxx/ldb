@@ -11,7 +11,6 @@ import { setLocale, detectLocale, t } from './i18n/index.js';
 import { h } from './ui/dom.js';
 import { initTheme } from './ui/theme.js';
 import { initScrollFocus } from './ui/scrollfocus.js';
-import { initPalette, registerPaletteProvider } from './ui/palette.js';
 import { errorState } from './ui/feedback.js';
 import { toast } from './ui/toast.js';
 import { startRouter, navigate, refresh, href, currentRoute } from './router.js';
@@ -19,7 +18,7 @@ import { mountShell } from './layout/shell.js';
 import { getCaps, clearCache } from './data.js';
 import { noteTableOpened } from './nav/live.js';
 import { setAuth, isReadOnly, envOf } from './session.js';
-import { paletteItems } from './palette-items.js';
+import { initPalette } from './palette.js';
 
 let shell = null;
 let root = null;
@@ -86,15 +85,23 @@ async function boot() {
     const mock = await import('./dev/mock-api.js');
     setTransport(mock.transport);
   }
-  await setLocale(detectLocale(), { persist: false });
+  const statusRequest = api('auth.status', {}, { silentAuth: true });
+  statusRequest.catch(() => {}); // handled below, after the language has loaded
+  try {
+    await setLocale(detectLocale(), { persist: false });
+  } catch { // no texts, so no translated message either
+    root.replaceChildren(h('main', { class: 'space-y-3 p-6', role: 'alert' },
+      h('p', {}, 'LDB could not be loaded completely.'),
+      h('button', { type: 'button', class: 'btn', onClick: () => location.reload() }, 'Reload')));
+    return;
+  }
   initTheme();
   initScrollFocus();
   initPalette();
-  registerPaletteProvider(paletteItems);
 
   let status;
   try {
-    status = await api('auth.status', {}, { silentAuth: true });
+    status = await statusRequest;
   } catch (e) {
     root.replaceChildren(h('div', { class: 'flex h-dvh items-center justify-center' }, errorState(e, { onRetry: () => location.reload() })));
     return;

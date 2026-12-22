@@ -1,6 +1,6 @@
 /**
- * English UI strings — the SOURCE locale. Other locales translate these keys 1:1 and may omit
- * keys (they fall back to English). Rules for translators:
+ * English UI strings — the SOURCE locale. Other locales translate these keys 1:1 and need
+ * every key (bin/check-i18n.py --strict). Rules for translators:
  *  - keep {placeholders} unchanged; `{n}` in plural keys is the already formatted number
  *  - plural keys end in `.one` / `.other`; add `.zero/.two/.few/.many` where the language needs
  *    them (Intl.PluralRules categories), e.g. ru: one/few/many/other, ar: zero/one/two/few/many/other
@@ -136,6 +136,8 @@ export default {
   // ---- command palette
   'palette.open': 'Search or jump to…',
   'palette.label': 'Command palette',
+  'shortcuts.title': 'Keyboard shortcuts',
+  'shortcuts.comment': 'Comment lines in or out',
   'palette.placeholder': 'Type a table, database or command…',
   'palette.empty': 'No results',
   'palette.navigate': 'navigate',
@@ -411,6 +413,8 @@ export default {
   'browse.hideColumn': 'Hide column',
   'browse.columnHidden': 'Column {column} hidden',
   'browse.recordView': 'Record view',
+  'browse.referencing': 'Rows that refer to this one',
+  'browse.setSelected': 'Set {column} in the selected rows',
   'browse.autoRefresh': 'Auto-refresh',
   'browse.autoOff': 'Auto-refresh off',
   'browse.autoEvery': 'Every {n} s',
@@ -457,7 +461,6 @@ export default {
   'browse.rowUpdated': 'Row updated',
   'browse.noPrimaryKey': 'Editing needs a primary key',
   'browse.loadFailed': 'Could not load rows',
-  'browse.error.save': 'Could not save',
   'browse.openInEditor': 'Open in SQL editor',
   'browse.range': '{from}–{to} of {total}',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -516,6 +519,8 @@ export default {
   'filter.add': 'Add condition',
   'filter.remove': 'Remove condition',
   'filter.clear': 'Clear',
+  'filter.saved': 'Saved filters',
+  'filter.save': 'Save filter',
   'filter.apply': 'Apply',
   'filter.column': 'Column',
   'filter.operator': 'Operator',
@@ -551,6 +556,8 @@ export default {
   'grid.copyRowsTsv': 'Copy {n} rows as TSV',
   'grid.copyJson': 'Copy as JSON',
   'grid.copySql': 'Copy as SQL INSERT',
+  'grid.copyUpdate': 'Copy as SQL UPDATE',
+  'grid.copyWhere': 'Copy as SQL WHERE',
   'grid.copiedRows': '{n} row(s) copied',
   'grid.copyFailed': 'Copy failed',
 
@@ -596,6 +603,10 @@ export default {
   'sql.format': 'Format',
   'sql.limit': 'Row limit',
   'sql.limitN': 'Limit {n}',
+  'sql.params.title': 'Values for the variables',
+  'sql.params.text': 'Text',
+  'sql.params.number': 'Number',
+  'sql.params.invalid': 'Enter a number',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': 'Results',
   'sql.noResults': 'Run a query to see results',

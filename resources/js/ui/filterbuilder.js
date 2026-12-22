@@ -23,6 +23,7 @@ export const WORD_OPS = { contains: 'filter.op.contains', starts: 'filter.op.sta
  * @param {{name: string}[]} o.columns
  * @param {Filter[]} [o.value]
  * @param {(filters: Filter[]) => void} o.onApply
+ * @param {HTMLElement} [o.tools]  extra buttons in the footer
  * @returns {{el: HTMLElement, getValue: () => Filter[], setValue: (f: Filter[]) => void, focus: () => void}}
  */
 export function createFilterBuilder(o) {
@@ -36,6 +37,7 @@ export function createFilterBuilder(o) {
   list,
   h('div', { class: 'flex flex-wrap items-center gap-2' },
     h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => { rows.push({ column: o.columns[0]?.name || '', op: '=', value: '' }); render(); list.lastElementChild?.querySelector('select')?.focus(); } }, icon('plus'), t('filter.add')),
+    o.tools,
     h('div', { class: 'flex-1' }),
     h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => { rows = [{ column: o.columns[0]?.name || '', op: '=', value: '' }]; render(); o.onApply([]); } }, icon('filter-x'), t('filter.clear')),
     h('button', { type: 'submit', class: 'btn btn-primary btn-sm' }, icon('filter'), t('filter.apply'))));

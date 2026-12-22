@@ -30,6 +30,22 @@ test.describe('navigation', () => {
     await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('products');
   });
 
+  test('Ctrl+K loads the palette on first use, closes it again and gives the focus back', async ({ page, conn }) => {
+    test.skip(isMobile(page), 'keyboard shortcut');
+    const loaded = [];
+    page.on('request', (r) => { if (/chunks\/palette-/.test(r.url())) loaded.push(r.url()); });
+    await go(page, routes.db(conn, DEMO_DB));
+    expect(loaded).toEqual([]);
+    const search = page.getByRole('main').getByRole('searchbox').first();
+    await search.focus();
+    await page.keyboard.press('Control+k');
+    await expect(palette(page).getByRole('option').first()).toBeVisible();
+    expect(loaded.length).toBeGreaterThan(0);
+    await page.keyboard.press('Control+k');
+    await expect(palette(page)).toBeHidden();
+    await expect(search).toBeFocused();
+  });
+
   test('pins and unpins a table from the palette; the sidebar shows the pinned section', async ({ page, conn }) => {
     await go(page, routes.db(conn, DEMO_DB));
     let input = await openPalette(page);
@@ -65,6 +81,14 @@ test.describe('navigation', () => {
     const sidebar = await openSidebar(page);
     await sidebar.getByRole('treeitem', { name: 'order_items' }).click();
     await expect(page).toHaveURL(new RegExp(`/db/${DEMO_DB}/t/order_items/browse$`));
+  });
+
+  test('system databases have no drop button', async ({ page, conn }) => {
+    await go(page, routes.server(conn));
+    const row = (name) => page.locator(`main tr[data-db="${name}"]`);
+    await expect(row(DEMO_DB).getByRole('button', { name: `Drop database ${DEMO_DB}` })).toBeVisible();
+    await expect(row('mysql')).toBeVisible();
+    await expect(row('mysql').getByRole('button')).toHaveCount(0);
   });
 
   test('breadcrumbs lead back to the database', { tag: '@desktop-only' }, async ({ page, conn }) => {

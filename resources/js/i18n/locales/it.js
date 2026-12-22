@@ -1,6 +1,5 @@
 /**
  * UI strings: it (Italian). Translated 1:1 from en.js (same keys, same order).
- * Missing keys fall back to English.
  */
 export default {
   'common.cancel': 'Annulla',
@@ -120,6 +119,8 @@ export default {
   'palette.pinToggle': 'fissa / rimuovi',
   'palette.open': 'Cerca o vai a…',
   'palette.label': 'Riquadro comandi',
+  'shortcuts.title': 'Scorciatoie da tastiera',
+  'shortcuts.comment': 'Commenta o decommenta le righe',
   'palette.placeholder': 'Digita una tabella, un database o un comando…',
   'palette.empty': 'Nessun risultato',
   'palette.navigate': 'naviga',
@@ -387,6 +388,8 @@ export default {
   'browse.hideColumn': 'Nascondi colonna',
   'browse.columnHidden': 'Colonna {column} nascosta',
   'browse.recordView': 'Vista record',
+  'browse.referencing': 'Righe che fanno riferimento a questa',
+  'browse.setSelected': 'Imposta {column} nelle righe selezionate',
   'browse.autoRefresh': 'Aggiornamento automatico',
   'browse.autoOff': 'Aggiornamento automatico disattivato',
   'browse.autoEvery': 'Ogni {n} s',
@@ -436,7 +439,6 @@ export default {
   'browse.rowUpdated': 'Riga aggiornata',
   'browse.noPrimaryKey': 'Per la modifica serve una chiave primaria',
   'browse.loadFailed': 'Impossibile caricare le righe',
-  'browse.error.save': 'Impossibile salvare',
   'browse.openInEditor': 'Apri nell’editor SQL',
   'browse.range': '{from}–{to} di {total}',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -500,6 +502,8 @@ export default {
   'filter.add': 'Aggiungi condizione',
   'filter.remove': 'Rimuovi condizione',
   'filter.clear': 'Cancella',
+  'filter.saved': 'Filtri salvati',
+  'filter.save': 'Salva filtro',
   'filter.apply': 'Applica',
   'filter.column': 'Colonna',
   'filter.operator': 'Operatore',
@@ -533,6 +537,8 @@ export default {
   'grid.copyRowsTsv': 'Copia {n} righe come TSV',
   'grid.copyJson': 'Copia come JSON',
   'grid.copySql': 'Copia come SQL INSERT',
+  'grid.copyUpdate': 'Copia come SQL UPDATE',
+  'grid.copyWhere': 'Copia come SQL WHERE',
   'grid.copiedRows': '{n} riga/righe copiate',
   'grid.copyFailed': 'Copia non riuscita',
   'rowform.titleInsert': 'Inserisci riga in {table}',
@@ -570,6 +576,10 @@ export default {
   'sql.format': 'Formatta',
   'sql.limit': 'Limite di righe',
   'sql.limitN': 'Limite {n}',
+  'sql.params.title': 'Valori delle variabili',
+  'sql.params.text': 'Testo',
+  'sql.params.number': 'Numero',
+  'sql.params.invalid': 'Inserisci un numero',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': 'Risultati',
   'sql.noResults': 'Esegui una query per vedere i risultati',

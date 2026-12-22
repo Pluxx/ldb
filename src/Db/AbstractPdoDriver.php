@@ -509,24 +509,33 @@ abstract class AbstractPdoDriver implements DriverInterface
 
         $perPage = max(1, min((int) ($opts['per_page'] ?? 50), (int) ($opts['max_per_page'] ?? 10000)));
         $page = max(1, (int) ($opts['page'] ?? 1));
-        $orderBy = $this->browseOrderBy((array) ($opts['order'] ?? []), $columns);
+        $large = $this->estimateBrowseTotal($table);
+        $estimate = $where === '' ? $large : null;
+        $total = null;
+        if (!empty($opts['last_page'])) { // only an exact count finds the last page
+            self::assertNotCancelled($opts);
+            $estimate = null;
+            $total = $this->countRows($table, $where, $params);
+            $page = max(1, (int) ceil($total / $perPage));
+            self::assertNotCancelled($opts);
+        }
+        $pk = self::primaryKeyOf($info);
+        $orderBy = $this->browseOrderBy((array) ($opts['order'] ?? []), $columns, $pk, $large !== null, $where !== '');
         $sql = $this->buildPagedSelect($this->quoteTable($table), $where, $orderBy, $perPage, ($page - 1) * $perPage, $info);
         $rows = $this->browseRows($sql, $params, array_column($info['columns'], 'type'));
         // Stopped by sql.cancel while the page query ran (it may still have "succeeded"):
         // do not start the COUNT(*).
-        if (isset($opts['is_cancelled']) && is_callable($opts['is_cancelled']) && ($opts['is_cancelled'])()) {
-            throw new ApiException('Query cancelled', 'cancelled', 409);
-        }
+        self::assertNotCancelled($opts);
+        $total = $total ?? $estimate ?? $this->countRows($table, $where, $params);
 
-        $estimate = $where === '' ? $this->estimateBrowseTotal($table) : null;
-        $total = $estimate ?? (int) $this->fetchValue('SELECT COUNT(*) FROM ' . $this->quoteTable($table) . $where, $params);
-
-        $pk = self::primaryKeyOf($info);
         $result = [
             'columns' => $this->browseColumns($info, $pk),
             'rows' => $rows,
+            'page' => $page,
+            'per_page' => $perPage,
             'total' => $total,
             'primary_key' => $pk,
+            'referenced_by' => self::browseReferences($info),
             'editable' => $pk !== [] && ($info['type'] ?? 'table') === 'table',
             'sql' => $this->interpolateForDisplay($sql, $params),
             'time_ms' => round((microtime(true) - $start) * 1000, 2),
@@ -537,18 +546,57 @@ abstract class AbstractPdoDriver implements DriverInterface
         return $result;
     }
 
-    /** " ORDER BY …" or ''; unknown columns are ignored. @param array<string,array> $columns by name */
-    private function browseOrderBy(array $order, array $columns): string
+    private function countRows(string $table, string $where, array $params): int
+    {
+        return (int) $this->fetchValue('SELECT COUNT(*) FROM ' . $this->quoteTable($table) . $where, $params);
+    }
+
+    private static function assertNotCancelled(array $opts): void
+    {
+        if (isset($opts['is_cancelled']) && is_callable($opts['is_cancelled']) && ($opts['is_cancelled'])()) {
+            throw new ApiException('Query cancelled', 'cancelled', 409);
+        }
+    }
+
+    /**
+     * " ORDER BY …" or ''; unknown columns are ignored. The primary key breaks ties: without it, rows
+     * with equal values repeat or go missing between pages.
+     *
+     * @param array<string,array> $columns by name
+     * @param string[] $pk
+     */
+    private function browseOrderBy(array $order, array $columns, array $pk, bool $isLarge, bool $isFiltered): string
     {
         $terms = [];
+        $dir = 'ASC';
         foreach ($order as $o) {
             if (!is_array($o) || !isset($o['column']) || !isset($columns[(string) $o['column']])) {
                 continue;
             }
             $dir = strtoupper((string) ($o['dir'] ?? 'ASC')) === 'DESC' ? 'DESC' : 'ASC';
-            $terms[] = $this->quoteIdentifier((string) $o['column']) . ' ' . $dir;
+            $terms[(string) $o['column']] = $this->quoteIdentifier((string) $o['column']) . ' ' . $dir;
+        }
+        // filtered rows are all read for the count anyway, so sorting them adds little
+        if ($terms ? $isFiltered || $this->breaksTies($isLarge) : $this->sortsByKey($isLarge)) {
+            foreach ($pk as $column) { // same direction as the last term, so that its index still serves the sort
+                if (isset($columns[$column])) { // not a prefix key part such as "name(10)"
+                    $terms[$column] = $terms[$column] ?? $this->quoteIdentifier($column) . ' ' . $dir;
+                }
+            }
         }
         return $terms ? ' ORDER BY ' . implode(', ', $terms) : '';
+    }
+
+    /** Append the primary key to the chosen order. */
+    protected function breaksTies(bool $isLarge): bool
+    {
+        return true;
+    }
+
+    /** Sort by the primary key when no order is chosen. */
+    protected function sortsByKey(bool $isLarge): bool
+    {
+        return false;
     }
 
     /** @param string[] $types column types in SELECT * order */
@@ -583,9 +631,25 @@ abstract class AbstractPdoDriver implements DriverInterface
                 'nullable' => (bool) $c['nullable'],
                 'primary' => in_array($c['name'], $pk, true),
                 'fk' => $fkMap[$c['name']] ?? null,
+                'comment' => $c['comment'] ?? null,
+                'generated' => ($c['generated'] ?? null) !== null || !empty($c['auto_increment']), // written by the database
             ];
         }
         return $columns;
+    }
+
+    /**
+     * Foreign keys of other tables that point to this one.
+     * @return list<array{table:string,schema:?string,columns:string[],ref_columns:string[]}>
+     */
+    private static function browseReferences(array $info): array
+    {
+        return array_map(static fn(array $fk): array => [
+            'table' => $fk['table'],
+            'schema' => $fk['schema'] ?? null, // MySQL: the other table's database
+            'columns' => $fk['columns'],
+            'ref_columns' => $fk['ref_columns'],
+        ], $info['referenced_by'] ?? []);
     }
 
     /** Human-readable SQL with ?-placeholders replaced by quoted literals (display only, never executed). */

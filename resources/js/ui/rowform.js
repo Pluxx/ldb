@@ -109,7 +109,7 @@ function createField(col, o, fk) {
   const isBinary = !!current && typeof current === 'object' && current.$binary !== undefined;
   const orig = o.mode === 'duplicate' && col.auto_increment ? undefined : current;
   const origText = startText(orig, isBinary);
-  const omitEmpty = o.mode !== 'edit' && (col.auto_increment || (o.mode === 'insert' && hasDefault(col)));
+  const omitEmpty = !['edit', 'bulk'].includes(o.mode) && (col.auto_increment || (o.mode === 'insert' && hasDefault(col)));
 
   const input = createInput(descriptor, origText, { id, name: col.name, 'aria-describedby': `${id}-h`, disabled: isBinary });
   if (omitEmpty && !origText) input.placeholder = defaultPlaceholder(col);
@@ -149,6 +149,14 @@ function createField(col, o, fk) {
     return v;
   }
 
+  /** Bulk: the start value as it is (inputs drop fractions of a second), else what was entered; empty changes nothing where text isn't allowed. */
+  function bulkValue() {
+    if (!dirty) return orig;
+    const v = read();
+    return v === '' && !['text', 'textarea', 'set'].includes(kind) ? undefined : v;
+  }
+  const valueOf = { edit: changedValue, bulk: bulkValue }[o.mode] || newValue;
+
   const el = h('div', { class: 'grid gap-1' },
     h('div', { class: 'flex items-center gap-2' },
       h('label', { for: id, class: 'label mb-0 min-w-0 flex-1 truncate', dir: 'auto' },
@@ -165,14 +173,15 @@ function createField(col, o, fk) {
   return {
     name: col.name,
     el,
-    value: () => (isBinary ? undefined : o.mode === 'edit' ? changedValue() : newValue()),
+    value: () => (isBinary ? undefined : valueOf()),
   };
 }
 
 /**
  * Open the row form.
  * @param {object} o
- * @param {'insert'|'edit'|'duplicate'} o.mode
+ * @param {'insert'|'edit'|'duplicate'|'bulk'} o.mode  bulk: the same values for several rows
+ * @param {string} [o.title]
  * @param {string} o.table
  * @param {object[]} o.columns  TableInfo.columns (Column shape)
  * @param {object[]} [o.foreignKeys]  TableInfo.foreign_keys
@@ -184,7 +193,7 @@ function createField(col, o, fk) {
  * @returns {Promise<any>} result of onSubmit, or null when cancelled
  */
 export async function openRowForm(o) {
-  const isEdit = o.mode === 'edit';
+  const isEdit = o.mode === 'edit' || o.mode === 'bulk';
   const fkByCol = {};
   (o.foreignKeys || []).forEach((fk) => { if (fk.columns.length === 1) fkByCol[fk.columns[0]] = fk; });
   const fields = o.columns.map((col) => createField(col, o, fkByCol[col.name]));
@@ -197,7 +206,7 @@ export async function openRowForm(o) {
   const titles = { insert: 'rowform.titleInsert', edit: 'rowform.titleEdit', duplicate: 'rowform.titleDuplicate' };
   const submitBtn = h('button', { type: 'button', class: 'btn btn-primary', onClick: () => submit() }, o.submitLabel || (isEdit ? t('common.save') : t('rowform.insert')));
   const m = openModal({
-    title: t(titles[o.mode], { table: o.table }),
+    title: o.title || t(titles[o.mode], { table: o.table }),
     body: form,
     size: 'lg',
     actions: [h('button', { type: 'button', class: 'btn btn-ghost', onClick: () => m.close(null) }, t('common.cancel')), submitBtn],

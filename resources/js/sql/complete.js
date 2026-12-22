@@ -3,7 +3,7 @@
  *
  * Looks only at the statement under the caret and at the position in it: tables after FROM / JOIN /
  * INTO / UPDATE, columns of the tables in use (`alias.`, `table.`, `schema.table.`), aliases and CTE
- * names, keywords first where a value has just ended. Nothing is offered in strings and comments.
+ * names, join conditions from the foreign keys after ON, keywords first where a value has just ended. Nothing is offered in strings and comments.
  * @module sql/complete
  */
 import { tokenize, KEYWORDS } from './highlight.js';
@@ -68,7 +68,7 @@ function quoteIdent(name, o) {
 /**
  * @typedef {object} Suggestion
  * @property {string} text    label
- * @property {'table'|'column'|'keyword'|'function'} kind
+ * @property {'table'|'column'|'keyword'|'function'|'join'} kind
  * @property {string} [detail]
  * @property {string} insert  text to insert
  * @property {number} [back]  move the caret back by this many characters afterwards
@@ -127,8 +127,8 @@ function typedToken(sql, from, pos, dialect, o) {
  * @param {object[]} tokens
  * @param {Map<string, string>} names  known tables (see lookup)
  * @param {(tok: object) => string|null} nameOf
- * @returns {{name: string, table: string|null, alias: string|null, tail: object|null}[]}
- *   table: the known table; tail: last token of a reference without an alias
+ * @returns {{name: string, table: string|null, alias: string|null, aliasSql: string|null, tail: object|null}[]}
+ *   table: the known table; aliasSql: the alias as written (PostgreSQL folds unquoted ones to lower case); tail: last token of a reference without an alias
  */
 function tableRefs(tokens, names, nameOf) {
   const refs = [];
@@ -141,10 +141,11 @@ function tableRefs(tokens, names, nameOf) {
       let name = nameOf(tokens[j]);
       if (name === null) return;
       while (tokens[j + 1]?.text === '.' && nameOf(tokens[j + 2]) !== null) { j += 2; name = nameOf(tokens[j]); }
-      const ref = { name, table: names.get(name.toLowerCase()) || null, alias: null, tail: tokens[j] };
+      const ref = { name, table: names.get(name.toLowerCase()) || null, alias: null, aliasSql: null, tail: tokens[j] };
       const k = up(tokens[j + 1]) === 'AS' ? j + 2 : j + 1;
       if (['word', 'ident', 'str'].includes(tokens[k]?.type) && nameOf(tokens[k])) {
         ref.alias = nameOf(tokens[k]);
+        ref.aliasSql = tokens[k].text;
         ref.tail = null;
         j = k;
       }
@@ -202,6 +203,37 @@ function expectsTable(head, refs) {
     || (prev === 'UPDATE' && (head.length === 1 || beforePrev === 'EXPLAIN'))
     || (prev === 'DESC' && head.length === 1)
     || (last?.text === ',' && (clause === 'FROM' || (clause === 'UPDATE' && up(head[0]) === 'UPDATE')));
+}
+
+/**
+ * Conditions for `… JOIN x ON`, from the foreign keys between x and the tables before it.
+ * @param {object[]} head  tokens before the caret, ending with ON
+ * @returns {string[]}
+ */
+function joinConditions(head, relations, names, nameOf, o) {
+  const level = []; // the tokens of this SELECT, without subqueries
+  for (let i = head.length - 2, depth = 0; i >= 0; i--) {
+    const { text } = head[i];
+    if (text === '(' && --depth < 0) break;
+    if (!depth) level.unshift(head[i]);
+    if (text === ')') depth++;
+    if (!depth && up(head[i]) === 'SELECT') break;
+  }
+  const join = level.map(up).lastIndexOf('JOIN');
+  if (join < 0) return [];
+  const [joined] = tableRefs(level.slice(join), names, nameOf);
+  if (!joined?.table) return [];
+  const column = (ref, name) => `${ref.aliasSql || quoteIdent(ref.table, o)}.${quoteIdent(name, o)}`;
+  const condition = (other, own, theirs) => own.map((name, i) => `${column(joined, name)} = ${column(other, theirs[i])}`).join(' AND ');
+  const known = relations.filter((r) => [...r.columns, ...r.ref_columns].every(Boolean));
+  return tableRefs(level.slice(0, join), names, nameOf).filter((ref) => ref.table).reverse().flatMap((other) => known.flatMap((r) => {
+    const from = names.get(r.table.toLowerCase());
+    const to = names.get(r.ref_table.toLowerCase());
+    return [
+      ...(from === joined.table && to === other.table ? [condition(other, r.columns, r.ref_columns)] : []),
+      ...(to === joined.table && from === other.table ? [condition(other, r.ref_columns, r.columns)] : []),
+    ];
+  }));
 }
 
 /** Has a value or name just ended (so an operator or keyword comes next)? */
@@ -291,7 +323,7 @@ function addColumns(candidates, group, refs, tables, quoted, o) {
     for (const col of tables[r.table]) {
       if (count.get(col) > 1 && !quoted) {
         const by = r.alias || r.table;
-        candidates.add(`${by}.${col}`, 'column', group, { match: col, detail: r.table, insert: `${quoteIdent(by, o)}.${quoteIdent(col, o)}` });
+        candidates.add(`${by}.${col}`, 'column', group, { match: col, detail: r.table, insert: `${r.aliasSql || quoteIdent(by, o)}.${quoteIdent(col, o)}` });
       } else candidates.add(col, 'column', group, { detail: r.table });
     }
   }
@@ -301,10 +333,11 @@ function addColumns(candidates, group, refs, tables, quoted, o) {
  * Suggestions at a caret position.
  * @param {string} sql
  * @param {number} pos
- * @param {{tables?: Record<string, string[]>, functions?: string[], keywords?: string[], scopes?: string[]}|null} comp
+ * @param {{tables?: Record<string, string[]>, relations?: object[], functions?: string[], keywords?: string[], scopes?: string[]}|null} comp
+ *   relations: foreign keys {table, columns, ref_table, ref_columns};
  *   scopes: names of the current database / schema (`shop.` offers its tables)
  * @param {{dialect?: string, quote?: string, force?: boolean, space?: boolean}} [o]
- *   force: on demand (also without a prefix); space: a space was typed (only offers tables after FROM, JOIN …)
+ *   force: on demand (also without a prefix); space: a space was typed (only offers tables after FROM, JOIN … and conditions after ON)
  * @returns {{items: Suggestion[], start: number, end: number, passive: boolean}|null}
  *   passive: the text may already be complete, so Enter should stay a line break (Tab still accepts)
  */
@@ -360,6 +393,15 @@ export function suggest(sql, pos, comp, o = {}) {
   const creating = up(head[0]) === 'CREATE';
   const tablePos = expectsTable(head, refs);
 
+  const offerJoins = () => {
+    if (prev !== 'ON' || quoted) return;
+    for (const sqlText of joinConditions(head, c.relations || [], names, nameOf, quoting)) candidates.add(sqlText, 'join', 0, { insert: sqlText });
+  };
+
+  if (o.space && prev === 'ON') {
+    offerJoins();
+    return candidates.result(true);
+  }
   if (o.space) { // "FROM ": offer the tables right away, never in the way of Enter
     if (!tablePos || prev === 'TABLE' || !prev) return null;
     offerTables(0);
@@ -386,8 +428,9 @@ export function suggest(sql, pos, comp, o = {}) {
   // ----- anywhere else: an expression
   const afterValue = endsValue(last);
   const columnGroup = afterValue ? 50 : 0;
+  offerJoins();
   addColumns(candidates, columnGroup, refs, tables, quoted, quoting);
-  for (const r of refs) if (r.alias) candidates.add(r.alias, 'table', columnGroup + 1, { detail: r.table || r.name });
+  for (const r of refs) if (r.alias) candidates.add(r.alias, 'table', columnGroup + 1, { detail: r.table || r.name, insert: quoted ? undefined : r.aliasSql });
   offerKeywords(afterValue ? 0 : 60);
   if (!quoted) for (const f of c.functions || []) candidates.add(f, 'function', 61);
   offerTables(80);

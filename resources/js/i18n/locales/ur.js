@@ -1,6 +1,5 @@
 /**
  * UI strings: ur (Urdu, right-to-left). Translated 1:1 from en.js (same keys, same order).
- * Missing keys fall back to English.
  */
 export default {
   'common.cancel': 'منسوخ کریں',
@@ -118,6 +117,8 @@ export default {
   'palette.pinToggle': 'پن کریں / ہٹائیں',
   'palette.open': 'تلاش کریں یا جائیں…',
   'palette.label': 'کمانڈ پیلیٹ',
+  'shortcuts.title': 'کی بورڈ شارٹ کٹس',
+  'shortcuts.comment': 'سطروں کو تبصرہ بنائیں یا تبصرہ ہٹائیں',
   'palette.placeholder': 'ٹیبل، ڈیٹا بیس یا کمانڈ ٹائپ کریں…',
   'palette.empty': 'کوئی نتیجہ نہیں',
   'palette.navigate': 'نیویگیٹ کریں',
@@ -383,6 +384,8 @@ export default {
   'browse.hideColumn': 'کالم چھپائیں',
   'browse.columnHidden': 'کالم {column} چھپا دیا گیا',
   'browse.recordView': 'ریکارڈ منظر',
+  'browse.referencing': 'اس قطار کا حوالہ دینے والی قطاریں',
+  'browse.setSelected': 'منتخب قطاروں میں {column} مقرر کریں',
   'browse.autoRefresh': 'خودکار ریفریش',
   'browse.autoOff': 'خودکار ریفریش بند',
   'browse.autoEvery': 'ہر {n} سیکنڈ',
@@ -429,7 +432,6 @@ export default {
   'browse.rowUpdated': 'قطار اپ ڈیٹ ہو گئی',
   'browse.noPrimaryKey': 'ترمیم کے لیے پرائمری کی ضروری ہے',
   'browse.loadFailed': 'قطاریں لوڈ نہیں ہو سکیں',
-  'browse.error.save': 'محفوظ نہیں ہو سکا',
   'browse.openInEditor': 'SQL ایڈیٹر میں کھولیں',
   'browse.range': '{from}–{to} از {total}',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -486,6 +488,8 @@ export default {
   'filter.add': 'شرط شامل کریں',
   'filter.remove': 'شرط ہٹائیں',
   'filter.clear': 'صاف کریں',
+  'filter.saved': 'محفوظ شدہ فلٹرز',
+  'filter.save': 'فلٹر محفوظ کریں',
   'filter.apply': 'لاگو کریں',
   'filter.column': 'کالم',
   'filter.operator': 'آپریٹر',
@@ -519,6 +523,8 @@ export default {
   'grid.copyRowsTsv': '{n} قطاریں TSV کے طور پر کاپی کریں',
   'grid.copyJson': 'JSON کے طور پر کاپی کریں',
   'grid.copySql': 'SQL INSERT کے طور پر کاپی کریں',
+  'grid.copyUpdate': 'SQL UPDATE کے طور پر کاپی کریں',
+  'grid.copyWhere': 'SQL WHERE کے طور پر کاپی کریں',
   'grid.copiedRows': '{n} قطار(یں) کاپی ہوئیں',
   'grid.copyFailed': 'کاپی ناکام ہوئی',
   'rowform.titleInsert': '{table} میں قطار انسرٹ کریں',
@@ -556,6 +562,10 @@ export default {
   'sql.format': 'فارمیٹ',
   'sql.limit': 'قطاروں کی حد',
   'sql.limitN': 'حد {n}',
+  'sql.params.title': 'متغیرات کی قدریں',
+  'sql.params.text': 'متن',
+  'sql.params.number': 'عدد',
+  'sql.params.invalid': 'ایک عدد درج کریں',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': 'نتائج',
   'sql.noResults': 'نتائج دیکھنے کے لیے کوئی کوئری چلائیں',

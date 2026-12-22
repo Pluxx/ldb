@@ -37,7 +37,7 @@ export function createGridHeader(model, on) {
       tabindex: '-1',
       'data-hc': String(di),
       class: 'flex h-full w-full min-w-0 items-center gap-1.5 px-2.5 text-start hover:bg-surface-3/60',
-      title: c.type ? `${c.name} · ${c.type}` : c.name,
+      title: [c.type ? `${c.name} · ${c.type}` : c.name, c.comment].filter(Boolean).join('\n'),
       'aria-keyshortcuts': 'Shift+ArrowLeft Shift+ArrowRight', // column width
       onClick: (e) => on.sort(c.name, e.shiftKey),
       onKeydown: (e) => {
@@ -49,7 +49,7 @@ export function createGridHeader(model, on) {
     },
     c.primary ? icon('key-round', 'size-3 text-warning') : (c.fk ? icon('link', 'size-3 text-info') : null),
     h('span', { class: 'min-w-0 truncate text-[12.5px] font-semibold', dir: 'auto' }, c.name),
-    c.type ? h('span', { class: 'hidden min-w-0 shrink-[4] truncate font-mono text-[10.5px] font-normal text-subtle sm:inline' }, c.type.toLowerCase()) : null,
+    c.type ? h('span', { class: 'hidden min-w-0 shrink-[1000] truncate font-mono text-[10.5px] font-normal text-subtle sm:inline' }, c.type.toLowerCase()) : null,
     h('span', { class: 'ms-auto flex items-center text-accent' },
       sdir ? icon(sdir === 'ASC' ? 'arrow-up' : 'arrow-down', 'size-3.5') : null,
       sdir && model.sort.length > 1 ? h('span', { class: 'text-[10px]' }, String(si + 1)) : null));

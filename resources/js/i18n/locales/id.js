@@ -1,6 +1,5 @@
 /**
  * UI strings: id (Indonesian). Translated 1:1 from en.js (same keys, same order).
- * Missing keys fall back to English.
  */
 export default {
   'common.cancel': 'Batal',
@@ -118,6 +117,8 @@ export default {
   'palette.pinToggle': 'sematkan / lepas',
   'palette.open': 'Cari atau lompat ke…',
   'palette.label': 'Palet perintah',
+  'shortcuts.title': 'Pintasan keyboard',
+  'shortcuts.comment': 'Jadikan baris komentar atau batalkan',
   'palette.placeholder': 'Ketik nama tabel, basis data, atau perintah…',
   'palette.empty': 'Tidak ada hasil',
   'palette.navigate': 'navigasi',
@@ -383,6 +384,8 @@ export default {
   'browse.hideColumn': 'Sembunyikan kolom',
   'browse.columnHidden': 'Kolom {column} disembunyikan',
   'browse.recordView': 'Tampilan rekaman',
+  'browse.referencing': 'Baris yang merujuk ke baris ini',
+  'browse.setSelected': 'Atur {column} di baris yang dipilih',
   'browse.autoRefresh': 'Muat ulang otomatis',
   'browse.autoOff': 'Muat ulang otomatis mati',
   'browse.autoEvery': 'Setiap {n} dtk',
@@ -429,7 +432,6 @@ export default {
   'browse.rowUpdated': 'Baris diperbarui',
   'browse.noPrimaryKey': 'Pengeditan memerlukan kunci utama',
   'browse.loadFailed': 'Baris tidak dapat dimuat',
-  'browse.error.save': 'Tidak dapat menyimpan',
   'browse.openInEditor': 'Buka di editor SQL',
   'browse.range': '{from}–{to} dari {total}',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -486,6 +488,8 @@ export default {
   'filter.add': 'Tambah kondisi',
   'filter.remove': 'Hapus kondisi',
   'filter.clear': 'Bersihkan',
+  'filter.saved': 'Filter tersimpan',
+  'filter.save': 'Simpan filter',
   'filter.apply': 'Terapkan',
   'filter.column': 'Kolom',
   'filter.operator': 'Operator',
@@ -519,6 +523,8 @@ export default {
   'grid.copyRowsTsv': 'Salin {n} baris sebagai TSV',
   'grid.copyJson': 'Salin sebagai JSON',
   'grid.copySql': 'Salin sebagai SQL INSERT',
+  'grid.copyUpdate': 'Salin sebagai SQL UPDATE',
+  'grid.copyWhere': 'Salin sebagai SQL WHERE',
   'grid.copiedRows': '{n} baris disalin',
   'grid.copyFailed': 'Gagal menyalin',
   'rowform.titleInsert': 'Sisipkan baris ke {table}',
@@ -556,6 +562,10 @@ export default {
   'sql.format': 'Format',
   'sql.limit': 'Batas baris',
   'sql.limitN': 'Batas {n}',
+  'sql.params.title': 'Nilai variabel',
+  'sql.params.text': 'Teks',
+  'sql.params.number': 'Angka',
+  'sql.params.invalid': 'Masukkan angka',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': 'Hasil',
   'sql.noResults': 'Jalankan kueri untuk melihat hasil',

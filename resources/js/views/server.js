@@ -11,6 +11,7 @@ import { t, fmtNumber, fmtBytes, fmtUptime } from '../i18n/index.js';
 import { api } from '../api.js';
 import { href, navigate } from '../router.js';
 import { getOverview, getDatabases, invalidate } from '../data.js';
+import { isSystemDatabase } from '../session.js';
 
 const quick = (label, ic, link, show = true) => (show ? h('a', { href: link, class: 'btn btn-sm' }, icon(ic), label) : null);
 
@@ -19,6 +20,7 @@ function databaseList({ conn, caps, readOnly: ro }, initial) {
   let dbs = initial;
   let filter = '';
   const canCreate = caps.create_database !== false && !ro;
+  const canDrop = (name) => canCreate && !isSystemDatabase(conn, name);
   const listBox = h('div', { class: 'card overflow-hidden' });
   const filterIn = h('input', { type: 'search', class: 'input input-sm w-full sm:w-56', placeholder: t('server.filterDbs'), 'aria-label': t('server.filterDbs'), onInput: debounce(() => { filter = filterIn.value.trim().toLowerCase(); renderList(); }, 100) });
 
@@ -26,7 +28,7 @@ function databaseList({ conn, caps, readOnly: ro }, initial) {
     { label: t('sidebar.menu.open'), icon: 'database', onSelect: () => navigate(href.db(conn, name)) },
     { label: t('sidebar.menu.newQuery'), icon: 'terminal', onSelect: () => navigate(href.sql(conn, { db: name })) },
     { label: t('sidebar.menu.export'), icon: 'download', onSelect: () => navigate(href.export(conn, { db: name })) },
-    ...(ro ? [] : [
+    ...(!canDrop(name) ? [] : [
       { separator: true },
       { label: t('server.dropDb'), icon: 'trash', danger: true, onSelect: () => dropDb(name) },
     ]),
@@ -41,7 +43,7 @@ function databaseList({ conn, caps, readOnly: ro }, initial) {
       h('td', { class: 'hidden text-muted sm:table-cell' }, h('span', { class: 'font-mono text-xs' }, d.collation || '—')),
       h('td', { class: 'num' }, d.tables === undefined || d.tables === null ? '—' : fmtNumber(d.tables)),
       h('td', { class: 'num' }, fmtBytes(d.size)),
-      h('td', { class: 'w-10 text-end' }, canCreate
+      h('td', { class: 'w-10 text-end' }, canDrop(d.name)
         ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('server.dropDbNamed', { name: d.name }), title: t('server.dropDb'), onClick: () => dropDb(d.name) }, icon('trash'))
         : null))));
     bindContextMenu(tbody, (e) => {

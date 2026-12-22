@@ -4,6 +4,8 @@
  * @module views/_browse-toolbar
  */
 import { h, cls, debounce } from '../ui/dom.js';
+import { createSavedFiltersButton } from './_browse-filters.js';
+import { keepOnOneRow } from '../ui/toolbar.js';
 import { icon } from '../ui/icons.js';
 import { createFilterBuilder } from '../ui/filterbuilder.js';
 import { bindMenu } from '../ui/menu.js';
@@ -13,45 +15,27 @@ import { highlightSql } from '../sql/highlight.js';
 
 const SEARCH_MIN = 176; // px
 
-// labels: `tb-label` (+ `tb-label-low`, dropped first) collapse to icon-only when the toolbar is too narrow (fitToOneRow)
+// labels: `tb-label` (+ `tb-label-low`, dropped first) collapse to icon-only when the toolbar is too narrow (ui/toolbar.js)
 const toolButton = (ic, label, onClick, extra = '', low = false) => h('button', { type: 'button', class: `btn btn-sm ${extra}`, onClick, 'aria-label': label, title: label },
   icon(ic), h('span', { class: cls('tb-label hidden md:inline', low && 'tb-label-low') }, label));
 
 /**
- * Long labels (e.g. German) first drop the low-priority labels, then all secondary ones
- * (icon-only, names stay in aria-label/title), so the toolbar stays one row and the search box
- * keeps a usable width.
- */
-function fitToOneRow(toolbar, searchBox) {
-  if (!toolbar.isConnected) return;
-  const fits = () => {
-    const items = [...toolbar.children].filter((c) => c.getClientRects().length);
-    const rowBottom = items[0] ? items[0].getBoundingClientRect().bottom : 0;
-    return !items.some((c) => c.getBoundingClientRect().top >= rowBottom) && searchBox.getBoundingClientRect().width >= SEARCH_MIN;
-  };
-  toolbar.classList.remove('toolbar-compact-1', 'toolbar-compact-2');
-  if (fits()) return;
-  toolbar.classList.add('toolbar-compact-1');
-  if (fits()) return;
-  toolbar.classList.add('toolbar-compact-2');
-}
-
-/**
  * Filter panel with its toolbar button (shows the number of active filters).
  * @param {object} state  createBrowseState()
+ * @param {string} scope  tableScope()
  * @param {(filters: object[]) => Promise<void>} onApply
  */
-export function createFilterPanel(state, onApply) {
+export function createFilterPanel(state, scope, onApply) {
   const count = h('span', { class: 'badge badge-accent h-4 px-1 text-[10px]', hidden: true });
   const button = h('button', { type: 'button', class: 'btn btn-sm', 'aria-pressed': 'false', 'aria-controls': 'browse-filters', 'aria-label': t('filter.title'), title: t('filter.title'), onClick: () => show(panel.hidden) },
     icon('list-filter'), h('span', { class: 'tb-label hidden md:inline' }, t('filter.title')), ' ', count);
   const panel = h('div', { id: 'browse-filters', class: 'reveal', hidden: true });
   let builder = null;
 
-  function show(on) {
+  function show(on, focus = true) {
     panel.hidden = !on;
     button.setAttribute('aria-pressed', String(on));
-    if (on && builder) builder.focus();
+    if (on && focus && builder) builder.focus();
   }
   return {
     button,
@@ -59,15 +43,26 @@ export function createFilterPanel(state, onApply) {
     /** The columns are known after the first load: build the form (open when filters are active). */
     ensureBuilder(columns) {
       if (builder) return;
-      builder = createFilterBuilder({ columns, value: state.filters, onApply });
+      const tools = createSavedFiltersButton({
+        scope,
+        current: () => builder.getValue(),
+        onApply: (filters) => { builder.setValue(filters); onApply(filters); },
+      });
+      builder = createFilterBuilder({ columns, value: state.filters, onApply, tools });
       panel.replaceChildren(builder.el);
       if (state.filters.length) show(true);
+    },
+    /** Show filters that were added outside the form. */
+    sync() {
+      builder?.setValue(state.filters);
+      show(true, false);
+      this.updateCount();
     },
     updateCount() {
       const n = state.filters.length;
       count.hidden = !n;
       count.textContent = String(n);
-      // the label may be collapsed to the icon (fitToOneRow): the name carries the count
+      // the label may be collapsed to the icon (ui/toolbar.js): the name carries the count
       button.setAttribute('aria-label', n ? `${t('filter.title')} ${fmtNumber(n)}` : t('filter.title'));
     },
   };
@@ -151,8 +146,7 @@ export function createToolbar({ state, readOnly, actions, filterButton, columnBu
     h('div', { class: 'flex-1 max-sm:hidden' }),
     insertBtn, editBtn, dupBtn, delBtn, exportBtn, linkBtn, recordBtn, modeBtn, moreBtn, autoRefresh.button, refreshBtn);
 
-  const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => fitToOneRow(el, searchBox)) : null;
-  observer?.observe(el);
+  const fit = keepOnOneRow(el, () => searchBox.getBoundingClientRect().width >= SEARCH_MIN);
 
   return {
     el,
@@ -169,8 +163,8 @@ export function createToolbar({ state, readOnly, actions, filterButton, columnBu
       const delLabel = n > 1 ? plural('browse.deleteRows', n) : t('browse.delete');
       delBtn.querySelector('span').textContent = delLabel;
       delBtn.setAttribute('aria-label', delLabel);
-      fitToOneRow(el, searchBox);
+      fit.update();
     },
-    dispose: () => observer?.disconnect(),
+    dispose: fit.dispose,
   };
 }

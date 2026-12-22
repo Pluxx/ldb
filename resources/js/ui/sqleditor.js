@@ -190,7 +190,7 @@ export function createSqlEditor(o = {}) {
     if (edits.handleKey(e)) e.preventDefault();
   });
 
-  ta.addEventListener('blur', () => setTimeout(popup.close, 100));
+  ta.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== ta) popup.close(); }, 100)); // not when the focus is back by then
   ta.addEventListener('click', popup.close);
   ta.addEventListener('keyup', (e) => {
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {

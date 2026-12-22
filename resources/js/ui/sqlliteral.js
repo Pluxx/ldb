@@ -9,7 +9,7 @@
  * @module ui/sqlliteral
  */
 
-const PLAIN_NUMBER = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
+export const PLAIN_NUMBER = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 const SQLSRV_MAX_ROWS = 1000; // T-SQL: at most 1000 rows per VALUES list
 
 /**
@@ -27,6 +27,12 @@ export function dialectOf(driver, quote) {
 export function quoteIdent(name, dialect) {
   const q = dialect === 'mysql' ? '`' : '"';
   return q + String(name).split(q).join(q + q) + q;
+}
+
+/** SELECT of the first 100 rows of a table. */
+export function firstRowsSql(table, dialect, where = '') {
+  const top = dialect === 'sqlsrv';
+  return `SELECT ${top ? 'TOP 100 ' : ''}*\nFROM ${quoteIdent(table, dialect)}${where ? `\nWHERE ${where}` : ''}${top ? '' : '\nLIMIT 100'};`;
 }
 
 const isBinary = (v) => v !== null && typeof v === 'object' && v.$binary !== undefined;
@@ -100,4 +106,42 @@ export function insertSql({ table, columns, rows, dialect }) {
     parts.push(`${head}${rows.slice(i, i + size).map(tuple).join(',\n')};`);
   }
   return parts.join('\n');
+}
+
+/** `a = 1 AND b = 'x'` for the key columns of a row; null when a key value is missing (new row, binary). */
+function keyCondition(columns, row, dialect) {
+  const parts = columns.flatMap((c, i) => (c.primary ? [[c, row[i]]] : []));
+  if (!parts.length || parts.some(([, v]) => v === null || v === undefined || isBinary(v))) return null;
+  return parts.map(([c, v]) => `${quoteIdent(c.name, dialect)} = ${sqlLiteral(v, dialect, { numeric: !!c.numeric })}`).join(' AND ');
+}
+
+/**
+ * One UPDATE per row, found by its primary key. Left out: generated columns, and binary cells (not loaded).
+ * @param {object} o
+ * @param {string} o.table
+ * @param {{name: string, numeric?: boolean, primary?: boolean, generated?: boolean}[]} o.columns
+ * @param {any[][]} o.rows
+ * @param {string} o.dialect
+ * @returns {string}  '' when no row can be addressed
+ */
+export function updateSql({ table, columns, rows, dialect }) {
+  return rows.map((row) => {
+    const where = keyCondition(columns, row, dialect);
+    const set = columns.flatMap((c, i) => (c.primary || c.generated || row[i] === undefined || isBinary(row[i]) ? []
+      : [`${quoteIdent(c.name, dialect)} = ${sqlLiteral(row[i], dialect, { numeric: !!c.numeric })}`]));
+    return where && set.length ? `UPDATE ${quoteIdent(table || 'table', dialect)} SET ${set.join(', ')} WHERE ${where};` : '';
+  }).filter(Boolean).join('\n');
+}
+
+/** WHERE clause that finds the rows by their primary key (parameters and '' as in updateSql). */
+export function whereSql({ columns, rows, dialect }) {
+  const keys = columns.map((c, i) => ({ ...c, i })).filter((c) => c.primary);
+  const found = rows.map((row) => keyCondition(columns, row, dialect));
+  const known = rows.filter((_, i) => found[i]);
+  if (!known.length) return '';
+  if (keys.length === 1 && known.length > 1) {
+    return `WHERE ${quoteIdent(keys[0].name, dialect)} ${inList(known.map((r) => r[keys[0].i]), dialect, { numeric: !!keys[0].numeric })}`;
+  }
+  const conditions = found.filter(Boolean);
+  return `WHERE ${conditions.length === 1 ? conditions[0] : conditions.map((c) => `(${c})`).join('\n   OR ')}`;
 }

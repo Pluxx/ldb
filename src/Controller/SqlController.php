@@ -143,18 +143,29 @@ final class SqlController extends AbstractController
         return ['sql' => (new SqlFormatter())->format($sql)];
     }
 
-    /** @return array{tables:object,functions:array,keywords:array} */
+    /** @return array{tables:object,relations:array,functions:array,keywords:array} */
     public function completions(): array
     {
         $db = $this->dbWithDatabase();
         $tables = $this->bulkColumns($db);
-        if ($tables === null) {
+        $relations = [];
+        if ($tables !== null) {
+            $relations = $this->bulkRelations($db);
+        } else {
             $tables = [];
             foreach (array_slice($db->listTables(), 0, 500) as $t) {
                 $name = (string) $t['name'];
                 try {
                     $info = $db->tableInfo($name);
                     $tables[$name] = array_map(static fn(array $c): string => (string) $c['name'], $info['columns'] ?? []);
+                    foreach ($info['foreign_keys'] ?? [] as $fk) {
+                        $relations[] = [
+                            'table' => $name,
+                            'columns' => $fk['columns'],
+                            'ref_table' => $fk['ref_table'],
+                            'ref_columns' => $fk['ref_columns'],
+                        ];
+                    }
                 } catch (\Throwable $e) {
                     $tables[$name] = [];
                 }
@@ -169,7 +180,7 @@ final class SqlController extends AbstractController
             $keywords = array_values($words);
             $functions = [];
         }
-        return ['tables' => (object) $tables, 'functions' => $functions, 'keywords' => $keywords];
+        return ['tables' => (object) $tables, 'relations' => $relations, 'functions' => $functions, 'keywords' => $keywords];
     }
 
     /**
@@ -210,6 +221,60 @@ final class SqlController extends AbstractController
             return $tables;
         } catch (\PDOException $e) {
             return null;
+        }
+    }
+
+    /**
+     * Foreign keys between tables of the current database / schema (suggested join conditions).
+     * @return list<array{table:string,columns:string[],ref_table:string,ref_columns:string[]}>
+     */
+    private function bulkRelations(DriverInterface $db): array
+    {
+        switch ($db::id()) {
+            case 'mysql':
+                $sql = 'SELECT CONSTRAINT_NAME, TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME'
+                    . ' FROM information_schema.KEY_COLUMN_USAGE'
+                    . ' WHERE TABLE_SCHEMA = ? AND REFERENCED_TABLE_SCHEMA = TABLE_SCHEMA'
+                    . ' ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION';
+                $params = [$db->currentDatabase()];
+                break;
+            case 'pgsql':
+                $sql = 'SELECT con.oid, c.relname, a.attname, rc.relname, ra.attname FROM pg_constraint con'
+                    . ' JOIN pg_class c ON c.oid = con.conrelid JOIN pg_class rc ON rc.oid = con.confrelid'
+                    . ' JOIN pg_namespace n ON n.oid = c.relnamespace AND n.oid = rc.relnamespace'
+                    . ' CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(col, ref_col, ord)'
+                    . ' JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.col'
+                    . ' JOIN pg_attribute ra ON ra.attrelid = rc.oid AND ra.attnum = k.ref_col'
+                    . " WHERE con.contype = 'f' AND n.nspname = ? ORDER BY c.relname, con.conname, k.ord";
+                $params = [$db->currentSchema() ?? 'public'];
+                break;
+            case 'sqlsrv':
+                $sql = 'SELECT fk.object_id, t.name, c.name, rt.name, rc.name FROM sys.foreign_keys fk'
+                    . ' JOIN sys.tables t ON t.object_id = fk.parent_object_id'
+                    . ' JOIN sys.tables rt ON rt.object_id = fk.referenced_object_id AND rt.schema_id = t.schema_id'
+                    . ' JOIN sys.foreign_key_columns k ON k.constraint_object_id = fk.object_id'
+                    . ' JOIN sys.columns c ON c.object_id = t.object_id AND c.column_id = k.parent_column_id'
+                    . ' JOIN sys.columns rc ON rc.object_id = rt.object_id AND rc.column_id = k.referenced_column_id'
+                    . ' WHERE SCHEMA_NAME(t.schema_id) = ? ORDER BY t.name, fk.name, k.constraint_column_id';
+                $params = [$db->currentSchema() ?? 'dbo'];
+                break;
+            default:
+                return [];
+        }
+        try {
+            $stmt = $db->pdo()->prepare($sql);
+            $stmt->execute($params);
+            $relations = [];
+            while (($row = $stmt->fetch(\PDO::FETCH_NUM)) !== false) {
+                [$id, $table, $column, $refTable, $refColumn] = array_map('strval', $row);
+                $key = $table . "\0" . $id;
+                $relations[$key] ??= ['table' => $table, 'columns' => [], 'ref_table' => $refTable, 'ref_columns' => []];
+                $relations[$key]['columns'][] = $column;
+                $relations[$key]['ref_columns'][] = $refColumn;
+            }
+            return array_values($relations);
+        } catch (\PDOException $e) {
+            return []; // the other suggestions work without them
         }
     }
 

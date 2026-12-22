@@ -1,5 +1,5 @@
 /**
- * UI strings: Vietnamese (Tiếng Việt). Translated from en.js (same keys). Missing keys fall back to English.
+ * UI strings: Vietnamese (Tiếng Việt). Translated from en.js (same keys).
  */
 export default {
   'common.cancel': 'Hủy',
@@ -117,6 +117,8 @@ export default {
   'palette.pinToggle': 'ghim / bỏ ghim',
   'palette.open': 'Tìm kiếm hoặc chuyển đến…',
   'palette.label': 'Bảng lệnh',
+  'shortcuts.title': 'Phím tắt',
+  'shortcuts.comment': 'Chuyển dòng thành chú thích hoặc bỏ chú thích',
   'palette.placeholder': 'Nhập tên bảng, cơ sở dữ liệu hoặc lệnh…',
   'palette.empty': 'Không có kết quả',
   'palette.navigate': 'di chuyển',
@@ -382,6 +384,8 @@ export default {
   'browse.hideColumn': 'Ẩn cột',
   'browse.columnHidden': 'Đã ẩn cột {column}',
   'browse.recordView': 'Xem bản ghi',
+  'browse.referencing': 'Các hàng tham chiếu đến hàng này',
+  'browse.setSelected': 'Đặt {column} trong các hàng đã chọn',
   'browse.autoRefresh': 'Tự động làm mới',
   'browse.autoOff': 'Tắt tự động làm mới',
   'browse.autoEvery': 'Mỗi {n} giây',
@@ -428,7 +432,6 @@ export default {
   'browse.rowUpdated': 'Đã cập nhật hàng',
   'browse.noPrimaryKey': 'Cần có khóa chính để chỉnh sửa',
   'browse.loadFailed': 'Không thể tải các hàng',
-  'browse.error.save': 'Không thể lưu',
   'browse.openInEditor': 'Mở trong trình soạn thảo SQL',
   'browse.range': '{from}–{to} trong {total}',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -485,6 +488,8 @@ export default {
   'filter.add': 'Thêm điều kiện',
   'filter.remove': 'Xóa điều kiện',
   'filter.clear': 'Xóa bộ lọc',
+  'filter.saved': 'Bộ lọc đã lưu',
+  'filter.save': 'Lưu bộ lọc',
   'filter.apply': 'Áp dụng',
   'filter.column': 'Cột',
   'filter.operator': 'Toán tử',
@@ -518,6 +523,8 @@ export default {
   'grid.copyRowsTsv': 'Sao chép {n} hàng dạng TSV',
   'grid.copyJson': 'Sao chép dạng JSON',
   'grid.copySql': 'Sao chép dạng SQL INSERT',
+  'grid.copyUpdate': 'Sao chép dạng SQL UPDATE',
+  'grid.copyWhere': 'Sao chép dạng SQL WHERE',
   'grid.copiedRows': 'Đã sao chép {n} hàng',
   'grid.copyFailed': 'Sao chép không thành công',
   'rowform.titleInsert': 'Chèn hàng vào {table}',
@@ -555,6 +562,10 @@ export default {
   'sql.format': 'Định dạng',
   'sql.limit': 'Giới hạn hàng',
   'sql.limitN': 'Giới hạn {n}',
+  'sql.params.title': 'Giá trị của các biến',
+  'sql.params.text': 'Văn bản',
+  'sql.params.number': 'Số',
+  'sql.params.invalid': 'Nhập một số',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': 'Kết quả',
   'sql.noResults': 'Chạy một truy vấn để xem kết quả',

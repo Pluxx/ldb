@@ -10,6 +10,7 @@ import { t } from '../i18n/index.js';
 import { api } from '../api.js';
 import { href, navigate, currentRoute } from '../router.js';
 import { invalidate } from '../data.js';
+import { isSystemDatabase } from '../session.js';
 import { isTablePinned, toggleTablePin, forgetTable } from '../nav/live.js';
 
 /**
@@ -57,7 +58,7 @@ function databaseMenu(conn, { kind, db, schema, name }) {
     { label: t('sidebar.menu.export'), icon: 'download', onSelect: () => navigate(href.export(conn, { db, schema })) },
     { label: t('sidebar.menu.refresh'), icon: 'refresh', onSelect: () => invalidate(conn, db) },
     { label: t('common.copyName'), icon: 'copy', onSelect: () => copyName(name) },
-    ...(kind === 'db' ? [{ separator: true }, { label: t('server.dropDb'), icon: 'trash', danger: true, write: true, onSelect: () => dropDb(conn, db) }] : []),
+    ...(kind === 'db' && !isSystemDatabase(conn, db) ? [{ separator: true }, { label: t('server.dropDb'), icon: 'trash', danger: true, write: true, onSelect: () => dropDb(conn, db) }] : []),
   ];
 }
 

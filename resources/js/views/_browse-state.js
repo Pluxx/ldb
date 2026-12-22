@@ -50,8 +50,19 @@ export function createBrowseState(params, { readOnly }) {
     /** Rows of the grid: the loaded page followed by staged new rows. */
     rows: () => state.pending.rows(),
     columnNames: () => (state.result?.columns || []).map((c) => c.name),
+    /** Rows per page as the server cut them (max_rows_browse may be lower than the chosen size). */
+    pageSize: () => state.result?.per_page || state.perPage,
+    /** Rows counted by "Last page"; replaces the server's estimate until rows may have changed. */
+    counted: null,
+    /** The total is the server's estimate: the real number of rows is a bit lower or higher. */
+    isEstimate: () => !!state.result?.total_estimated && state.counted === null,
+    hasNext() {
+      const pages = state.totalPages();
+      if (!pages || state.result.total_estimated) return (state.result?.rows?.length || 0) === state.pageSize();
+      return state.page < pages;
+    },
     /** 0 = unknown (no total). */
-    totalPages: () => (state.result?.total === null || state.result?.total === undefined ? 0 : Math.max(1, Math.ceil(state.result.total / state.perPage))),
+    totalPages: () => (state.result?.total === null || state.result?.total === undefined ? 0 : Math.max(1, Math.ceil(state.result.total / state.pageSize()))),
     /** Existing rows can be updated / deleted. */
     canWrite: () => !readOnly && !!state.result?.editable && !!state.result?.primary_key?.length,
 

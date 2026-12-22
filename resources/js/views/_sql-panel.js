@@ -43,7 +43,7 @@ export function createSidePanel({ saved, onOpenSql, onOpenSaved, onCopyLink }) {
   let modal = null;
   let filter = '';
 
-  const kindButton = (id, ic, label) => h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-pressed': 'false', title: label, onClick: () => toggle(id) }, icon(ic), h('span', { class: 'hidden md:inline' }, label));
+  const kindButton = (id, ic, label) => h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-pressed': 'false', title: label, 'aria-label': label, onClick: () => toggle(id) }, icon(ic), h('span', { class: 'tb-label hidden md:inline' }, label));
   const historyBtn = kindButton('history', 'history', t('sql.history'));
   const savedBtn = kindButton('saved', 'bookmark', t('savedQueries.title'));
 

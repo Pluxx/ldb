@@ -2,11 +2,10 @@
  * Internationalisation: translation lookup, plurals and Intl formatting.
  *
  * Locale files live in ./locales/<code>.js and `export default { "ns.key": "Text {param}" }`.
- * `en` is the source locale and is bundled statically as the fallback for missing keys;
- * every other locale is code-split and fetched with import() only when selected.
+ * Every locale is code-split and only the selected one is fetched. There is no fallback for single
+ * keys: bin/check-i18n.py --strict (CI) guarantees that all locales have every key of `en`.
  * @module i18n
  */
-import en from './locales/en.js';
 import { storage } from '../store.js';
 
 /** Supported UI locales with their native names (shown in the language picker). */
@@ -35,6 +34,7 @@ export const LOCALES = [
 const RTL = new Set(['ar', 'he', 'ur']);
 
 const loaders = {
+  en: () => import('./locales/en.js'),
   de: () => import('./locales/de.js'),
   ja: () => import('./locales/ja.js'),
   'zh-CN': () => import('./locales/zh-CN.js'),
@@ -57,7 +57,7 @@ const loaders = {
 };
 
 let current = 'en';
-let messages = en;
+let messages = {};
 let pluralRules = new Intl.PluralRules('en');
 const numberFormats = new Map();
 const warned = new Set();
@@ -82,17 +82,18 @@ export function detectLocale() {
  * Activate a locale: loads its messages, sets <html lang dir>, persists the choice.
  * @param {string} code
  * @param {{persist?: boolean}} [opts]
+ * @throws when the texts can't be loaded; the current language stays active
  */
 export async function setLocale(code, { persist = true } = {}) {
   if (!LOCALES.some((l) => l.code === code)) code = 'en';
-  let msgs = en;
-  if (code !== 'en' && loaders[code]) {
-    try {
-      msgs = (await loaders[code]()).default || {};
-    } catch (e) {
-      console.error('Failed to load locale', code, e);
-      code = 'en';
-    }
+  let msgs;
+  try {
+    msgs = (await loaders[code]()).default;
+  } catch (e) {
+    if (code === 'en' || Object.keys(messages).length) throw e; // no texts at all yet: at least English
+    console.error('Failed to load locale', code, e);
+    code = 'en';
+    msgs = (await loaders.en()).default;
   }
   current = code;
   messages = msgs;
@@ -116,13 +117,13 @@ function interpolate(str, params) {
 }
 
 /**
- * Translate a key. Missing keys fall back to English, then to the key itself.
+ * Translate a key; a missing key is returned as it is.
  * @param {string} key  namespaced key, e.g. "browse.toolbar.refresh"
  * @param {Record<string, string|number>} [params]  values for {placeholders}
  * @returns {string}
  */
 export function t(key, params) {
-  const str = messages[key] ?? en[key];
+  const str = messages[key];
   if (str === undefined) {
     if (!warned.has(key)) { warned.add(key); console.warn('Missing i18n key', key); }
     return key;
@@ -140,7 +141,7 @@ export function t(key, params) {
 export function plural(key, n, params = {}) {
   const cat = pluralRules.select(n);
   const k = `${key}.${cat}`;
-  const str = messages[k] ?? messages[`${key}.other`] ?? en[`${key}.${new Intl.PluralRules('en').select(n)}`] ?? en[`${key}.other`];
+  const str = messages[k] ?? messages[`${key}.other`];
   if (str === undefined) return key;
   return interpolate(str, { n: fmtNumber(n), ...params });
 }

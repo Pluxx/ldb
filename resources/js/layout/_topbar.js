@@ -5,7 +5,7 @@
 import { h, cls, isMac } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { bindMenu } from '../ui/menu.js';
-import { openPalette } from '../ui/palette.js';
+import { togglePalette, preloadPalette } from '../palette.js';
 import { t, LOCALES, locale } from '../i18n/index.js';
 import { appStore, storage } from '../store.js';
 import { href, navigate } from '../router.js';
@@ -105,7 +105,9 @@ export function createPaletteButton() {
     type: 'button',
     class: 'flex h-9 min-w-0 items-center gap-2 border border-border-strong px-2.5 text-[13px] text-muted hover:border-fg hover:text-fg max-md:w-9 max-md:justify-center max-md:px-0 md:w-64',
     'aria-keyshortcuts': isMac() ? 'Meta+K' : 'Control+K',
-    onClick: () => openPalette(),
+    onClick: togglePalette,
+    onPointerenter: preloadPalette,
+    onFocus: preloadPalette,
   // name = the visible text (WCAG 2.5.3), kept for screen readers on narrow screens where only the icon shows
   }, icon('search'), h('span', { class: 'flex-1 truncate text-start max-md:sr-only' }, t('palette.open')),
   // the shortcut hint is announced through aria-keyshortcuts, not as part of the name

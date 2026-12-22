@@ -174,7 +174,7 @@ Downloads (export) stream a file instead of JSON (`action=export.download`, form
 | `db.indexHealth` | `conn,db,schema?` (read-only; `Insights\IndexHealth` over `DriverInterface::indexCatalog()` + `indexUsage()`) | `{driver,tables,indexes,duplicates:[{table,index,columns,unique,constraint,duplicate_of,drop_sql}],redundant:[{table,index,columns,covered_by,covered_by_columns,drop_sql}],unused:{available,reason(disabled\|no_privilege\|unsupported\|error),source,since(ISO UTC),resets_on_restart,items:[{table,index,columns,scans,drop_sql}]},no_primary_key:[{table,unique_index}],unindexed_foreign_keys:[{table,name,columns,ref_table}]}`; `drop_sql` is text to copy (null when not droppable), never executed |
 | `table.info` | `conn,db,schema?,table` | `TableInfo` (see interface) |
 | `table.ddl` | `…table,type?(table/view/routine/trigger)` | `{sql}` |
-| `table.browse` | `…table,page,per_page,order:[{column,dir}],filters:[{column,op,value}],search?,run_id?` | `BrowseResult` (error code `cancelled` when stopped via `sql.cancel`) |
+| `table.browse` | `…table,page,last_page?(count, then answer with the last page),per_page,order:[{column,dir}],filters:[{column,op,value}],search?,run_id?` | `BrowseResult` (error code `cancelled` when stopped via `sql.cancel`) |
 | `table.insert` | `…table,values:{col:val}` | `{affected,insert_id}` |
 | `table.update` | `…table,key:{pkcol:val},values:{col:val}` | `{affected}` |
 | `table.delete` | `…table,keys:[{pkcol:val}]` | `{affected}` |
@@ -198,7 +198,7 @@ Downloads (export) stream a file instead of JSON (`action=export.download`, form
 | `sql.explain` | `conn,db?,sql,run_id?` | `QueryResult` (error code `cancelled` when stopped) |
 | `sql.cancel` | `conn,run_id` | `{cancelled,found}`; stops the running `sql.execute`, `sql.explain` or `table.browse` of this session with that `run_id` |
 | `sql.format` | `sql` | `{sql}` |
-| `sql.completions` | `conn,db,schema?` | `{tables:{name:[cols]}, functions:[…], keywords:[…]}` |
+| `sql.completions` | `conn,db,schema?` | `{tables:{name:[cols]}, relations:[{table,columns,ref_table,ref_columns}], functions:[…], keywords:[…]}` |
 | `diff.compare` | `source:{conn,db,schema?},target:{conn,db,schema?},options:{include:{tables,views,routines,triggers,events},ignore:{comments,auto_increment,collation,column_order,definer},detect_renames}` (both connections of this session, same driver, else 400) | `{changes:[Change],summary,driver,options,source,target}` |
 | `diff.plan` | same + `selected?:[change id]`, `exclude_destructive?` | `{statements:[{sql,phase,changes,tx_control,destructive}],sql,warnings:[{code,params,change}],included,excluded,hash}` |
 | `diff.apply` | same + `conn` (= target.conn; WRITE), `hash` (from diff.plan), `tx` (atomic/none) | ScriptRunner result + `{failed,statements,plan_warnings}`; 409 `stale` when the recomputed plan differs |
@@ -227,7 +227,7 @@ Trigger = {name,timing,event,statement}
 TableInfo = {name,type,columns:[Column],indexes:[Index],foreign_keys:[ForeignKey],
              referenced_by:[ForeignKey+{table}],triggers:[Trigger],options:{engine,collation,comment,rows,auto_increment}}
 BrowseResult = {columns:[{name,type,nullable,primary,fk:?{table,column}}],rows:[[…]],
-                total:int|null,primary_key:[string],editable:bool,sql:string,time_ms:float}
+                page:int,per_page:int (capped by max_rows_browse),total:int|null,total_estimated?:true (rows may exist beyond total),referenced_by:[{table,schema,columns,ref_columns}],primary_key:[string],editable:bool,sql:string,time_ms:float}
 QueryResult = {sql,is_result_set:bool,columns:[{name,type?,table?}],rows:[[…]],
                affected:?int,insert_id:?string,time_ms:float,truncated:bool,error:?string,
                editable:?{table,primary_key:[string]},
@@ -340,7 +340,7 @@ MySQL `CALL p(?, @ldb_pN)` + `SELECT @ldb_pN` for OUT/INOUT, PG `SELECT * FROM f
   where `ctx = {conn, db, schema, table, tab, params, caps}`.
 - `ui/` contains shared components: `dom.js` (`h()` hyperscript helper), `toast.js`,
   `modal.js` (confirm/prompt/form dialogs), `datagrid.js`, `sqleditor.js`, `tabs.js`,
-  `icons.js` (inline SVG), `palette.js` (Ctrl/Cmd+K command palette, items in `palette-items.js`), `menu.js` (context menus),
+  `icons.js` (inline SVG), `palette.js` (dialog of the Ctrl/Cmd+K command palette; `resources/js/palette.js` loads it and its items from `palette-items.js` on first use), `menu.js` (context menus),
   `rowform.js` / `recordview.js` (row dialogs).
 - Modules named `_<name>.js` are private parts of the module or view next to them: `ui/_grid-*` (datagrid), `ui/_sqled-*`
   (SQL editor), `layout/_tree-*` (sidebar), `views/_browse-*`, `_sql-*`, `_import-*`, `_structure-*`, `_table-stats-*`,
@@ -360,7 +360,7 @@ MySQL `CALL p(?, @ldb_pN)` + `SELECT @ldb_pN` for OUT/INOUT, PG `SELECT * FROM f
   loaded with dynamic `import()` (esbuild code-splitting) so only the active locale is downloaded.
   `resources/js/i18n/index.js` exports `t(key, params?)`, `plural(key, n)` (Intl.PluralRules,
   keys `key.one`/`key.other`/…), `fmtNumber`, `fmtBytes`, `fmtDate` (Intl), `setLocale`, `locale()`,
-  `dir()`. Missing keys fall back to `en`. Locale = localStorage `ldb.locale` → navigator.languages → en.
+  `dir()`. No fallback for single keys (CI checks that every locale is complete); a locale file that fails to load is replaced by `en`. Locale = localStorage `ldb.locale` → navigator.languages → en.
   Do NOT hard-code user-visible strings in views or components; always use `t()`.
 - RTL: set `<html lang dir>`; layout uses ONLY logical utilities (`ms-* me-* ps-* pe-* start-* end-*
   text-start text-end border-s border-e`), never left/right variants; directional

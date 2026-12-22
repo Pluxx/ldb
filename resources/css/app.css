@@ -15,6 +15,11 @@
  */
 @import "tailwindcss" source(none);
 @source "../js";
+/* no class names in these; plain words like "blur" would only add unused rules */
+@source not "../js/i18n";
+@source not "../js/dev";
+@source not "../js/**/*.test.mjs";
+@source not inline("{blur,filter,!filter,resize,transform,ring,container,collapse,grow,shrink,static,transition,visible}");
 
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
@@ -204,7 +209,7 @@
   *, *::before, *::after, ::backdrop {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important; /* a tiny duration would still animate every property of every element */
     scroll-behavior: auto !important;
   }
 }
@@ -571,6 +576,9 @@
    fitToolbar). Unlayered so it wins over the md:inline utilities of the labels. */
 .toolbar-compact-1 .tb-label-low,
 .toolbar-compact-2 .tb-label { display: none; }
+
+/* A focused control scrolls clear of the action bar at the bottom of its page (WCAG 2.4.11). */
+main .overflow-auto:has(.sticky.bottom-0) { scroll-padding-bottom: 4.5rem; }
 
 /* Content width: views are capped and centered; canvas-like views (ER diagram) use the full area. */
 .view { width: 100%; max-width: 1600px; margin-inline: auto; }

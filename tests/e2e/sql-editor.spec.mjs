@@ -1,5 +1,6 @@
 // SQL editor: run, several result sets with their own export menus, history with timings,
 // error display and the risky-SQL confirmation.
+import { readFile } from 'node:fs/promises';
 import { test, expect, testDatabase, routes, go, waitForApi, dialog, clipboardText, LdbApi, isMobile } from './fixtures.mjs';
 
 const db = testDatabase(test, {
@@ -49,6 +50,27 @@ test.describe('SQL editor', () => {
     if (browserName !== 'chromium') return; // clipboard permissions are Chromium only
     await menu.getByRole('menuitem', { name: 'Copy as JSON' }).click();
     await expect.poll(async () => JSON.parse(await clipboardText(page))).toEqual([{ body: 'beta', id: 2 }, { body: 'gamma', id: 3 }]);
+  });
+
+  test('downloads the result as CSV', async ({ page, conn }) => {
+    await openEditor(page, conn);
+    await run(page, `SELECT id, NULL AS empty, 'a "b", c' AS quoted, -5 AS num, '=1+1' AS formula FROM notes WHERE id < 3 ORDER BY id`);
+    await results(page).getByRole('button', { name: 'Export', exact: true }).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: 'Download CSV' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe('result.csv');
+    expect(await readFile(await file.path(), 'utf8')).toBe('\uFEFFid,empty,quoted,num,formula\r\n1,,"a ""b"", c",-5,\'=1+1\r\n2,,"a ""b"", c",-5,\'=1+1');
+  });
+
+  test('the toolbar stays on one row', { tag: '@desktop-only' }, async ({ page, conn }) => {
+    await openEditor(page, conn);
+    const bar = page.getByRole('toolbar', { name: 'Query actions' });
+    for (const width of [1536, 1280, 1100]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(async () => (await bar.boundingBox()).height, `at ${width} px`).toBeLessThan(60);
+    }
+    await expect(bar.getByRole('button', { name: 'Format' })).toBeVisible();
   });
 
   test('history keeps the runs with their timings', async ({ page, conn }) => {

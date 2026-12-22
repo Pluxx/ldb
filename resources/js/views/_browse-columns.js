@@ -7,47 +7,25 @@ import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { openModal } from '../ui/modal.js';
 import { t, plural, fmtNumber } from '../i18n/index.js';
-import { storage } from '../store.js';
-import { connections } from '../session.js';
+import { readTableList, saveTableList } from './_table-storage.js';
 
-const COLS_KEY = 'browse.hiddenColumns'; // {"driver|server|db|schema|table": [hidden column names]}
-const COLS_MAX_TABLES = 200;
+const COLS_KEY = 'browse.hiddenColumns'; // hidden column names per table
 const COLS_SEARCH_FROM = 15;
-
-/** Storage key of a table's choice. */
-export function columnScope({ conn, db, schema, table }) {
-  const meta = connections().find((c) => String(c.id) === String(conn));
-  return [meta?.driver || '', meta?.server || meta?.preset || conn, db || '', schema || '', table].join('|');
-}
-
-function readHidden(scope) {
-  const v = (storage.get(COLS_KEY, {}) || {})[scope];
-  return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
-}
-
-function saveHidden(scope, hidden) {
-  const all = { ...(storage.get(COLS_KEY, {}) || {}) };
-  delete all[scope]; // re-insert last: the oldest tables are dropped first
-  if (hidden.size) all[scope] = [...hidden];
-  const keys = Object.keys(all);
-  keys.slice(0, Math.max(0, keys.length - COLS_MAX_TABLES)).forEach((k) => { delete all[k]; });
-  storage.set(COLS_KEY, all);
-}
 
 /**
  * Which columns are shown.
  * @param {object} o
- * @param {string} o.scope  columnScope()
+ * @param {string} o.scope  tableScope()
  * @param {string[]|null} o.limit  ?cols= limit for this visit; replaced by the first saved choice
  * @param {() => string[]} o.names  all column names of the loaded page
  */
 export function createColumnChoice({ scope, limit, names }) {
-  let hidden = new Set(readHidden(scope));
+  let hidden = new Set(readTableList(COLS_KEY, scope).filter((x) => typeof x === 'string'));
 
   function save(next) {
     hidden = next;
     limit = null;
-    saveHidden(scope, hidden);
+    saveTableList(COLS_KEY, scope, [...hidden]);
   }
   const choice = {
     /** Visible column names for the grid (null = all). */

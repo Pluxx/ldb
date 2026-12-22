@@ -1,5 +1,5 @@
 /**
- * UI strings: ja (Japanese). Translated from en.js (same keys); missing keys fall back to English.
+ * UI strings: ja (Japanese). Translated from en.js (same keys).
  */
 export default {
   // ---- common, generic words reused everywhere
@@ -129,6 +129,8 @@ export default {
   // ---- command palette
   'palette.open': '検索またはジャンプ…',
   'palette.label': 'コマンドパレット',
+  'shortcuts.title': 'キーボードショートカット',
+  'shortcuts.comment': '行のコメント化・解除',
   'palette.placeholder': 'テーブル、データベース、コマンドを入力…',
   'palette.empty': '結果がありません',
   'palette.navigate': '移動',
@@ -404,6 +406,8 @@ export default {
   'browse.hideColumn': 'カラムを非表示',
   'browse.columnHidden': 'カラム {column} を非表示にしました',
   'browse.recordView': 'レコード表示',
+  'browse.referencing': 'この行を参照している行',
+  'browse.setSelected': '選択した行の {column} を設定',
   'browse.autoRefresh': '自動更新',
   'browse.autoOff': '自動更新オフ',
   'browse.autoEvery': '{n} 秒ごと',
@@ -450,7 +454,6 @@ export default {
   'browse.rowUpdated': '行を更新しました',
   'browse.noPrimaryKey': '編集には主キーが必要です',
   'browse.loadFailed': '行を読み込めませんでした',
-  'browse.error.save': '保存できませんでした',
   'browse.openInEditor': 'SQLエディターで開く',
   'browse.range': '{from}–{to} / {total}',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -509,6 +512,8 @@ export default {
   'filter.add': '条件を追加',
   'filter.remove': '条件を削除',
   'filter.clear': 'クリア',
+  'filter.saved': '保存済みフィルター',
+  'filter.save': 'フィルターを保存',
   'filter.apply': '適用',
   'filter.column': 'カラム',
   'filter.operator': '演算子',
@@ -544,6 +549,8 @@ export default {
   'grid.copyRowsTsv': '{n} 行をTSVとしてコピー',
   'grid.copyJson': 'JSONとしてコピー',
   'grid.copySql': 'SQL INSERTとしてコピー',
+  'grid.copyUpdate': 'SQL UPDATEとしてコピー',
+  'grid.copyWhere': 'SQL WHEREとしてコピー',
   'grid.copiedRows': '{n} 行をコピーしました',
   'grid.copyFailed': 'コピーに失敗しました',
 
@@ -589,6 +596,10 @@ export default {
   'sql.format': '整形',
   'sql.limit': '行数の上限',
   'sql.limitN': '上限 {n}',
+  'sql.params.title': '変数の値',
+  'sql.params.text': 'テキスト',
+  'sql.params.number': '数値',
+  'sql.params.invalid': '数値を入力してください',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': '結果',
   'sql.noResults': 'クエリを実行すると結果が表示されます',

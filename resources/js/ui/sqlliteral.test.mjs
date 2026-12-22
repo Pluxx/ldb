@@ -1,7 +1,7 @@
 // Run: node --test resources/js/ui/sqlliteral.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dialectOf, quoteIdent, sqlLiteral, inList, insertSql } from './sqlliteral.js';
+import { dialectOf, quoteIdent, firstRowsSql, sqlLiteral, inList, insertSql, updateSql, whereSql } from './sqlliteral.js';
 
 test('dialectOf prefers the driver id and falls back to the quote', () => {
   assert.equal(dialectOf('sqlsrv'), 'sqlsrv');
@@ -14,6 +14,12 @@ test('identifiers double their quote character', () => {
   assert.equal(quoteIdent('a`b', 'mysql'), '`a``b`');
   assert.equal(quoteIdent('a"b', 'pgsql'), '"a""b"');
   assert.equal(quoteIdent('x', 'sqlsrv'), '"x"');
+});
+
+test('first rows: LIMIT, or TOP on SQL Server', () => {
+  assert.equal(firstRowsSql('a`b', 'mysql'), 'SELECT *\nFROM `a``b`\nLIMIT 100;');
+  assert.equal(firstRowsSql('t', 'sqlsrv'), 'SELECT TOP 100 *\nFROM "t";');
+  assert.equal(firstRowsSql('t', 'pgsql', '"a" ~* \'x\''), 'SELECT *\nFROM "t"\nWHERE "a" ~* \'x\'\nLIMIT 100;');
 });
 
 test('string literals per dialect', () => {
@@ -95,4 +101,17 @@ test('hostile values cannot end the literal early (PostgreSQL with either backsl
   assert.equal(out, evil);
   // No backslash: plain standard string, unchanged.
   assert.equal(sqlLiteral("it's", 'pgsql'), "'it''s'");
+});
+
+test('UPDATE and WHERE address rows by their primary key', () => {
+  const columns = [{ name: 'id', numeric: true, primary: true }, { name: 'name' }, { name: 'pic' }, { name: 'sum', generated: true }];
+  const rows = [['1', "O'Neil", { $binary: 3 }], ['2', null, null], [undefined, 'new', null]];
+  assert.equal(updateSql({ table: 't', columns, rows, dialect: 'mysql' }),
+    "UPDATE `t` SET `name` = 'O''Neil' WHERE `id` = 1;\nUPDATE `t` SET `name` = NULL, `pic` = NULL WHERE `id` = 2;");
+  assert.equal(whereSql({ columns, rows, dialect: 'pgsql' }), 'WHERE "id" IN (1, 2)');
+  assert.equal(whereSql({ columns, rows: rows.slice(0, 1), dialect: 'pgsql' }), 'WHERE "id" = 1');
+  assert.equal(whereSql({ columns, rows: rows.slice(2), dialect: 'pgsql' }), '');
+  const two = [{ name: 'a', numeric: true, primary: true }, { name: 'b', primary: true }];
+  assert.equal(whereSql({ columns: two, rows: [[1, 'x'], [2, 'y']], dialect: 'sqlite' }), `WHERE ("a" = 1 AND "b" = 'x')\n   OR ("a" = 2 AND "b" = 'y')`);
+  assert.equal(updateSql({ table: 't', columns: two, rows: [[1, 'x']], dialect: 'sqlite' }), '');
 });

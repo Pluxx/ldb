@@ -212,6 +212,9 @@ export function downloadText(filename, content, mime = 'text/plain;charset=utf-8
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+/** Download CSV text; the byte order mark tells spreadsheets that it is UTF-8. */
+export const downloadCsv = (filename, csv) => downloadText(filename, `\uFEFF${csv}`, 'text/csv;charset=utf-8');
+
 /** All focusable, visible descendants of a container. */
 export function focusables(root) {
   return [...root.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"]),[contenteditable="true"]')]

@@ -1,6 +1,5 @@
 /**
  * UI strings: tr (Turkish). Translated 1:1 from en.js (same keys, same order).
- * Missing keys fall back to English.
  */
 export default {
   'common.cancel': 'İptal',
@@ -118,6 +117,8 @@ export default {
   'palette.pinToggle': 'sabitle / kaldır',
   'palette.open': 'Ara veya git…',
   'palette.label': 'Komut paleti',
+  'shortcuts.title': 'Klavye kısayolları',
+  'shortcuts.comment': 'Satırları yorum yap veya yorumu kaldır',
   'palette.placeholder': 'Bir tablo, veritabanı veya komut yazın…',
   'palette.empty': 'Sonuç yok',
   'palette.navigate': 'gezin',
@@ -383,6 +384,8 @@ export default {
   'browse.hideColumn': 'Sütunu gizle',
   'browse.columnHidden': '{column} sütunu gizlendi',
   'browse.recordView': 'Kayıt görünümü',
+  'browse.referencing': 'Bu satıra başvuran satırlar',
+  'browse.setSelected': 'Seçili satırlarda {column} değerini ayarla',
   'browse.autoRefresh': 'Otomatik yenileme',
   'browse.autoOff': 'Otomatik yenileme kapalı',
   'browse.autoEvery': 'Her {n} sn',
@@ -429,7 +432,6 @@ export default {
   'browse.rowUpdated': 'Satır güncellendi',
   'browse.noPrimaryKey': 'Düzenleme için birincil anahtar gerekir',
   'browse.loadFailed': 'Satırlar yüklenemedi',
-  'browse.error.save': 'Kaydedilemedi',
   'browse.openInEditor': 'SQL düzenleyicide aç',
   'browse.range': '{from}–{to} / {total}',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -486,6 +488,8 @@ export default {
   'filter.add': 'Koşul ekle',
   'filter.remove': 'Koşulu kaldır',
   'filter.clear': 'Temizle',
+  'filter.saved': 'Kayıtlı filtreler',
+  'filter.save': 'Filtreyi kaydet',
   'filter.apply': 'Uygula',
   'filter.column': 'Sütun',
   'filter.operator': 'İşleç',
@@ -519,6 +523,8 @@ export default {
   'grid.copyRowsTsv': '{n} satırı TSV olarak kopyala',
   'grid.copyJson': 'JSON olarak kopyala',
   'grid.copySql': 'SQL INSERT olarak kopyala',
+  'grid.copyUpdate': 'SQL UPDATE olarak kopyala',
+  'grid.copyWhere': 'SQL WHERE olarak kopyala',
   'grid.copiedRows': '{n} satır kopyalandı',
   'grid.copyFailed': 'Kopyalanamadı',
   'rowform.titleInsert': 'Tabloya satır ekle: {table}',
@@ -556,6 +562,10 @@ export default {
   'sql.format': 'Biçimlendir',
   'sql.limit': 'Satır sınırı',
   'sql.limitN': 'Sınır {n}',
+  'sql.params.title': 'Değişkenlerin değerleri',
+  'sql.params.text': 'Metin',
+  'sql.params.number': 'Sayı',
+  'sql.params.invalid': 'Bir sayı girin',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': 'Sonuçlar',
   'sql.noResults': 'Sonuçları görmek için bir sorgu çalıştırın',

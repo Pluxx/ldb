@@ -1,6 +1,5 @@
 /**
  * UI strings: pl (Polish). Translated 1:1 from en.js (same keys, same order).
- * Missing keys fall back to English.
  */
 export default {
   'common.cancel': 'Anuluj',
@@ -122,6 +121,8 @@ export default {
   'palette.pinToggle': 'przypnij / odepnij',
   'palette.open': 'Szukaj lub przejdź do…',
   'palette.label': 'Paleta poleceń',
+  'shortcuts.title': 'Skróty klawiszowe',
+  'shortcuts.comment': 'Zakomentuj lub odkomentuj wiersze',
   'palette.placeholder': 'Wpisz tabelę, bazę danych lub polecenie…',
   'palette.empty': 'Brak wyników',
   'palette.navigate': 'nawiguj',
@@ -393,6 +394,8 @@ export default {
   'browse.hideColumn': 'Ukryj kolumnę',
   'browse.columnHidden': 'Kolumna {column} ukryta',
   'browse.recordView': 'Widok rekordu',
+  'browse.referencing': 'Wiersze odwołujące się do tego wiersza',
+  'browse.setSelected': 'Ustaw {column} w zaznaczonych wierszach',
   'browse.autoRefresh': 'Automatyczne odświeżanie',
   'browse.autoOff': 'Automatyczne odświeżanie wyłączone',
   'browse.autoEvery': 'Co {n} s',
@@ -447,7 +450,6 @@ export default {
   'browse.rowUpdated': 'Zaktualizowano wiersz',
   'browse.noPrimaryKey': 'Edycja wymaga klucza głównego',
   'browse.loadFailed': 'Nie udało się załadować wierszy',
-  'browse.error.save': 'Nie udało się zapisać',
   'browse.openInEditor': 'Otwórz w edytorze SQL',
   'browse.range': '{from}–{to} z {total}',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -518,6 +520,8 @@ export default {
   'filter.add': 'Dodaj warunek',
   'filter.remove': 'Usuń warunek',
   'filter.clear': 'Wyczyść',
+  'filter.saved': 'Zapisane filtry',
+  'filter.save': 'Zapisz filtr',
   'filter.apply': 'Zastosuj',
   'filter.column': 'Kolumna',
   'filter.operator': 'Operator',
@@ -551,6 +555,8 @@ export default {
   'grid.copyRowsTsv': 'Kopiuj wiersze ({n}) jako TSV',
   'grid.copyJson': 'Kopiuj jako JSON',
   'grid.copySql': 'Kopiuj jako SQL INSERT',
+  'grid.copyUpdate': 'Kopiuj jako SQL UPDATE',
+  'grid.copyWhere': 'Kopiuj jako SQL WHERE',
   'grid.copiedRows': 'Skopiowano wiersze: {n}',
   'grid.copyFailed': 'Kopiowanie nie powiodło się',
   'rowform.titleInsert': 'Wstaw wiersz do {table}',
@@ -588,6 +594,10 @@ export default {
   'sql.format': 'Formatuj',
   'sql.limit': 'Limit wierszy',
   'sql.limitN': 'Limit {n}',
+  'sql.params.title': 'Wartości zmiennych',
+  'sql.params.text': 'Tekst',
+  'sql.params.number': 'Liczba',
+  'sql.params.invalid': 'Wpisz liczbę',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': 'Wyniki',
   'sql.noResults': 'Uruchom zapytanie, aby zobaczyć wyniki',

@@ -6,6 +6,7 @@ import { appStore, storage } from './store.js';
 import { loadSaved } from './sql/saved-queries.js';
 import { t, LOCALES, locale } from './i18n/index.js';
 import { cycleTheme } from './ui/theme.js';
+import { openShortcuts } from './ui/shortcuts.js';
 import { toast } from './ui/toast.js';
 import { navigate, href, currentRoute } from './router.js';
 import { getCaps, getDatabases, getObjects } from './data.js';
@@ -127,6 +128,7 @@ function appActions() {
       keywords: 'language locale',
       children: () => LOCALES.map((l) => ({ id: `l:${l.code}`, label: l.name, lang: l.code, icon: l.code === locale() ? 'check' : 'languages', run: () => changeLocale(l.code) })),
     }),
+    action('shortcuts', 'command', t('shortcuts.title'), () => openShortcuts(), { shortcut: 'F1', keywords: 'keyboard keys help' }),
     action('add', 'plug', t('topbar.addConnection'), () => navigate(href.login({ add: 1 }))),
     action('logout', 'log-out', t('topbar.logout'), () => logout()),
   ];
@@ -185,7 +187,7 @@ async function tableItems(route, databases) {
 }
 
 /**
- * Palette provider (see ui/palette.js registerPaletteProvider).
+ * All items, collected on every opening of the palette.
  * @returns {Promise<PaletteItem[]>}
  */
 export async function paletteItems() {

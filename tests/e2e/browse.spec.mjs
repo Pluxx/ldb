@@ -44,6 +44,60 @@ test.describe('browse', () => {
     await expect(sqlLine(page)).toContainText('OFFSET 50');
   });
 
+  test('an estimated total never hides rows: Next goes on, the end is counted', { tag: '@desktop-only' }, async ({ page, conn }) => {
+    let estimate = 40; // lower than the real 60 rows
+    let requests = 0;
+    let cap = 0; // max_rows_browse below the chosen page size
+    await page.route('**/api.php?action=table.browse', async (route) => {
+      requests++;
+      const res = await route.fetch();
+      const json = await res.json();
+      if (!route.request().postDataJSON().last_page) Object.assign(json.data, { total: estimate, total_estimated: true });
+      if (cap) json.data = { ...json.data, per_page: cap, rows: json.data.rows.slice(0, cap) };
+      await route.fulfill({ response: res, json });
+    });
+    const next = page.getByRole('button', { name: 'Next page' });
+    await openTable(page, conn, db.name, null, 'items');
+    await expect(page.getByText('1–50 of ≈ 40')).toBeVisible();
+    await next.click();
+    await expect(page.getByText('51–60 of ≈ 40')).toBeVisible();
+    await expect(next).toBeDisabled();
+
+    estimate = 5000; // far too high: page 100 does not exist
+    await page.getByRole('button', { name: 'First page' }).click();
+    await expect(cell(page, 0, 'id')).toHaveText('1');
+    await toolbar(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page.getByText('of ≈ 5,000')).toBeVisible();
+    requests = 0;
+    await page.getByRole('button', { name: 'Last page' }).click();
+    await expect(page.getByText('51–60 of 60')).toBeVisible();
+    expect(requests).toBe(1);
+    await page.getByRole('button', { name: 'Previous page' }).click();
+    await expect(page.getByText('1–50 of 60')).toBeVisible(); // the counted total stays
+
+    requests = 0;
+    await openTable(page, conn, db.name, null, 'items', 'browse', { page: 90 }); // a link past the end
+    await expect(page.getByText('51–60 of 60')).toBeVisible();
+    expect(requests).toBe(2);
+
+    cap = 20;
+    await openTable(page, conn, db.name, null, 'items', 'browse', { page: 1 });
+    await expect(page.getByText('1–20 of ≈ 5,000')).toBeVisible();
+    await expect(next).toBeEnabled();
+  });
+
+  test('filters by the value of a cell', { tag: '@desktop-only' }, async ({ page, conn }) => {
+    await openTable(page, conn, db.name, null, 'items');
+    await cell(page, 0, 'color').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'color = green' }).click();
+    await expect(page.getByText('1–20 of 20')).toBeVisible();
+    await cell(page, 1, 'note').click({ button: 'right' }); // id 4: NULL
+    await page.getByRole('menuitem', { name: 'note IS NOT NULL' }).click();
+    await expect(page.getByText('1–15 of 15')).toBeVisible();
+    await expect(sqlLine(page)).toContainText("`color` = 'green' AND `note` IS NOT NULL");
+    await expect(page.locator('#browse-filters').getByRole('button', { name: 'Remove condition' })).toHaveCount(2);
+  });
+
   test('scrolling keeps the rendered rows gapless and the selection', async ({ page, conn }) => {
     await openTable(page, conn, db.name, null, 'items');
     await grid(page).getByRole('checkbox', { name: 'Select row 3', exact: true }).click();

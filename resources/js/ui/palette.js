@@ -1,10 +1,10 @@
 /**
- * Command palette (Ctrl/Cmd+K): fuzzy search over items supplied by registered providers
+ * Dialog of the command palette: fuzzy search over the given items
  * (databases, tables, views, actions). Items may open a nested page (`children`), e.g.
  * "Change language" → list of languages. Backspace on an empty query goes back.
  * @module ui/palette
  */
-import { h, cls, uid, modKey, leave } from './dom.js';
+import { h, cls, uid, leave } from './dom.js';
 import { icon } from './icons.js';
 import { t } from '../i18n/index.js';
 
@@ -25,28 +25,7 @@ import { t } from '../i18n/index.js';
  * @property {() => PaletteItem[]|Promise<PaletteItem[]>} [children]  opens a nested page
  */
 
-const providers = new Set();
 let openDialog = null;
-
-/**
- * Register a provider. Called on every palette open; may be async.
- * @param {() => PaletteItem[]|Promise<PaletteItem[]>} fn
- * @returns {() => void} unregister
- */
-export function registerPaletteProvider(fn) {
-  providers.add(fn);
-  return () => providers.delete(fn);
-}
-
-/** Install the global Ctrl/Cmd+K shortcut. Call once. */
-export function initPalette() {
-  window.addEventListener('keydown', (e) => {
-    if (modKey(e) && !e.shiftKey && !e.altKey && (e.key === 'k' || e.key === 'K')) {
-      e.preventDefault();
-      if (openDialog) openDialog.close(); else openPalette();
-    }
-  });
-}
 
 /**
  * Score `text` against a fuzzy query (subsequence match, bonus for word starts and
@@ -74,11 +53,14 @@ function fuzzyScore(text, query) {
 }
 
 /**
- * Open the palette.
- * @param {{items?: PaletteItem[], placeholder?: string}} [opts]  explicit items skip providers
+ * Open the palette, or close it when it is open.
+ * @param {() => PaletteItem[]|Promise<PaletteItem[]>} loadItems  called on every opening
  */
-export async function openPalette(opts = {}) {
-  if (openDialog) return;
+export async function togglePalette(loadItems) {
+  if (openDialog) {
+    openDialog.close();
+    return;
+  }
   const listId = uid('pal');
   const stack = [];
   let all = [];
@@ -89,7 +71,7 @@ export async function openPalette(opts = {}) {
 
   const input = h('input', {
     class: 'h-12 w-full min-w-0 bg-transparent px-1 text-[15px] placeholder:text-subtle focus-visible:-outline-offset-2',
-    placeholder: opts.placeholder || t('palette.placeholder'),
+    placeholder: t('palette.placeholder'),
     role: 'combobox', 'aria-expanded': 'true', 'aria-controls': listId, 'aria-autocomplete': 'list',
     'aria-label': t('palette.label'), autocomplete: 'off', spellcheck: 'false', dir: 'auto',
   });
@@ -114,12 +96,6 @@ export async function openPalette(opts = {}) {
   });
   dialog.addEventListener('pointerdown', (e) => { if (e.target === dialog) { const r = dialog.getBoundingClientRect(); if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) close(); } });
   openDialog = { close };
-
-  async function loadRoot() {
-    if (opts.items) return opts.items;
-    const res = await Promise.all([...providers].map((p) => Promise.resolve().then(p).catch(() => [])));
-    return res.flat();
-  }
 
   function filter() {
     if (!loaded) return; // typed before the items arrived: filtered once they do
@@ -219,7 +195,7 @@ export async function openPalette(opts = {}) {
   dialog.showModal();
   input.focus();
   list.appendChild(h('div', { class: 'late px-3 py-6 text-center text-[13px] text-muted' }, t('common.loading')));
-  all = await loadRoot();
+  all = await Promise.resolve().then(loadItems).catch(() => []);
   loaded = true;
   if (!dialog.open) return;
   filter();

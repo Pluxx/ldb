@@ -1,6 +1,5 @@
 /**
  * UI strings: hi (Hindi). Translated 1:1 from en.js (same keys, same order).
- * Missing keys fall back to English.
  */
 export default {
   'common.cancel': 'रद्द करें',
@@ -118,6 +117,8 @@ export default {
   'palette.pinToggle': 'पिन / अनपिन',
   'palette.open': 'खोजें या जाएँ…',
   'palette.label': 'कमांड पैलेट',
+  'shortcuts.title': 'कीबोर्ड शॉर्टकट',
+  'shortcuts.comment': 'पंक्तियों को टिप्पणी बनाएँ या टिप्पणी हटाएँ',
   'palette.placeholder': 'कोई टेबल, डेटाबेस या कमांड लिखें…',
   'palette.empty': 'कोई परिणाम नहीं',
   'palette.navigate': 'नेविगेट करें',
@@ -383,6 +384,8 @@ export default {
   'browse.hideColumn': 'कॉलम छिपाएँ',
   'browse.columnHidden': 'कॉलम {column} छिपाया गया',
   'browse.recordView': 'रिकॉर्ड व्यू',
+  'browse.referencing': 'इस पंक्ति को संदर्भित करने वाली पंक्तियाँ',
+  'browse.setSelected': 'चयनित पंक्तियों में {column} सेट करें',
   'browse.autoRefresh': 'स्वतः रीफ़्रेश',
   'browse.autoOff': 'स्वतः रीफ़्रेश बंद',
   'browse.autoEvery': 'हर {n} सेकंड',
@@ -429,7 +432,6 @@ export default {
   'browse.rowUpdated': 'पंक्ति अपडेट की गई',
   'browse.noPrimaryKey': 'संपादन के लिए प्राइमरी की ज़रूरी है',
   'browse.loadFailed': 'पंक्तियाँ लोड नहीं हो सकीं',
-  'browse.error.save': 'सहेजा नहीं जा सका',
   'browse.openInEditor': 'SQL एडिटर में खोलें',
   'browse.range': '{total} में से {from}–{to}',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -486,6 +488,8 @@ export default {
   'filter.add': 'शर्त जोड़ें',
   'filter.remove': 'शर्त हटाएँ',
   'filter.clear': 'साफ़ करें',
+  'filter.saved': 'सहेजे गए फ़िल्टर',
+  'filter.save': 'फ़िल्टर सहेजें',
   'filter.apply': 'लागू करें',
   'filter.column': 'कॉलम',
   'filter.operator': 'ऑपरेटर',
@@ -519,6 +523,8 @@ export default {
   'grid.copyRowsTsv': '{n} पंक्तियाँ TSV के रूप में कॉपी करें',
   'grid.copyJson': 'JSON के रूप में कॉपी करें',
   'grid.copySql': 'SQL INSERT के रूप में कॉपी करें',
+  'grid.copyUpdate': 'SQL UPDATE के रूप में कॉपी करें',
+  'grid.copyWhere': 'SQL WHERE के रूप में कॉपी करें',
   'grid.copiedRows': '{n} पंक्ति(याँ) कॉपी की गईं',
   'grid.copyFailed': 'कॉपी नहीं हो सका',
   'rowform.titleInsert': '{table} में पंक्ति जोड़ें',
@@ -556,6 +562,10 @@ export default {
   'sql.format': 'फ़ॉर्मैट करें',
   'sql.limit': 'पंक्ति सीमा',
   'sql.limitN': 'सीमा {n}',
+  'sql.params.title': 'वेरिएबल के मान',
+  'sql.params.text': 'टेक्स्ट',
+  'sql.params.number': 'संख्या',
+  'sql.params.invalid': 'कोई संख्या दर्ज करें',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': 'परिणाम',
   'sql.noResults': 'परिणाम देखने के लिए क्वेरी चलाएँ',

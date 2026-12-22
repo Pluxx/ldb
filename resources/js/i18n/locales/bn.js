@@ -1,6 +1,5 @@
 /**
  * UI strings: bn (Bengali). Translated 1:1 from en.js (same keys, same order).
- * Missing keys fall back to English.
  */
 export default {
   'common.cancel': 'বাতিল করুন',
@@ -118,6 +117,8 @@ export default {
   'palette.pinToggle': 'পিন / আনপিন',
   'palette.open': 'অনুসন্ধান করুন বা যান…',
   'palette.label': 'কমান্ড প্যালেট',
+  'shortcuts.title': 'কীবোর্ড শর্টকাট',
+  'shortcuts.comment': 'লাইন কমেন্ট করুন বা কমেন্ট তুলে নিন',
   'palette.placeholder': 'টেবিল, ডেটাবেস বা কমান্ড লিখুন…',
   'palette.empty': 'কোনো ফলাফল নেই',
   'palette.navigate': 'নেভিগেট',
@@ -383,6 +384,8 @@ export default {
   'browse.hideColumn': 'কলাম লুকান',
   'browse.columnHidden': 'কলাম {column} লুকানো হয়েছে',
   'browse.recordView': 'রেকর্ড ভিউ',
+  'browse.referencing': 'যে সারিগুলো এই সারিকে রেফারেন্স করে',
+  'browse.setSelected': 'নির্বাচিত সারিগুলোতে {column} সেট করুন',
   'browse.autoRefresh': 'স্বয়ংক্রিয় রিফ্রেশ',
   'browse.autoOff': 'স্বয়ংক্রিয় রিফ্রেশ বন্ধ',
   'browse.autoEvery': 'প্রতি {n} সে.',
@@ -429,7 +432,6 @@ export default {
   'browse.rowUpdated': 'সারি আপডেট করা হয়েছে',
   'browse.noPrimaryKey': 'সম্পাদনার জন্য একটি প্রাইমারি কী প্রয়োজন',
   'browse.loadFailed': 'সারি লোড করা যায়নি',
-  'browse.error.save': 'সংরক্ষণ করা যায়নি',
   'browse.openInEditor': 'SQL এডিটরে খুলুন',
   'browse.range': 'মোট {total}-এর মধ্যে {from}–{to}',
   'browse.rangeNoTotal': '{from}–{to}',
@@ -486,6 +488,8 @@ export default {
   'filter.add': 'শর্ত যোগ করুন',
   'filter.remove': 'শর্ত সরান',
   'filter.clear': 'পরিষ্কার করুন',
+  'filter.saved': 'সংরক্ষিত ফিল্টার',
+  'filter.save': 'ফিল্টার সংরক্ষণ করুন',
   'filter.apply': 'প্রয়োগ করুন',
   'filter.column': 'কলাম',
   'filter.operator': 'অপারেটর',
@@ -519,6 +523,8 @@ export default {
   'grid.copyRowsTsv': '{n}টি সারি TSV হিসেবে কপি করুন',
   'grid.copyJson': 'JSON হিসেবে কপি করুন',
   'grid.copySql': 'SQL INSERT হিসেবে কপি করুন',
+  'grid.copyUpdate': 'SQL UPDATE হিসেবে কপি করুন',
+  'grid.copyWhere': 'SQL WHERE হিসেবে কপি করুন',
   'grid.copiedRows': '{n}টি সারি কপি হয়েছে',
   'grid.copyFailed': 'কপি ব্যর্থ হয়েছে',
   'rowform.titleInsert': '{table}-এ সারি সন্নিবেশ করুন',
@@ -556,6 +562,10 @@ export default {
   'sql.format': 'ফরম্যাট',
   'sql.limit': 'সারির সীমা',
   'sql.limitN': 'সীমা {n}',
+  'sql.params.title': 'ভেরিয়েবলের মান',
+  'sql.params.text': 'টেক্সট',
+  'sql.params.number': 'সংখ্যা',
+  'sql.params.invalid': 'একটি সংখ্যা লিখুন',
   'sql.placeholder': 'SELECT * FROM …',
   'sql.results': 'ফলাফল',
   'sql.noResults': 'ফলাফল দেখতে একটি কোয়েরি চালান',

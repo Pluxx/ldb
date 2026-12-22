@@ -9,7 +9,7 @@ This file lists the roadmap and the known limitations. Contributions are welcome
 - [ ] Native-speaker review of all translations (especially plural forms in ar, he, ru, pl and the right-to-left languages)
 - [ ] Run the full SQL Server test matrix in CI and a UI pass against a live SQL Server for every feature
 - [ ] WebAuthn / passkeys as a second factor
-- [ ] Reduce the CSS bundle (currently about 70 KB raw / 13 KB gzip; the budget is 60 KB raw)
+- [ ] Reduce the CSS bundle (currently about 71 KB raw / 14.6 KB gzip; the budget is 60 KB raw)
 - [ ] Support trusted reverse proxies for the client IP (rate limiting currently uses REMOTE_ADDR only, so all users behind a proxy share one bucket)
 
 ## Planned features

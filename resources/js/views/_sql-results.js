@@ -4,13 +4,14 @@
  * menu, grid; editable when the server returns `editable`).
  * @module views/_sql-results
  */
-import { h, copyText, downloadText, setChildren, isMac } from '../ui/dom.js';
+import { h, setChildren, isMac } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
-import { createResultView } from '../ui/resultview.js';
+import { createResultView, resultExportItems } from '../ui/resultview.js';
 import { createTabs } from '../ui/tabs.js';
 import { bindMenu } from '../ui/menu.js';
-import { toast, announce } from '../ui/toast.js';
+import { announce } from '../ui/toast.js';
 import { callout, emptyState, spinner } from '../ui/feedback.js';
+import { noteInTitle } from '../ui/titlenote.js';
 import { t, plural, fmtNumber, fmtDuration } from '../i18n/index.js';
 import { api } from '../api.js';
 import { href, navigate } from '../router.js';
@@ -34,12 +35,16 @@ export function announceResult(r) {
   const items = r?.items || [];
   const err = items.find((x) => x.error && x.error_code !== 'cancelled');
   if (r?.cancelled || items.some((x) => x.error_code === 'cancelled')) announce(t('sql.cancelled'));
-  else if (err) announce(t('a11y.sqlFailed', { message: err.error }), { assertive: true });
-  else {
+  else if (err) {
+    announce(t('a11y.sqlFailed', { message: err.error }), { assertive: true });
+    noteInTitle(`✗ ${t('sql.failed')}`);
+  } else {
     const q = items.find((x) => x.is_result_set) || items[items.length - 1];
-    const sets = (q?.more_results?.length || 0) + 1;
-    if (q && sets > 1) announce(plural('sql.resultSetsCount', sets));
-    else if (q) announce(t('a11y.sqlDone', { result: q.is_result_set ? plural('sql.rows', q.rows.length) : plural('sql.affected', q.affected ?? 0) }));
+    if (!q) return;
+    const sets = (q.more_results?.length || 0) + 1;
+    const result = q.is_result_set ? plural('sql.rows', q.rows.length) : plural('sql.affected', q.affected ?? 0);
+    announce(sets > 1 ? plural('sql.resultSetsCount', sets) : t('a11y.sqlDone', { result }));
+    noteInTitle(`✓ ${sets > 1 ? plural('sql.resultSetsCount', sets) : result}`);
   }
 }
 
@@ -145,16 +150,7 @@ export function createResultsPane({ conn, readOnly, quote, dialect, canCancel, a
 
   function exportButton(q) {
     const button = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': t('browse.export') }, icon('download'), h('span', { class: 'hidden sm:inline' }, t('browse.export')));
-    const all = q.rows.map((_, i) => i);
-    const copy = (fmt) => copyText(currentGrid.serialize(all, fmt)).then(() => toast.success(t('grid.copiedRows', { n: all.length })));
-    bindMenu(button, () => [
-      { label: t('grid.copyRowTsv'), icon: 'table-2', onSelect: () => copy('tsv') },
-      { label: t('grid.copyJson'), icon: 'braces', onSelect: () => copy('json') },
-      { label: t('browse.downloadJson'), icon: 'file-down', onSelect: () => downloadText('result.json', currentGrid.serialize(all, 'json'), 'application/json') },
-      { label: t('browse.downloadTsv'), icon: 'file-down', onSelect: () => downloadText('result.tsv', currentGrid.serialize(all, 'tsv'), 'text/tab-separated-values') },
-      { separator: true },
-      serverExport(q),
-    ], { align: 'end' });
+    bindMenu(button, () => [...resultExportItems(currentGrid, q.rows.length, 'result'), { separator: true }, serverExport(q)], { align: 'end' });
     return button;
   }
 
