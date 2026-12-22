@@ -59,18 +59,15 @@ export default {
   'sqlGuard.reason.alter-drop': 'ALTER TABLE … DROP はカラム、インデックス、または制約を削除します',
 
   // ---- navigation targets (page titles, breadcrumbs, sidebar footer)
-  'nav.login': 'ログイン',
   'nav.server': 'サーバー',
   'nav.serverAdmin': 'サーバー管理',
   'nav.sql': 'SQL',
   'nav.import': 'インポート',
   'nav.export': 'エクスポート',
-  'nav.db': 'データベース',
   'nav.erd': 'ダイアグラム',
   'nav.dbSearch': '検索',
   'nav.createTable': '新規テーブル',
   'nav.dbSettings': '設定',
-  'nav.table': 'テーブル',
   'nav.variables': '変数',
   'nav.status': 'ステータス',
   'nav.processes': 'プロセス',

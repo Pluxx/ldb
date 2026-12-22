@@ -599,5 +599,5 @@ main .overflow-auto:has(.sticky.bottom-0) { scroll-padding-bottom: 4.5rem; }
   }
   .dg-table tbody tr[aria-selected="true"] td, .table-grid tbody tr[aria-selected="true"] td { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .dg-table td.dg-active { outline: 2px solid Highlight; outline-offset: -2px; }
-  .tab-bar, .skeleton, [role="meter"] > *, .bar-fill { forced-color-adjust: none; }
+  .tab-bar, .skeleton, [role="meter"] > * { forced-color-adjust: none; }
 }

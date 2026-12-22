@@ -59,18 +59,15 @@ export default {
   'sqlGuard.reason.alter-drop': 'ALTER TABLE … DROP 會移除欄位、索引或限制條件',
 
   // ---- navigation targets (page titles, breadcrumbs, sidebar footer)
-  'nav.login': '登入',
   'nav.server': '伺服器',
   'nav.serverAdmin': '伺服器管理',
   'nav.sql': 'SQL',
   'nav.import': '匯入',
   'nav.export': '匯出',
-  'nav.db': '資料庫',
   'nav.erd': '關聯圖',
   'nav.dbSearch': '搜尋',
   'nav.createTable': '新增資料表',
   'nav.dbSettings': '設定',
-  'nav.table': '資料表',
   'nav.variables': '變數',
   'nav.status': '狀態',
   'nav.processes': '處理程序',

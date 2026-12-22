@@ -64,18 +64,15 @@ export default {
   'sqlGuard.reason.alter-drop': 'ALTER TABLE … DROP elimina una columna, un índice o una restricción',
 
   // ---- navigation targets (page titles, breadcrumbs, sidebar footer)
-  'nav.login': 'Iniciar sesión',
   'nav.server': 'Servidor',
   'nav.serverAdmin': 'Administración del servidor',
   'nav.sql': 'SQL',
   'nav.import': 'Importar',
   'nav.export': 'Exportar',
-  'nav.db': 'Base de datos',
   'nav.erd': 'Diagrama',
   'nav.dbSearch': 'Buscar',
   'nav.createTable': 'Nueva tabla',
   'nav.dbSettings': 'Ajustes',
-  'nav.table': 'Tabla',
   'nav.variables': 'Variables',
   'nav.status': 'Estado',
   'nav.processes': 'Procesos',

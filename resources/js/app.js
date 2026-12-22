@@ -1,7 +1,7 @@
 /**
  * LDB frontend entry: bootstraps locale, theme, auth status, palette and the router.
- * Dev only: `?mock=1` in the page URL swaps the API transport for an in-browser mock
- * (resources/js/dev/mock-api.js, loaded lazily so it never weighs on the main bundle).
+ * Dev build only (`npm run dev`): `?mock=1` in the page URL swaps the API transport for an in-browser mock
+ * (resources/js/dev/mock-api.js, left out of the production build).
  * @module app
  */
 import { api, setTransport, onAuthRequired } from './api.js';
@@ -81,7 +81,7 @@ async function boot() {
     root = h('div', { id: 'app' });
     document.body.appendChild(root);
   }
-  if (location.search.includes('mock=1')) {
+  if (__DEV__ && location.search.includes('mock=1')) {
     const mock = await import('./dev/mock-api.js');
     setTransport(mock.transport);
   }

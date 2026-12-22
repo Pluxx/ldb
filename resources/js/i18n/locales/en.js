@@ -66,18 +66,15 @@ export default {
   'sqlGuard.reason.alter-drop': 'ALTER TABLE … DROP removes a column, index or constraint',
 
   // ---- navigation targets (page titles, breadcrumbs, sidebar footer)
-  'nav.login': 'Log in',
   'nav.server': 'Server',
   'nav.serverAdmin': 'Server administration',
   'nav.sql': 'SQL',
   'nav.import': 'Import',
   'nav.export': 'Export',
-  'nav.db': 'Database',
   'nav.erd': 'Diagram', // entity-relationship diagram of a database
   'nav.dbSearch': 'Search',
   'nav.createTable': 'New table',
   'nav.dbSettings': 'Settings', // breadcrumb of the database settings page (route name dbSettings)
-  'nav.table': 'Table',
   'nav.variables': 'Variables',
   'nav.status': 'Status',
   'nav.processes': 'Processes',

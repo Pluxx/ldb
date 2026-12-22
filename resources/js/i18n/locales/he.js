@@ -62,18 +62,15 @@ export default {
   'sqlGuard.reason.alter-drop': '‏ALTER TABLE … DROP מסיר עמודה, אינדקס או אילוץ',
 
   // ---- navigation targets
-  'nav.login': 'התחברות',
   'nav.server': 'שרת',
   'nav.serverAdmin': 'ניהול השרת',
   'nav.sql': 'SQL',
   'nav.import': 'ייבוא',
   'nav.export': 'ייצוא',
-  'nav.db': 'מסד נתונים',
   'nav.erd': 'תרשים',
   'nav.dbSearch': 'חיפוש',
   'nav.createTable': 'טבלה חדשה',
   'nav.dbSettings': 'הגדרות',
-  'nav.table': 'טבלה',
   'nav.variables': 'משתנים',
   'nav.status': 'מצב',
   'nav.processes': 'תהליכים',

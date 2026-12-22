@@ -3,7 +3,7 @@
  *   node resources/build.mjs          production build (minified)
  *   node resources/build.mjs --watch  rebuild on change
  * Output (public/assets/dist): app.js (entry, stable name), chunks/*.js (lazy views, locales,
- * dev mock), theme.js (pre-paint bootstrap, copied verbatim), favicon.svg.
+ * with --watch also the dev mock), theme.js (pre-paint bootstrap, copied verbatim), favicon.svg.
  */
 import * as esbuild from 'esbuild';
 import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
@@ -35,6 +35,7 @@ const options = {
   minify: !watch,
   charset: 'utf8', // keep CJK/Cyrillic/Arabic text as UTF-8 instead of \uXXXX escapes (~2x smaller locale chunks)
   sourcemap: false,
+  define: { __DEV__: String(watch) },
   target: ['es2020', 'chrome100', 'firefox100', 'safari15'],
   legalComments: 'none',
   metafile: true,

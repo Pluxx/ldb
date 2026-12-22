@@ -59,18 +59,15 @@ export default {
   'sqlGuard.reason.alter-drop': 'ALTER TABLE … DROP 会删除列、索引或约束',
 
   // ---- navigation targets (page titles, breadcrumbs, sidebar footer)
-  'nav.login': '登录',
   'nav.server': '服务器',
   'nav.serverAdmin': '服务器管理',
   'nav.sql': 'SQL',
   'nav.import': '导入',
   'nav.export': '导出',
-  'nav.db': '数据库',
   'nav.erd': '关系图',
   'nav.dbSearch': '搜索',
   'nav.createTable': '新建表',
   'nav.dbSettings': '设置',
-  'nav.table': '表',
   'nav.variables': '变量',
   'nav.status': '状态',
   'nav.processes': '进程',

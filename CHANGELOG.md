@@ -36,6 +36,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **F1** shows the most important keyboard shortcuts.
 
 ### Changed
+- **Build:** the mock API for UI work without PHP (`?mock=1`) is only in the development build (`npm run dev`), no longer in releases.
 - Smaller downloads: only the selected language is loaded (the other 19 languages also fetched the English texts, about 110 KB), and the login status is requested at the same time. The command palette is loaded when it is first needed, and unused CSS is gone.
 - SQL editor: labels make way before the toolbar wraps onto a second row. Column headers and the Search tab shorten the type before the column name.
 - System databases (`mysql`, `information_schema`, `master` …) no longer offer "Drop database".

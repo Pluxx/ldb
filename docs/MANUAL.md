@@ -187,6 +187,7 @@ MySQL 8.0 and PostgreSQL 17 with a demo database named `ldb_demo`.
 | Preset | Server | User / password |
 |---|---|---|
 | `mariadb` | MariaDB 11 | `root` / `root` |
+| `mariadb-ro` | MariaDB 11, read-only, tagged as production | `root` / `root` |
 | `mysql` | MySQL 8.0 | `root` / `root` |
 | `pgsql` | PostgreSQL 17 | `postgres` / `postgres` |
 | `mssql` | SQL Server 2022 (profile `mssql`) | `sa` / `Ldb_Passw0rd!` |

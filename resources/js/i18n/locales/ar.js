@@ -68,18 +68,15 @@ export default {
   'sqlGuard.reason.alter-drop': '‏ALTER TABLE … DROP يحذف عمودًا أو فهرسًا أو قيدًا',
 
   // ---- navigation targets
-  'nav.login': 'تسجيل الدخول',
   'nav.server': 'الخادم',
   'nav.serverAdmin': 'إدارة الخادم',
   'nav.sql': 'SQL',
   'nav.import': 'استيراد',
   'nav.export': 'تصدير',
-  'nav.db': 'قاعدة البيانات',
   'nav.erd': 'مخطط',
   'nav.dbSearch': 'بحث',
   'nav.createTable': 'جدول جديد',
   'nav.dbSettings': 'الإعدادات',
-  'nav.table': 'جدول',
   'nav.variables': 'المتغيّرات',
   'nav.status': 'الحالة',
   'nav.processes': 'العمليات',
