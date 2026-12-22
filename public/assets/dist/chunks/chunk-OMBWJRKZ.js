@@ -1,0 +1,1 @@
+import{b as f}from"./chunk-Z7ALZEAI.js";function h(l){return f("svg",{viewBox:"0 0 28 28",class:`shrink-0 ${l}`,"aria-hidden":"true",focusable:"false"},f("path",{d:"M0 0h28v28H0z",fill:"var(--o-accent-fill)"}),f("path",{d:"M6 6h4v12h12v4H6z",fill:"#fff"}),f("path",{d:"M12 6h10v4H12zM12 12h10v4H12z",fill:"#f0b4ba"}))}export{h as a};

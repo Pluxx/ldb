@@ -552,7 +552,8 @@ about the server.
   the top of the tree for the database you are in. Pins are stored per server in your browser
   (names only, up to 50) and survive reconnects. The last 15 tables you opened are remembered the
   same way and shown in the command palette.
-- Drag the edge of the sidebar to resize it (200 to 520 px); the width is remembered.
+- Drag the edge of the sidebar to resize it (200 to 520 px), click it to step through four widths,
+  or focus it and use the arrow keys; the width is remembered.
 - Below the large-screen breakpoint the sidebar becomes an off-canvas drawer opened with
   **Toggle sidebar**; Esc closes it.
 
@@ -591,6 +592,10 @@ The palette offers:
   your choice is stored in the browser.
 - **Language** (top bar, also on the login page): chooses one of the 20 languages. The first
   visit uses the browser language when available.
+- **Accessibility**: the interface meets WCAG 2.2 AA in both themes: text and control contrast, a
+  visible focus ring, full keyboard use, and a click alternative wherever something can be dragged.
+  It also follows the system settings for reduced motion, more contrast and forced colours. Error
+  messages stay until you close them.
 - **Use full width** / **Limit content width** (top bar, large screens only) switches between a
   content width capped at 1600 px and the full window.
 
@@ -634,6 +639,7 @@ On macOS, use Cmd instead of Ctrl.
 | Delete | Delete (or mark for deletion) the selected rows |
 | Esc | Revert the edited cell (batch mode), or clear the selection |
 | Shift+click on a header | Add a column to a multi-column sort |
+| Shift+Left, Shift+Right on a header | Change the column width (or drag the edge, or click it or use the header's context menu to fit the content) |
 | Ctrl+S | Review and apply pending changes (Browse) |
 
 In the cell editor: Enter saves and moves down, Tab / Shift+Tab save and move sideways, Esc cancels.
@@ -827,7 +833,8 @@ table.
 - The gear (**Editor settings**) offers **Save query**, **Copy link to query** and the toggle
   **Confirm risky statements**.
 - Query tabs: **New tab** adds one; double-click a tab to rename it; the x closes it. The tabs and
-  their text are kept in the browser. Drag the divider between editor and results to resize it.
+  their text are kept in the browser. Drag the divider between editor and results to resize it, or click it to
+  step through four sizes.
 
 The editor highlights SQL, closes brackets and quotes automatically, and works with IME input.
 Procedure and trigger bodies with `BEGIN … END` need no `DELIMITER` command; a pasted
@@ -1171,7 +1178,7 @@ key, foreign key and nullable markers, and the foreign-key relations between the
   and **Fit to screen** are in the toolbar. **Find table…** locates a table. **Keys only** shows
   only key columns. **Highlight relations** emphasises a table's connections (also on hover or
   focus). **Auto-arrange** discards manual positions and lays tables out automatically.
-- Drag a table card to move it. Positions and the view are remembered per connection and database
+- Drag a table card to move it, or choose **Move table…** in its menu and click the new place. Positions and the view are remembered per connection and database
   in the browser.
 - Click a table (or press Enter) for its menu: **Browse**, **Structure**, **Search**, **DDL**,
   **Highlight relations**, and on writable connections **Add relation…**, **Add column…**,

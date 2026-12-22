@@ -249,19 +249,10 @@ function nudge(routes, ax) {
   }
 }
 
-/** SVG path data for an orthogonal polyline with rounded corners. */
-export function pathD(pts, radius = 7) {
+/** SVG path data for an orthogonal polyline. */
+export function pathD(pts) {
   const f = (v) => Math.round(v * 10) / 10;
-  let d = `M${f(pts[0][0])} ${f(pts[0][1])}`;
-  for (let i = 1; i < pts.length - 1; i++) {
-    const [px, py] = pts[i - 1]; const [x, y] = pts[i]; const [nx, ny] = pts[i + 1];
-    const r = Math.min(radius, Math.hypot(x - px, y - py) / 2, Math.hypot(nx - x, ny - y) / 2);
-    const ux = Math.sign(x - px); const uy = Math.sign(y - py);
-    const vx = Math.sign(nx - x); const vy = Math.sign(ny - y);
-    d += `L${f(x - ux * r)} ${f(y - uy * r)}Q${f(x)} ${f(y)} ${f(x + vx * r)} ${f(y + vy * r)}`;
-  }
-  const l = pts[pts.length - 1];
-  return `${d}L${f(l[0])} ${f(l[1])}`;
+  return `M${pts.map(([x, y]) => `${f(x)} ${f(y)}`).join('L')}`;
 }
 
 /**

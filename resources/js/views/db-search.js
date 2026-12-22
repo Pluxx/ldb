@@ -44,7 +44,7 @@ function tablePicker(allTables, picked) {
   }
   function drawList() {
     const q = filter.value.trim().toLowerCase();
-    setChildren(list, allTables.filter((n) => !q || n.toLowerCase().includes(q)).map((n) => h('label', { class: 'flex min-h-8 cursor-pointer items-center gap-2 rounded px-1 text-[13px] hover:bg-surface-2' },
+    setChildren(list, allTables.filter((n) => !q || n.toLowerCase().includes(q)).map((n) => h('label', { class: 'flex min-h-8 cursor-pointer items-center gap-2 px-1 text-[13px] hover:bg-surface-2' },
       h('input', { type: 'checkbox', class: 'checkbox', checked: picked.has(n), onChange: (e) => { if (e.target.checked) picked.add(n); else picked.delete(n); drawSummary(); } }),
       h('span', { class: 'truncate', dir: 'auto' }, n))));
     drawSummary();
@@ -103,8 +103,8 @@ function resultList(list, term, open) {
             title: t('dbSearch.openColumn', { column: col }), onClick: () => open(r.table, [col]),
           },
           h('span', { class: 'min-w-0 flex-1 truncate font-mono text-[12.5px]', dir: 'auto' }, col),
-          h('span', { class: 'hidden h-1.5 w-24 overflow-hidden rounded-full bg-surface-3 sm:block', 'aria-hidden': 'true' },
-            h('span', { class: 'block h-full rounded-full bg-accent', style: { width: `${Math.max(4, Math.round((n / max) * 100))}%` } })),
+          h('span', { class: 'hidden h-1.5 w-24 overflow-hidden bg-surface-3 sm:block', 'aria-hidden': 'true' },
+            h('span', { class: 'block h-full bg-accent', style: { width: `${Math.max(4, Math.round((n / max) * 100))}%` } })),
           h('span', { class: 'w-16 shrink-0 text-end tabular-nums text-muted' }, fmtNumber(n)),
           icon('chevron-right', 'size-3.5 text-subtle'))))));
     }),

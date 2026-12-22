@@ -70,6 +70,9 @@ function createDatabaseSelect({ conn, disabled, current, onChange }) {
   return el;
 }
 
+/** Shares of the editor that a click on the separator steps through (the alternative to dragging it). */
+const SPLIT_STOPS = [0.25, 0.42, 0.6, 0.8];
+
 /** Editor above, results below, with a draggable separator (position persisted). */
 function createSplit(editorPane, resultsPane, onResized) {
   let ratio = Number(storage.get('sql.split', 0.42)) || 0.42;
@@ -77,13 +80,17 @@ function createSplit(editorPane, resultsPane, onResized) {
   applyRatio();
   const store = () => { storage.set('sql.split', ratio); splitter.setAttribute('aria-valuenow', String(Math.round(ratio * 100))); };
   const splitter = h('div', {
-    role: 'separator', 'aria-orientation': 'horizontal', tabindex: '0', 'aria-label': t('sql.resizeSplit'),
+    role: 'separator', 'aria-orientation': 'horizontal', tabindex: '0', 'aria-label': t('sql.resizeSplit'), title: t('a11y.resizeCycle'),
     'aria-valuenow': String(Math.round(ratio * 100)), 'aria-valuemin': '15', 'aria-valuemax': '85',
-    class: 'relative h-2 shrink-0 cursor-row-resize touch-none border-y border-border bg-surface-2 hover:bg-accent/20 focus-visible:bg-accent/30',
+    class: 'relative h-2 shrink-0 cursor-row-resize touch-none border-y border-border bg-surface-2 hover:bg-surface-3 focus-visible:bg-accent-soft',
     onPointerdown: (e) => {
       const total = split.getBoundingClientRect().height;
       const start = ratio;
-      dragPointer(e, (dx, dy) => { ratio = Math.max(0.15, Math.min(0.85, start + dy / total)); applyRatio(); }, () => { store(); onResized(); });
+      dragPointer(e, (dx, dy) => { ratio = Math.max(0.15, Math.min(0.85, start + dy / total)); applyRatio(); }, (dragged) => {
+        if (!dragged) { ratio = SPLIT_STOPS.find((r) => r > ratio + 0.01) ?? SPLIT_STOPS[0]; applyRatio(); }
+        store();
+        onResized();
+      });
     },
     onKeydown: (e) => {
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
@@ -92,7 +99,7 @@ function createSplit(editorPane, resultsPane, onResized) {
       applyRatio();
       store();
     },
-  }, h('span', { class: 'absolute start-1/2 top-1/2 h-0.5 w-8 -translate-x-1/2 -translate-y-1/2 rounded bg-border-strong rtl:translate-x-1/2' }));
+  }, h('span', { class: 'absolute start-1/2 top-1/2 h-0.5 w-8 -translate-x-1/2 -translate-y-1/2 bg-border-strong rtl:translate-x-1/2' }));
   const split = h('div', { class: 'flex min-h-0 min-w-0 flex-1 flex-col' }, editorPane, splitter, resultsPane);
   return split;
 }

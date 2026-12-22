@@ -222,20 +222,24 @@ export function focusables(root) {
  * Pointer-driven drag helper (mouse + touch + pen). Calls onMove(dx, dy, ev) during the drag.
  * @param {PointerEvent} startEv
  * @param {(dx: number, dy: number, ev: PointerEvent) => void} onMove
- * @param {() => void} [onEnd]
+ * @param {(dragged: boolean) => void} [onEnd]  dragged: false when it was only a click (the drag-free alternative)
  */
 export function dragPointer(startEv, onMove, onEnd) {
   const x0 = startEv.clientX;
   const y0 = startEv.clientY;
   const target = startEv.currentTarget || startEv.target;
   try { target.setPointerCapture?.(startEv.pointerId); } catch { /* ignore */ }
-  const move = (e) => onMove(e.clientX - x0, e.clientY - y0, e);
-  const up = () => {
+  let dragged = false;
+  const move = (e) => {
+    dragged = dragged || Math.hypot(e.clientX - x0, e.clientY - y0) > 3;
+    if (dragged) onMove(e.clientX - x0, e.clientY - y0, e);
+  };
+  const up = (e) => {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
     window.removeEventListener('pointercancel', up);
     document.body.classList.remove('select-none');
-    onEnd?.();
+    onEnd?.(dragged || e.type === 'pointercancel');
   };
   document.body.classList.add('select-none');
   window.addEventListener('pointermove', move);

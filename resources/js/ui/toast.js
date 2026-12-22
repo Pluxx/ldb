@@ -51,6 +51,9 @@ function placeRegion(r) {
   r.style.bottom = `${Math.max(0, Math.round(vh - top))}px`;
 }
 
+/** Errors and toasts with an action stay until closed (WCAG 2.2.1), so the stack is limited. */
+const MAX_TOASTS = 4;
+
 const TYPES = {
   success: { icon: 'circle-check', cls: 'text-success' },
   error: { icon: 'circle-alert', cls: 'text-danger' },
@@ -68,7 +71,7 @@ const TYPES = {
 export function toast(message, opts = {}) {
   const type = opts.type || 'info';
   const conf = TYPES[type] || TYPES.info;
-  const timeout = opts.timeout ?? (type === 'error' ? 8000 : 4000);
+  const timeout = opts.timeout ?? (type === 'error' || opts.action ? 0 : 6000);
   let timer = null;
 
   const close = () => {
@@ -88,7 +91,7 @@ export function toast(message, opts = {}) {
   h('div', { class: 'min-w-0 flex-1' },
     h('div', { class: 'font-medium break-words' }, message),
     opts.detail ? h('div', { class: 'mt-0.5 break-words font-mono text-xs text-muted line-clamp-4', dir: 'auto' }, opts.detail) : null,
-    opts.action ? h('button', { class: 'mt-2 text-xs font-semibold text-accent hover:underline', onClick: () => { opts.action.onClick(); close(); } }, opts.action.label) : null),
+    opts.action ? h('button', { class: 'link mt-2 min-h-6 text-xs font-semibold', onClick: () => { opts.action.onClick(); close(); } }, opts.action.label) : null),
   h('button', { class: 'btn btn-ghost btn-sm btn-icon -m-1', 'aria-label': t('common.close'), onClick: close }, icon('x')));
 
   function arm() {
@@ -97,6 +100,7 @@ export function toast(message, opts = {}) {
   }
   const r = ensureRegion();
   placeRegion(r);
+  while (r.childElementCount >= MAX_TOASTS) r.firstElementChild.remove();
   r.appendChild(el);
   announce(opts.detail ? `${message}. ${opts.detail}` : message, { assertive: type === 'error' });
   arm();

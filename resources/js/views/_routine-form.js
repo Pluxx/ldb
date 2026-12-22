@@ -173,7 +173,7 @@ function parameterList(o, { select }, redraw) {
     const defIn = profile.defaults ? h('input', { class: 'input input-sm font-mono', value: p.default ?? '', dir: 'ltr', spellcheck: 'false', autocomplete: 'off', 'aria-label': t('routines.param.defaultN', { n: i + 1 }), placeholder: t('routines.param.default'), onInput: () => { p.default = defIn.value === '' ? null : defIn.value; onChange(); } }) : null;
     const move = (d) => { const j = i + d; if (j < 0 || j >= params.length) return; [params[i], params[j]] = [params[j], params[i]]; change(); };
     const iconBtn = (ic, label, fn, disabled) => h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': label, title: label, disabled, onClick: fn }, icon(ic));
-    return h('div', { class: 'flex flex-wrap items-center gap-1.5 rounded-lg border border-border p-1.5 sm:flex-nowrap', role: 'group', 'aria-label': t('routines.param.groupN', { n: i + 1 }) },
+    return h('div', { class: 'flex flex-wrap items-center gap-1.5 border border-border p-1.5 sm:flex-nowrap', role: 'group', 'aria-label': t('routines.param.groupN', { n: i + 1 }) },
       modeSel ? h('div', { class: 'w-24 shrink-0' }, modeSel) : null,
       h('div', { class: 'min-w-0 flex-1 basis-28' }, nameIn),
       h('div', { class: 'min-w-0 flex-1 basis-32' }, picker.input),

@@ -21,7 +21,7 @@ export const CSS = `
 .erd{font-family:var(--o-font-sans)}
 .erd-bg{fill:var(--o-bg)}
 .erd-card{fill:var(--o-surface);stroke:var(--o-border-strong);stroke-width:1}
-.erd-head{fill:var(--o-surface-2)}
+.erd-head{fill:var(--o-surface-3)}
 .erd-sep{stroke:var(--o-border);stroke-width:1}
 .erd-title{font-size:12.5px;font-weight:600;fill:var(--o-fg)}
 .erd-col{font-size:12px;fill:var(--o-fg)}
@@ -33,11 +33,11 @@ export const CSS = `
 .erd-fk{color:var(--o-accent)}
 .erd-rowbg{fill:transparent}
 .erd-r.is-hl .erd-rowbg{fill:var(--o-accent-soft)}
-.erd-edge{fill:none;stroke:var(--o-subtle);stroke-width:1.4;stroke-linecap:round}
+.erd-edge{fill:none;stroke:var(--o-subtle);stroke-width:1.4}
 .erd-hit{fill:none;stroke:transparent;stroke-width:14;pointer-events:stroke}
 .erd-e{cursor:pointer}
 .erd-e:focus{outline:none}
-.erd-e:focus-visible .erd-edge{stroke:var(--o-accent);stroke-width:3.2;stroke-dasharray:6 3}
+.erd-e:focus-visible .erd-edge{stroke:var(--o-focus);stroke-width:3.2;stroke-dasharray:6 3}
 .erd-hd{opacity:0;cursor:crosshair;transition:opacity .12s}
 .erd-hh{fill:transparent}
 .erd-h{fill:var(--o-surface);stroke:var(--o-accent);stroke-width:1.5}
@@ -46,14 +46,14 @@ export const CSS = `
 .erd-r.is-src .erd-h{fill:var(--o-accent)}
 .erd-t.is-drop .erd-card{stroke:var(--o-accent);stroke-width:2;stroke-dasharray:5 3}
 .erd-tmp{fill:none;stroke:var(--o-accent);stroke-width:1.6;stroke-dasharray:5 4;pointer-events:none}
-.erd-t,.erd-e{transition:opacity .12s}
 .erd-t{cursor:grab}
-.erd-t:focus{outline:none}
+.erd-btn:focus{outline:none}
 .erd-t.is-hl .erd-card{stroke:var(--o-accent);stroke-width:2}
-.erd-t:focus-visible .erd-card{stroke:var(--o-accent);stroke-width:3.5}
+.erd-btn:focus-visible .erd-head{stroke:var(--o-focus);stroke-width:3}
 .erd-e.is-hl .erd-edge{stroke:var(--o-accent);stroke-width:2.2}
-.erd.is-dim .erd-t:not(.is-hl){opacity:.32}
-.erd.is-dim .erd-e:not(.is-hl){opacity:.12}
+.erd.is-dim .erd-t:not(.is-hl) .erd-head{fill:var(--o-surface-2)}
+.erd.is-dim .erd-t:not(.is-hl) :is(.erd-title,.erd-col,.erd-type){fill:var(--o-subtle)}
+.erd.is-dim .erd-e:not(.is-hl) .erd-edge{stroke:var(--o-border-strong);stroke-width:1;stroke-dasharray:3 3}
 `;
 
 /** Text measurement through a shared 2D canvas context. */
@@ -102,7 +102,8 @@ export const relText = (r) => `${relEnds(r).join(' → ')}${r.name ? ` (${r.name
  * @property {number} h
  * @property {Map<string, {i: number, el: SVGElement}>} rows  visible column rows
  * @property {ErdEdge[]} edges
- * @property {SVGElement} g
+ * @property {SVGElement} g    the card
+ * @property {SVGElement} btn  its title bar: the focusable button
  */
 /** @typedef {{r: object, from: ErdNode, to: ErdNode, g: SVGElement}} ErdEdge  a drawn relation (r = db.erd relation) */
 
@@ -155,14 +156,14 @@ export function createDiagram({ tables, rels, canFk, keysOnly }) {
     let type = typeText;
     if (nW + 10 + tW + nullW > avail) { type = fit(typeText, fonts.type, Math.max(avail - nW - 10 - nullW, avail * 0.38)); tW = measure(type, fonts.type); }
     const name = fit(c.name, nameFont, avail - tW - nullW - 10);
-    return s('g', { class: 'erd-r', dataset: { col: c.name } },
+    return s('g', { class: 'erd-r', role: 'listitem', dataset: { col: c.name } },
       s('title', {}, `${c.name} · ${c.type}${c.nullable ? ' · NULL' : ''}${c.primary ? ` · ${t('erd.legend.pk')}` : ''}${isFk ? ` · ${t('erd.legend.fk')}` : ''}`),
       s('rect', { class: 'erd-rowbg', x: 1, y, width: n.w - 2, height: ROW }),
       c.primary ? markerIcon('key-round', 'erd-pk', PAD - 2, y + 5) : isFk ? markerIcon('link', 'erd-fk', PAD - 2, y + 5) : null,
       s('text', { class: c.primary ? 'erd-col erd-pkc' : 'erd-col', x: PAD + 14, y: y + 15 }, name),
       s('text', { class: 'erd-type', x: n.w - PAD - nullW, y: y + 15, 'text-anchor': 'end' }, type),
       c.nullable ? s('text', { class: 'erd-null', x: n.w - PAD, y: y + 15, 'text-anchor': 'end' }, ' ?') : null,
-      canFk ? s('g', { class: 'erd-hd' }, s('title', {}, t('erd.linkHandle')), s('circle', { class: 'erd-hh', cx: n.w, cy: y + ROW / 2, r: 11 }), s('circle', { class: 'erd-h', cx: n.w, cy: y + ROW / 2, r: 4.5 })) : null);
+      canFk ? s('g', { class: 'erd-hd' }, s('title', {}, t('erd.linkHandle')), s('rect', { class: 'erd-hh', x: n.w - 12, y: y + ROW / 2 - 12, width: 24, height: 24 }), s('rect', { class: 'erd-h', x: n.w - 4.5, y: y + ROW / 2 - 4.5, width: 9, height: 9 })) : null);
   }
 
   function buildCard(n) {
@@ -170,12 +171,15 @@ export function createDiagram({ tables, rels, canFk, keysOnly }) {
     n.h = heightOf(n);
     n.rows = new Map(cols.map((c, i) => [c.name, { i, el: buildRow(n, c, i) }]));
     const hidden = n.tb.columns.length - cols.length;
-    const g = s('g', { class: 'erd-t', tabindex: '0', role: 'button', 'aria-haspopup': 'menu', 'aria-label': t('erd.tableLabel', { name: n.tb.name }), dataset: { name: n.tb.name } },
-      s('rect', { class: 'erd-card', x: 0, y: 0, width: n.w, height: n.h, rx: 8 }),
-      s('path', { class: 'erd-head', d: `M0 8a8 8 0 0 1 8-8h${n.w - 16}a8 8 0 0 1 8 8v${HEAD - 8}h-${n.w}z` }),
+    // The title is the button (menu, moving); the columns are a list beside it, so both can be read.
+    n.btn = s('g', { class: 'erd-btn', tabindex: '0', role: 'button', 'aria-haspopup': 'menu', 'aria-label': t('erd.tableLabel', { name: n.tb.name }) },
+      s('rect', { class: 'erd-head', x: 0.5, y: 0.5, width: n.w - 1, height: HEAD - 0.5 }),
+      s('text', { class: 'erd-title', x: PAD, y: 19 }, fit(n.tb.name, fonts.head, n.w - PAD * 2)));
+    const g = s('g', { class: 'erd-t', dataset: { name: n.tb.name } },
+      s('rect', { class: 'erd-card', x: 0, y: 0, width: n.w, height: n.h }),
       s('line', { class: 'erd-sep', x1: 0, y1: HEAD, x2: n.w, y2: HEAD }),
-      s('text', { class: 'erd-title', x: PAD, y: 19 }, fit(n.tb.name, fonts.head, n.w - PAD * 2)),
-      [...n.rows.values()].map((row) => row.el),
+      n.btn,
+      cols.length ? s('g', { role: 'list', 'aria-label': t('structure.columns') }, [...n.rows.values()].map((row) => row.el)) : null,
       hidden > 0 ? s('text', { class: 'erd-more', x: PAD + 14, y: HEAD + cols.length * ROW + 15 }, plural('erd.hiddenColumns', hidden)) : null);
     g.setAttribute('transform', `translate(${n.x} ${n.y})`);
     if (n.g) n.g.replaceWith(g);

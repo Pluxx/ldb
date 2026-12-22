@@ -34,7 +34,7 @@ export function codeField(o = {}) {
     if (digits.length === 6 && o.autoSubmit !== false) o.onComplete?.();
   });
 
-  const toggle = o.recovery ? h('button', { type: 'button', class: 'mt-2 text-[13px] text-accent hover:underline', onClick: () => { setMode(!recovery); input.focus(); } }) : null;
+  const toggle = o.recovery ? h('button', { type: 'button', class: 'mt-2 text-[13px] link', onClick: () => { setMode(!recovery); input.focus(); } }) : null;
 
   function setMode(rec) {
     recovery = rec;

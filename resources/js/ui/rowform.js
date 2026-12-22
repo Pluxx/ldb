@@ -115,7 +115,7 @@ function createField(col, o, fk) {
   if (omitEmpty && !origText) input.placeholder = defaultPlaceholder(col);
 
   const nullBox = col.nullable ? h('input', { type: 'checkbox', class: 'checkbox', checked: orig === null && o.mode !== 'insert', 'aria-label': t('rowform.nullFor', { column: col.name }) }) : null;
-  const syncNull = () => { if (nullBox) { input.disabled = nullBox.checked || isBinary; input.classList.toggle('opacity-50', nullBox.checked); } };
+  const syncNull = () => { if (nullBox) input.disabled = nullBox.checked || isBinary; };
   nullBox?.addEventListener('change', () => { syncNull(); if (!nullBox.checked) input.focus(); });
   syncNull();
 
@@ -188,7 +188,7 @@ export async function openRowForm(o) {
   const fkByCol = {};
   (o.foreignKeys || []).forEach((fk) => { if (fk.columns.length === 1) fkByCol[fk.columns[0]] = fk; });
   const fields = o.columns.map((col) => createField(col, o, fkByCol[col.name]));
-  const errorBox = h('div', { class: 'rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger', role: 'alert', hidden: true, dir: 'auto' });
+  const errorBox = h('div', { class: 'border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger', role: 'alert', hidden: true, dir: 'auto' });
   const form = h('form', { class: 'grid gap-4', novalidate: true, onSubmit: (e) => { e.preventDefault(); submit(); } },
     errorBox,
     fields.map((f) => f.el),
@@ -243,7 +243,7 @@ function fkPicker(input, column, fk, search) {
   const render = () => {
     list.replaceChildren(...(items.length ? items.map((it, i) => h('div', {
       role: 'option', id: `${listId}-${i}`, 'aria-selected': String(i === idx),
-      class: cls('flex cursor-pointer items-center gap-3 rounded px-2 py-1.5 text-[13px]', i === idx && 'bg-surface-2'),
+      class: cls('flex cursor-pointer items-center gap-3 px-2 py-1.5 text-[13px]', i === idx && 'bg-surface-2'),
       onPointerdown: (e) => { e.preventDefault(); choose(it); },
     }, h('span', { class: 'font-mono text-xs text-muted', dir: 'ltr' }, String(it.value)), h('span', { class: 'min-w-0 flex-1 truncate', dir: 'auto' }, it.label ?? ''))) : [h('div', { class: 'px-2 py-1.5 text-[13px] text-muted' }, t('rowform.fkNone'))]));
     if (idx >= 0) input.setAttribute('aria-activedescendant', `${listId}-${idx}`); else input.removeAttribute('aria-activedescendant');

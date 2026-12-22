@@ -2,7 +2,7 @@
 //   npm run test:e2e                          desktop + mobile (Chromium) against DDEV (https://ldb.ddev.site)
 //   npm run test:e2e -- --project=desktop     one project
 //   LDB_E2E_BASE_URL=http://localhost:8080 LDB_E2E_SQLITE_DIR=/var/www/data npm run test:e2e   docker compose stack
-//   LDB_E2E_FIREFOX=1 npm run test:e2e -- --project=firefox                               optional Firefox run
+//   LDB_E2E_FIREFOX=1 npm run test:e2e -- --project=firefox                               optional Firefox run (WebKit: LDB_E2E_WEBKIT=1, --project=webkit)
 //   npm run test:e2e -- --grep-invert @slow    skip the slower tests
 import { defineConfig, devices } from '@playwright/test';
 
@@ -58,6 +58,11 @@ export default defineConfig({
     ...(process.env.LDB_E2E_FIREFOX ? [{
       name: 'firefox',
       use: { ...devices['Desktop Firefox'], viewport: { width: 1280, height: 800 } },
+    }] : []),
+    // The engine of Safari. Needs system libraries; the Playwright Docker image has them.
+    ...(process.env.LDB_E2E_WEBKIT ? [{
+      name: 'webkit',
+      use: { ...devices['Desktop Safari'], viewport: { width: 1280, height: 800 } },
     }] : []),
   ],
 });

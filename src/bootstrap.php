@@ -32,10 +32,11 @@ try {
     } else {
         header('Content-Type: text/html; charset=utf-8');
         header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'");
-        echo '<!doctype html><meta charset="utf-8"><title>LDB configuration error</title>'
-            . '<body style="font:16px/1.5 system-ui,sans-serif;max-width:46rem;margin:3rem auto;padding:0 1rem">'
+        echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>LDB configuration error</title>'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"></head>'
+            . '<body style="font:16px/1.5 system-ui,sans-serif;max-width:46rem;margin:3rem auto;padding:0 1rem"><main>'
             . '<h1>LDB configuration error</h1><p>LDB cannot start because config/config.php (or an LDB_* environment variable) is invalid. '
-            . 'The details are in the PHP error log. To see them on the server, run <code>php bin/setup --check</code>.</p>';
+            . 'The details are in the PHP error log. To see them on the server, run <code>php bin/setup --check</code>.</p></main></body></html>';
     }
     error_log('[ldb] ' . str_replace("\n", ' ', $e->getMessage()));
     exit;

@@ -26,6 +26,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Tab completes** the word before the cursor even when the suggestion list is closed, and indents when there is nothing to complete.
 
 ### Changed
+- **New logo:** an L that holds two records, in the top bar, on the login page and as the browser tab icon.
+- **New design:** square corners everywhere, white in the light and very dark grey in the dark theme, with dark red as the only accent colour; ruled and quietly banded tables, index-card tabs, drawn check boxes and radio buttons, and outlined buttons for destructive actions. New light and dark palettes, also for SQL highlighting, charts, the ER diagram (including its SVG/PNG export), the favicon and the sign-on error page.
+- **Accessibility:** WCAG 2.2 AA on every screen in both themes. Text contrast is at least 4.5:1 and control edges at least 3:1; there is one solid focus ring; links are underlined; wide tables scroll with the keyboard; "more contrast" and forced-colours settings are respected. Errors and toasts with an action stay until closed.
+- ER diagram: screen readers can read the columns of a table, and tables outside the highlighted relations stay readable instead of fading out.
+- Column widths can be set without dragging: click a column edge (or use the header's context menu) to fit the content, or press Shift+Left/Right on a column header. A click on the sidebar edge or the SQL editor divider steps through sizes, and **Move table…** in the ER diagram places a table with a click.
 - Smoother interface: dialogs, menus and toasts also animate out, the tab underline slides, theme changes cross-fade, and loading placeholders appear only when loading takes noticeable time. All of it respects "reduce motion".
 - Faster input: the SQL editor updates only changed lines (long scripts), the data grid reuses rows while scrolling and selecting, and view code is loaded when a link is hovered or focused.
 - Paging in Browse starts at the first row of the new page. On touch screens, opening the sidebar no longer raises the keyboard.

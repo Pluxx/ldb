@@ -174,7 +174,7 @@ function maintenanceSection(ctx, driver) {
     try {
       const res = await api('table.maintenance', { conn, db, schema, tables: [table], op });
       grid?.destroy?.();
-      grid = createDataGrid({ columns: (res.columns || []).map((c) => (typeof c === 'string' ? { name: c } : c)), rows: res.rows || [], selectable: false, ariaLabel: t('ops.maint.result', { op }), className: 'h-48 rounded-lg border border-border' });
+      grid = createDataGrid({ columns: (res.columns || []).map((c) => (typeof c === 'string' ? { name: c } : c)), rows: res.rows || [], selectable: false, ariaLabel: t('ops.maint.result', { op }), className: 'h-48 border border-border' });
       result.replaceChildren(h('h3', { class: 'mb-1.5 text-[12.5px] font-medium text-muted' }, t('ops.maint.result', { op: t(`ops.maint.${op}`) })), grid.el);
       result.hidden = false;
       invalidate(conn, db);

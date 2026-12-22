@@ -62,11 +62,11 @@ function summaryChips(summary) {
     if (s.added) parts.push(h('span', { class: 'text-success', dir: 'ltr' }, `+${fmtNumber(s.added)}`, h('span', { class: 'sr-only' }, ` ${t('diff.action.added')}`)));
     if (s.removed) parts.push(h('span', { class: 'text-danger', dir: 'ltr' }, `−${fmtNumber(s.removed)}`, h('span', { class: 'sr-only' }, ` ${t('diff.action.removed')}`)));
     if (s.changed) parts.push(h('span', { class: 'text-warning', dir: 'ltr' }, `~${fmtNumber(s.changed)}`, h('span', { class: 'sr-only' }, ` ${t('diff.action.changed')}`)));
-    chips.push(h('li', { class: 'inline-flex items-center gap-2 rounded-full border border-border bg-surface px-3 py-1 text-[12.5px]' },
+    chips.push(h('li', { class: 'inline-flex items-center gap-2 border border-border bg-surface px-3 py-1 text-[12.5px]' },
       icon(GROUP_ICON[type], 'size-3.5 text-muted'), h('span', { class: 'font-medium' }, t(`diff.group.${type}`)), ...parts));
   }
   if (summary.destructive) {
-    chips.push(h('li', { class: 'inline-flex items-center gap-1.5 rounded-full border border-danger/40 bg-danger/10 px-3 py-1 text-[12.5px] text-danger' },
+    chips.push(h('li', { class: 'inline-flex items-center gap-1.5 border border-danger/40 bg-danger/10 px-3 py-1 text-[12.5px] text-danger' },
       icon('warning', 'size-3.5'), t('diff.destructiveCount', { n: fmtNumber(summary.destructive) })));
   }
   return h('ul', { class: 'flex flex-wrap gap-2', 'aria-label': t('diff.summary') }, chips);
@@ -192,7 +192,7 @@ export function createResultView(box, onGenerate) {
       onChange: () => { if (cb.checked) run.selected.add(c.id); else run.selected.delete(c.id); drawTree(); },
     });
     const text = describe(c);
-    return h('li', { class: cls('flex items-start gap-2 py-1.5 pe-3 ps-12', objFocused && 'bg-accent-soft', !run.selected.has(c.id) && 'opacity-60') },
+    return h('li', { class: cls('flex items-start gap-2 py-1.5 pe-3 ps-12', objFocused && 'bg-accent-soft', !run.selected.has(c.id) && 'text-muted') },
       cb,
       h('div', { class: 'min-w-0 flex-1' },
         h('label', { for: id, class: 'flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]' },
@@ -204,7 +204,7 @@ export function createResultView(box, onGenerate) {
         text ? h('div', { class: 'mt-0.5 font-mono text-[11.5px] text-muted [overflow-wrap:anywhere]', dir: 'ltr' }, text) : null,
         c.fields?.length && c.kind === 'column_changed' ? h('div', { class: 'mt-0.5 text-[11.5px] text-muted' }, c.fields.map((f) => t(`diff.field.${f}`)).join(', ')) : null,
         !isTable ? h('button', {
-          type: 'button', class: 'mt-1 inline-flex items-center gap-1 text-xs text-accent hover:underline', 'aria-current': objFocused ? 'true' : null,
+          type: 'button', class: 'mt-1 inline-flex items-center gap-1 text-xs link', 'aria-current': objFocused ? 'true' : null,
           onClick: () => { focus = { type: 'object', id: c.id, change: c }; drawTree(); drawDetail(); },
         }, icon('file-code', 'size-3.5'), t('diff.showDdl')) : null));
   }

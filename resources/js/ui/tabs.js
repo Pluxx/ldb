@@ -44,7 +44,11 @@ export function createTabs(o) {
   const tabId = (id) => `${pid}-${id}`;
   let panelEl = null;
   const list = h('div', { role: 'tablist', 'aria-label': o.ariaLabel, class: 'flex min-w-0 items-end gap-0.5 overflow-x-auto [scrollbar-width:none]' });
-  const el = h('div', { class: cls('flex min-w-0 items-end gap-1', variant === 'underline' && 'border-b border-border', o.className) }, list);
+  const el = h('div', { class: cls('flex min-w-0 items-end gap-1', variant === 'underline' && 'border-b border-border-strong', o.className) }, list);
+  // A button inside a tab cannot be reached by every assistive technology: the x in a tab is for the
+  // mouse, this one (visible on focus) and the Delete key close the active tab.
+  const closeBtn = o.onClose ? h('button', { type: 'button', class: 'btn btn-sm mb-1 shrink-0 not-focus:sr-only', onClick: () => o.onClose(active) }) : null;
+  if (closeBtn) el.appendChild(closeBtn);
   if (o.onAdd) {
     el.appendChild(h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon mb-1 shrink-0', 'aria-label': t('tabs.add'), title: t('tabs.add'), onClick: () => o.onAdd() }, icon('plus')));
   }
@@ -68,11 +72,12 @@ export function createTabs(o) {
     for (const it of items) {
       const selected = it.id === active;
       const tabCls = variant === 'pill'
-        ? cls('inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] whitespace-nowrap', selected ? 'bg-surface-2 text-fg font-medium' : 'text-muted hover:text-fg hover:bg-surface-2/60')
-        : cls('relative inline-flex h-9 items-center gap-1.5 px-3 text-[13px] whitespace-nowrap -mb-px', selected ? 'text-fg font-medium' : 'text-muted hover:text-fg');
+        ? cls('inline-flex h-8 items-center gap-1.5 px-2.5 text-[13px] whitespace-nowrap', selected ? 'bg-surface-3 text-fg font-semibold' : 'text-muted hover:text-fg hover:bg-surface-2/60')
+        : 'tab';
       const attrs = {
         role: 'tab',
         id: tabId(it.id),
+        'aria-keyshortcuts': it.closable && o.onClose ? 'Delete' : null,
         'aria-controls': panelEl?.id,
         'aria-selected': String(selected),
         tabindex: selected ? '0' : '-1',
@@ -94,8 +99,8 @@ export function createTabs(o) {
         : h('button', { ...attrs, type: 'button', onClick: () => select(it.id) }, children);
       if (it.closable && o.onClose) {
         tab.appendChild(h('span', {
-          role: 'button', tabindex: '-1', class: 'ms-1 -me-1.5 inline-flex size-6 items-center justify-center rounded text-muted hover:bg-surface-3 hover:text-fg',
-          'aria-label': t('tabs.close', { name: it.label }),
+          'aria-hidden': 'true', class: 'ms-1 -me-1.5 inline-flex size-6 items-center justify-center text-muted hover:bg-surface-3 hover:text-fg',
+          title: t('tabs.close', { name: it.label }),
           onClick: (e) => { e.stopPropagation(); e.preventDefault(); o.onClose(it.id); },
         }, icon('x', 'size-3')));
       }
@@ -103,6 +108,8 @@ export function createTabs(o) {
     }
     list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (hadFocus) list.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+    const current = items.find((it) => it.id === active);
+    if (closeBtn) { closeBtn.hidden = !current?.closable; closeBtn.textContent = current ? t('tabs.close', { name: current.label }) : ''; }
     if (panelEl) panelEl.setAttribute('aria-labelledby', tabId(active));
   }
 

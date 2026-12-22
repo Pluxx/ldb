@@ -117,7 +117,7 @@ export default {
       onError: (e) => errBox.replaceChildren(callout('danger', `${t('monitor.error')} ${e.message}`)),
       onState() {
         const { live, paused } = sampler;
-        setChildren(status, h('span', { class: cls('inline-block size-2 rounded-full', live ? 'bg-success' : 'bg-subtle') }), t(live ? 'monitor.live' : 'monitor.paused'));
+        setChildren(status, h('span', { class: cls('inline-block size-2', live ? 'bg-success' : 'bg-subtle') }), t(live ? 'monitor.live' : 'monitor.paused'));
         setChildren(pauseBtn, icon(paused ? 'play' : 'pause'), t(paused ? 'monitor.resume' : 'monitor.pause'));
         pauseBtn.setAttribute('aria-pressed', String(paused));
       },

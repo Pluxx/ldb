@@ -124,7 +124,7 @@ export async function confirmDialog(o) {
   const confirmBtn = button(o.confirmLabel || t('common.confirm'), o.danger ? 'btn-danger' : 'btn-primary', () => m.close(true));
   const nodes = [];
   if (o.message) nodes.push(typeof o.message === 'string' ? h('p', { class: 'text-[13.5px] leading-relaxed', dir: 'auto' }, o.message) : o.message);
-  if (o.sql) nodes.push(h('pre', { class: 'mt-3 max-h-48 overflow-auto rounded-lg border border-border bg-surface-2 p-3 font-mono text-xs', dir: 'ltr' }, highlightSql(o.sql)));
+  if (o.sql) nodes.push(h('pre', { class: 'mt-3 max-h-48 overflow-auto border border-border bg-surface-2 p-3 font-mono text-xs', dir: 'ltr' }, highlightSql(o.sql)));
   if (o.requireText) {
     const id = uid('cf');
     const input = h('input', {
@@ -199,7 +199,7 @@ export async function promptDialog(o) {
  */
 export async function formDialog(o) {
   const inputs = {};
-  const errorBox = h('div', { id: uid('fe'), class: 'mt-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger', role: 'alert', hidden: true, dir: 'auto' });
+  const errorBox = h('div', { id: uid('fe'), class: 'mt-3 border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger', role: 'alert', hidden: true, dir: 'auto' });
   const form = h('form', { class: 'space-y-4', novalidate: true, onSubmit: (e) => { e.preventDefault(); submit(); } });
 
   for (const f of o.fields) {
@@ -301,7 +301,7 @@ export function viewerDialog(o) {
     content = document.createTextNode(text);
   }
   const pre = h('pre', {
-    class: cls('max-h-[65dvh] overflow-auto rounded-lg border border-border bg-surface-2 p-3 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words', o.language !== 'text' && 'font-mono'),
+    class: cls('max-h-[65dvh] overflow-auto border border-border bg-surface-2 p-3 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words', o.language !== 'text' && 'font-mono'),
     dir: o.language === 'text' || !o.language ? 'auto' : 'ltr',
     tabindex: '0',
   }, content);

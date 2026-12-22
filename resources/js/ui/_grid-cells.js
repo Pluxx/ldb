@@ -51,13 +51,13 @@ export function fillCell(td, v, c, fkLinks) {
   if (c.fk && fkLinks) {
     td.appendChild(h('span', { class: 'inline-flex max-w-full items-center gap-1' },
       h('span', { class: 'truncate' }, shorten(str)),
-      h('button', { type: 'button', tabindex: '-1', class: 'hit-24 inline-flex rounded p-0.5 text-info hover:bg-info/10', 'data-fk': '1', title: t('grid.followFk', { table: c.fk.table }), 'aria-label': t('grid.followFk', { table: c.fk.table }) }, icon('arrow-right', 'size-3'))));
+      h('button', { type: 'button', tabindex: '-1', class: 'hit-24 inline-flex p-0.5 text-info hover:bg-info/10', 'data-fk': '1', title: t('grid.followFk', { table: c.fk.table }), 'aria-label': t('grid.followFk', { table: c.fk.table }) }, icon('arrow-right', 'size-3'))));
     return;
   }
   if (isJson || isLong) {
     td.appendChild(h('span', { class: 'flex min-w-0 items-center gap-1' },
       h('span', { class: 'min-w-0 flex-1 truncate' }, shorten(str)),
-      h('button', { type: 'button', tabindex: '-1', class: 'hit-24 inline-flex shrink-0 rounded p-0.5 text-muted hover:bg-surface-3 hover:text-fg', 'data-expand': '1', title: t('grid.viewValue'), 'aria-label': t('grid.viewValue') }, icon(isJson ? 'braces' : 'maximize', 'size-3'))));
+      h('button', { type: 'button', tabindex: '-1', class: 'hit-24 inline-flex shrink-0 p-0.5 text-muted hover:bg-surface-3 hover:text-fg', 'data-expand': '1', title: t('grid.viewValue'), 'aria-label': t('grid.viewValue') }, icon(isJson ? 'braces' : 'maximize', 'size-3'))));
     return;
   }
   td.textContent = str;

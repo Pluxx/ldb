@@ -31,7 +31,7 @@ const shownSql = (s) => (s.db ? `-- ${t('privs.review.inDb', { db: s.db })}\n${s
 function showResults(res) {
   const m = openModal({
     title: t('privs.results.title'), description: t('privs.results.summary', { ok: res.executed, failed: res.failed }), size: 'xl',
-    body: h('ul', { class: 'space-y-2' }, res.results.map((r) => h('li', { class: cls('rounded-lg border p-2', r.ok ? 'border-border' : 'border-danger/40 bg-danger/5') },
+    body: h('ul', { class: 'space-y-2' }, res.results.map((r) => h('li', { class: cls('border p-2', r.ok ? 'border-border' : 'border-danger/40 bg-danger/5') },
       h('div', { class: 'flex items-start gap-2' }, icon(r.ok ? 'circle-check' : 'circle-x', r.ok ? 'mt-0.5 text-success' : 'mt-0.5 text-danger'),
         h('pre', { class: 'min-w-0 flex-1 overflow-auto font-mono text-[12px] whitespace-pre-wrap break-words', dir: 'ltr' }, highlightSql(shownSql(r)))),
       r.error ? h('div', { class: 'mt-1 ps-6 text-[12.5px] text-danger', dir: 'auto' }, r.error) : null))),
@@ -46,7 +46,7 @@ function rawTab({ state }) {
     h('div', { class: 'flex flex-wrap items-center gap-2' },
       h('p', { class: 'flex-1 text-[13px] text-muted' }, state.driver === 'mysql' ? t('privs.raw.helpMysql') : t('privs.raw.help')),
       h('button', { type: 'button', class: 'btn btn-sm', onClick: () => copyText(text).then(() => toast.success(t('common.copied'))) }, icon('copy'), t('common.copy'))),
-    h('pre', { class: 'max-h-[60dvh] overflow-auto rounded-lg border border-border bg-surface-2 p-3 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap break-words', dir: 'ltr', tabindex: '0', 'aria-label': t('privs.tab.raw') }, highlightSql(text || '-- ')));
+    h('pre', { class: 'max-h-[60dvh] overflow-auto border border-border bg-surface-2 p-3 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap break-words', dir: 'ltr', tabindex: '0', 'aria-label': t('privs.tab.raw') }, highlightSql(text || '-- ')));
 }
 
 /** Head badges: kind of account, and what is special about it. */

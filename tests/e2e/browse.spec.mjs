@@ -93,7 +93,7 @@ test.describe('browse', () => {
     await loaded;
     await waitForGrid(page);
     await expect(gridRows(page)).toHaveCount(ROWS / 3);
-    await expect(toolbar(page).getByRole('button', { name: 'Filter (1)' })).toBeVisible();
+    await expect(toolbar(page).getByRole('button', { name: 'Filter 1' })).toBeVisible();
     await expect(sqlLine(page)).toContainText('WHERE');
   });
 

@@ -106,7 +106,7 @@ test('single reroute keeps fixed sides', () => {
 
 test('helpers', () => {
   assert.deepEqual(simplify([[0, 0], [5, 0], [10, 0], [10, 0], [10, 5]]), [[0, 0], [10, 0], [10, 5]]);
-  assert.match(pathD([[0, 0], [20, 0], [20, 20]]), /^M0 0L13 0Q20 0 20 7L20 20$/);
+  assert.match(pathD([[0, 0], [20, 0], [20, 20]]), /^M0 0L20 0L20 20$/);
   const boxes = [box(0, 0), box(300, 0)];
   const [x, y] = freeSpot(boxes, 180, 120, [100, 300]);
   assert.ok(!boxes.some((b) => x < b.x + b.w && x + 180 > b.x && y < b.y + b.h && y + 120 > b.y));

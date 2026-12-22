@@ -26,7 +26,7 @@ function sparkline(name, points) {
   const label = t('insights.growth.trend', { name });
   return s('svg', { width: SPARK_W, height: SPARK_H, viewBox: `0 0 ${SPARK_W} ${SPARK_H}`, class: 'shrink-0 overflow-visible', role: 'img', 'aria-label': label },
     s('title', {}, label),
-    s('polyline', { points: pts, fill: 'none', stroke: COLORS.data, 'stroke-width': 1.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    s('polyline', { points: pts, fill: 'none', stroke: COLORS.data, 'stroke-width': 1.5 }));
 }
 
 function growthCell(name, history) {
@@ -47,12 +47,12 @@ function growthCell(name, history) {
 function bar(x, max, label) {
   const w = segments(x, max);
   const seg = (k) => (w[k] > 0 ? h('span', { class: 'block h-full', style: { width: `${w[k]}%`, background: COLORS[k] } }) : null);
-  return h('div', { class: 'flex h-2.5 w-full overflow-hidden rounded-sm bg-surface-2', role: 'img', 'aria-label': label, title: label },
+  return h('div', { class: 'flex h-2.5 w-full overflow-hidden bg-surface-2', role: 'img', 'aria-label': label, title: label },
     seg('data'), seg('index'), seg('free'));
 }
 
 const legendItem = (k, label) => h('li', { class: 'flex items-center gap-1.5' },
-  h('span', { class: 'inline-block size-2.5 shrink-0 rounded-sm', style: { background: COLORS[k] } }), label);
+  h('span', { class: 'inline-block size-2.5 shrink-0', style: { background: COLORS[k] } }), label);
 
 const columnHeads = () => h('li', { class: cls(ROW, 'hidden border-b border-border py-2 text-xs font-medium text-muted sm:grid') },
   h('span', {}, t('db.col.name')), h('span', { class: 'sm:order-3 text-end' }, t('db.col.size')), h('span', { class: 'sm:order-2' }, t('insights.col.composition')),

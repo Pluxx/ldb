@@ -49,7 +49,7 @@ function createDropZone(onFile) {
   const highlight = (on) => ['border-accent', 'bg-accent-soft'].forEach((c) => el.classList.toggle(c, on));
   const el = h('label', {
     for: input.id,
-    class: 'flex min-h-36 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border bg-surface px-4 py-6 text-[13px] transition-colors hover:border-accent focus-within:border-accent',
+    class: 'flex min-h-36 cursor-pointer flex-col items-center justify-center gap-2 border-2 border-dashed border-border-strong bg-surface px-4 py-6 text-[13px] transition-colors hover:border-accent focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus',
     onDragover: (e) => { e.preventDefault(); highlight(true); },
     onDragleave: () => highlight(false),
     onDrop: (e) => { e.preventDefault(); highlight(false); const f = e.dataTransfer?.files?.[0]; if (f) onFile(f); },
@@ -164,7 +164,7 @@ export default {
       const f = state.file;
       if (!f) {
         setChildren(drop.content,
-          h('span', { class: 'mx-auto mb-1 flex size-10 items-center justify-center rounded-xl bg-surface-2 text-muted' }, icon('file-up', 'size-5')),
+          h('span', { class: 'mx-auto mb-1 flex size-10 items-center justify-center bg-surface-2 text-muted' }, icon('file-up', 'size-5')),
           h('div', { class: 'font-medium' }, t('import.dropHere')),
           h('div', { class: 'text-muted' }, t('import.orPick')),
           h('div', { class: 'mt-1 text-xs text-muted' }, t('import.accepted', { list: ACCEPT.replace(/,/g, ' ') }), limit ? ` · ${t('import.limit', { size: fmtBytes(limit) })}` : ''));
@@ -172,7 +172,7 @@ export default {
       }
       const tooBig = limit && f.size > limit;
       setChildren(drop.content,
-        h('span', { class: 'mx-auto mb-1 flex size-10 items-center justify-center rounded-xl bg-accent-soft text-accent' }, icon(state.format === 'csv' ? 'table-2' : 'file-code', 'size-5')),
+        h('span', { class: 'mx-auto mb-1 flex size-10 items-center justify-center bg-accent-soft text-accent' }, icon(state.format === 'csv' ? 'table-2' : 'file-code', 'size-5')),
         h('div', { class: 'max-w-full truncate font-medium', dir: 'auto', title: f.name }, f.name),
         h('div', { class: cls('tabular-nums', tooBig ? 'font-medium text-danger' : 'text-muted') },
           limit ? t('import.sizeOfLimit', { size: fmtBytes(f.size), limit: fmtBytes(limit) }) : fmtBytes(f.size)),

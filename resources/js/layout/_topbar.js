@@ -80,7 +80,7 @@ function newObjectLabel(route) {
 const sep = () => h('li', { 'aria-hidden': 'true', class: 'text-subtle' }, icon('chevron-right', 'size-3.5'));
 const crumb = (label, link, ic, current) => h('li', { class: 'min-w-0' },
     h('a', {
-      href: link, class: cls('flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1 hover:bg-surface-2', current ? 'font-medium text-fg' : 'text-muted'),
+      href: link, class: cls('flex min-w-0 items-center gap-1.5 px-1.5 py-1 hover:bg-surface-3', current ? 'font-medium text-fg' : 'text-muted'),
       'aria-current': current ? 'page' : null,
     }, icon(ic, 'size-3.5'), h('span', { class: 'truncate max-w-[12rem]', dir: 'auto' }, label)));
 
@@ -103,7 +103,7 @@ export function createPaletteButton() {
   const mod = isMac() ? '⌘' : 'Ctrl';
   return h('button', {
     type: 'button',
-    class: 'flex h-9 min-w-0 items-center gap-2 rounded-lg border border-border bg-surface-2/60 px-2.5 text-[13px] text-muted hover:border-border-strong hover:text-fg max-md:w-9 max-md:justify-center max-md:px-0 md:w-64',
+    class: 'flex h-9 min-w-0 items-center gap-2 border border-border-strong px-2.5 text-[13px] text-muted hover:border-fg hover:text-fg max-md:w-9 max-md:justify-center max-md:px-0 md:w-64',
     'aria-keyshortcuts': isMac() ? 'Meta+K' : 'Control+K',
     onClick: () => openPalette(),
   // name = the visible text (WCAG 2.5.3), kept for screen readers on narrow screens where only the icon shows

@@ -5,6 +5,7 @@
  */
 import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
+import { logo } from '../ui/logo.js';
 import { toastError } from '../ui/toast.js';
 import { t } from '../i18n/index.js';
 import { appStore } from '../store.js';
@@ -36,8 +37,8 @@ export function mountShell(root) {
   }, icon('menu'));
   offs.push(appStore.select('sidebarOpen', (open) => menuBtn.setAttribute('aria-expanded', String(open))));
 
-  const logo = h('a', { href: '#/', class: 'flex shrink-0 items-center gap-2 rounded-md px-1 font-semibold tracking-tight', 'aria-label': 'LDB' },
-    h('span', { class: 'flex size-7 items-center justify-center rounded-lg bg-accent text-accent-fg' }, icon('logo', 'size-4')),
+  const home = h('a', { href: '#/', class: 'flex shrink-0 items-center gap-2 px-1 font-semibold tracking-tight', 'aria-label': 'LDB' },
+    logo('size-[28px]'),
     h('span', { class: 'hidden text-[15px] sm:inline' }, 'LDB'));
 
   const connection = createConnectionButton();
@@ -48,8 +49,8 @@ export function mountShell(root) {
   offs.push(theme.destroy);
   const logoutBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-icon', 'aria-label': t('topbar.logout'), title: t('topbar.logout'), onClick: () => logout().catch(toastError) }, icon('log-out'));
 
-  const header = h('header', { class: 'app-header safe-x flex h-12 shrink-0 items-center gap-1.5 border-b border-border bg-surface px-2 pt-[env(safe-area-inset-top)] sm:gap-2 sm:px-3' },
-    menuBtn, logo,
+  const header = h('header', { class: 'app-header safe-x flex h-12 shrink-0 items-center gap-1.5 border-b border-border-strong bg-surface px-2 pt-[env(safe-area-inset-top)] sm:gap-2 sm:px-3' },
+    menuBtn, home,
     h('span', { class: 'mx-1 hidden h-5 w-px bg-border sm:block', 'aria-hidden': 'true' }),
     connection.el, crumbNav,
     h('div', { class: 'flex-1' }),
@@ -57,7 +58,7 @@ export function mountShell(root) {
 
   const versionBanner = createVersionBanner();
   const main = h('main', { id: 'main', tabindex: '-1', class: 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden outline-none' });
-  const skip = h('a', { href: '#main', class: 'sr-only focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-[200] focus:rounded-md focus:bg-accent focus:px-3 focus:py-2 focus:text-accent-fg', onClick: (e) => { e.preventDefault(); main.focus(); } }, t('a11y.skipToContent'));
+  const skip = h('a', { href: '#main', class: 'sr-only focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-[200] focus:bg-accent-fill focus:px-3 focus:py-2 focus:text-accent-fg', onClick: (e) => { e.preventDefault(); main.focus(); } }, t('a11y.skipToContent'));
 
   const shell = h('div', { class: 'flex h-dvh flex-col bg-bg' },
     skip, header, versionBanner.el,

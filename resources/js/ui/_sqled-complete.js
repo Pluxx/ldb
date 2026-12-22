@@ -63,7 +63,7 @@ export function createCompletionPopup(o) {
   function render() {
     popup.replaceChildren(...items.map((it, i) => h('div', {
       id: `${listId}-${i}`, role: 'option', 'aria-selected': String(i === index),
-      class: 'ac-item flex cursor-pointer items-center gap-3 rounded px-2 py-1',
+      class: 'ac-item flex cursor-pointer items-center gap-3 px-2 py-1',
       onPointerdown: (e) => { e.preventDefault(); index = i; accept(); },
     },
     h('span', { class: 'min-w-0 flex-1 truncate' }, it.text),

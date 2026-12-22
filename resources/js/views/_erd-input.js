@@ -20,7 +20,8 @@ import { clampZoom } from './_erd-viewport.js';
 export function createLinkMode({ svg, relate }) {
   let on = false;
   let source = null; // {n, col}
-  const hint = h('div', { class: 'pointer-events-none absolute inset-x-0 top-3 mx-auto w-fit max-w-[calc(100%-2rem)] rounded-md border border-border bg-surface px-3 py-1.5 text-[12.5px] shadow-pop', role: 'status', hidden: true, dir: 'auto' });
+  let moving = null; // table waiting for its new place
+  const hint = h('div', { class: 'pointer-events-none absolute inset-x-0 top-3 mx-auto w-fit max-w-[calc(100%-2rem)] border border-border bg-surface px-3 py-1.5 text-[12.5px] shadow-pop', role: 'status', hidden: true, dir: 'auto' });
   const button = h('button', { type: 'button', class: 'btn btn-sm', 'aria-pressed': 'false', title: t('erd.linkModeHint'), onClick: () => set(!on) }, icon('link'), h('span', { class: 'hidden md:inline' }, t('erd.linkMode')));
 
   const markSource = (marked) => source?.n.rows.get(source.col)?.el.classList.toggle('is-src', marked);
@@ -33,6 +34,7 @@ export function createLinkMode({ svg, relate }) {
   }
   function set(v) {
     on = v;
+    moving = null;
     svg.classList.toggle('is-link', v);
     button.setAttribute('aria-pressed', String(v));
     button.classList.toggle('btn-primary', v);
@@ -48,7 +50,15 @@ export function createLinkMode({ svg, relate }) {
     hint, button, set,
     get on() { return on; },
     /** The mode is on, or a source is picked. */
-    get active() { return on || !!source; },
+    get active() { return on || !!source || !!moving; },
+    /** Table picked with "Move": the next click on the canvas places it (the alternative to dragging). */
+    get moving() { return moving; },
+    startMove(n) {
+      set(false);
+      moving = n;
+      hint.hidden = false;
+      hint.textContent = t('erd.movePick');
+    },
     get hasSource() { return !!source; },
     clearSource: () => setSource(null),
     /** The cards were redrawn: mark the picked column again. */
@@ -129,17 +139,18 @@ export function bindPointer({ svg, layer, diagram, viewport, link, highlight, la
     };
   }
 
+  function keepPosition() {
+    layout.markMoved();
+    layout.save();
+    diagram.routeEdges();
+    diagram.sortTabOrder();
+  }
+
   function dragGesture(n, col) {
     const ox = n.x;
     const oy = n.y;
-    const keepPosition = () => {
-      layout.markMoved();
-      layout.save();
-      diagram.routeEdges();
-      diagram.sortTabOrder();
-    };
     return {
-      focus: n.g,
+      focus: n.btn,
       move(dx, dy) {
         n.x = Math.round(ox + dx / view.k);
         n.y = Math.round(oy + dy / view.k);
@@ -188,7 +199,24 @@ export function bindPointer({ svg, layer, diagram, viewport, link, highlight, la
     };
   }
 
+  /** Place the table picked with "Move" at the clicked point; dragging still pans. */
+  function placeGesture(n) {
+    return {
+      ...panGesture(null),
+      tap(point) {
+        const r = svg.getBoundingClientRect();
+        n.x = Math.round((point.x - r.left - view.tx) / view.k);
+        n.y = Math.round((point.y - r.top - view.ty) / view.k);
+        diagram.moved(n);
+        keepPosition();
+        link.set(false);
+        n.btn.focus({ preventScroll: true });
+      },
+    };
+  }
+
   function gestureFor(e) {
+    if (link.moving) return placeGesture(link.moving);
     const n = diagram.nodeAt(e.target);
     const col = n && e.target.closest('.erd-r')?.dataset.col;
     if (n && e.target.closest('.erd-hd')) return linkGesture(n, col);
@@ -304,7 +332,7 @@ export function bindKeyboard({ svg, diagram, viewport, link, highlight, layout, 
   function escape(e, edge) {
     if (edge && relOrigin) {
       e.preventDefault();
-      relOrigin.g.focus({ preventScroll: true });
+      relOrigin.btn.focus({ preventScroll: true });
     } else if (link.active) link.set(false);
     else if (highlight.pinned) highlight.pin(null);
   }

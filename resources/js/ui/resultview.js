@@ -22,7 +22,7 @@ import { highlightSql } from '../sql/highlight.js';
  * @param {() => import('./menu.js').MenuItem[]} [extra]  more entries (after a separator), e.g. the server export
  */
 function setExportButton(grid, count, n, extra) {
-  const btn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm ms-auto', 'aria-label': t('sql.exportSet', { n }) }, icon('download'), h('span', { class: 'hidden sm:inline' }, t('browse.export')));
+  const btn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm ms-auto', 'aria-label': `${t('browse.export')}: ${t('sql.exportSet', { n })}` }, icon('download'), h('span', { class: 'hidden sm:inline' }, t('browse.export')));
   const all = () => Array.from({ length: count }, (_, i) => i);
   bindMenu(btn, () => [
     { label: t('grid.copyRowTsv'), icon: 'table-2', onSelect: () => copyText(grid.serialize(all(), 'tsv')).then(() => toast.success(t('grid.copiedRows', { n: count }))) },
@@ -56,12 +56,12 @@ export function createResultView(q, o = {}) {
     return done(h('div', { class: 'flex-1 overflow-auto p-4' }, callout('warning', h('div', {},
       h('div', { class: 'font-medium' }, t('sql.cancelledStatement')),
       h('div', { class: 'mt-1 text-xs text-muted', dir: 'auto' }, q.error),
-      q.sql ? h('pre', { class: 'mt-2 overflow-auto rounded-md bg-surface p-2 font-mono text-xs', dir: 'ltr' }, highlightSql(q.sql)) : null))));
+      q.sql ? h('pre', { class: 'mt-2 overflow-auto bg-surface p-2 font-mono text-xs', dir: 'ltr' }, highlightSql(q.sql)) : null))));
   }
   if (q.error) {
     return done(h('div', { class: 'flex-1 overflow-auto p-4' }, callout('danger', h('div', {},
       h('div', { class: 'font-medium' }, q.error),
-      q.sql ? h('pre', { class: 'mt-2 overflow-auto rounded-md bg-surface p-2 font-mono text-xs', dir: 'ltr' }, highlightSql(q.sql)) : null))));
+      q.sql ? h('pre', { class: 'mt-2 overflow-auto bg-surface p-2 font-mono text-xs', dir: 'ltr' }, highlightSql(q.sql)) : null))));
   }
   if (!q.is_result_set) {
     return done(h('div', { class: 'flex flex-1 items-center justify-center p-6' }, emptyState({ icon: 'circle-check', title: plural('sql.affected', q.affected ?? 0), message: q.insert_id ? t('sql.insertId', { id: q.insert_id }) : undefined })));

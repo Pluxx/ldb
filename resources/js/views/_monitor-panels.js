@@ -28,7 +28,7 @@ function adviceParams(p) {
 
 const hintText = (code) => h('div', { class: 'space-y-1.5' },
   h('p', {}, t(`monitor.top.hint.${code}`)),
-  h('pre', { class: 'overflow-auto rounded-md bg-surface-2 p-2 font-mono text-xs', dir: 'ltr' }, t(`monitor.top.hint.${code}Sql`)));
+  h('pre', { class: 'overflow-auto bg-surface-2 p-2 font-mono text-xs', dir: 'ltr' }, t(`monitor.top.hint.${code}Sql`)));
 
 async function explain(conn, r) {
   try {

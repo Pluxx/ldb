@@ -130,7 +130,7 @@ function textSummary(id, tables, rels) {
 }
 
 function legend() {
-  return h('div', { class: 'pointer-events-none absolute bottom-3 start-3 hidden items-center gap-3 rounded-md border border-border bg-surface/90 px-2.5 py-1.5 text-[11px] text-muted shadow-pop sm:flex', dir: 'auto' },
+  return h('div', { class: 'pointer-events-none absolute bottom-3 start-3 hidden items-center gap-3 border border-border bg-surface/90 px-2.5 py-1.5 text-[11px] text-muted shadow-pop sm:flex', dir: 'auto' },
     h('span', { class: 'inline-flex items-center gap-1' }, icon('key-round', 'size-3 text-warning'), t('erd.legend.pk')),
     h('span', { class: 'inline-flex items-center gap-1' }, icon('link', 'size-3 text-accent'), t('erd.legend.fk')),
     h('span', { class: 'inline-flex items-center gap-1' }, h('span', { class: 'font-mono text-warning' }, '?'), t('erd.legend.nullable')));
@@ -140,7 +140,7 @@ function legend() {
  * Table and relation menus. `actions` are the editing actions of _erd-edit.js.
  * @returns {{tableMenu: (n: object, point: object) => void, relMenu: (e: object, point: object) => void}}
  */
-function createMenus({ conn, db, schema, caps = {} }, { canEdit, canFk, actions, onPin }) {
+function createMenus({ conn, db, schema, caps = {} }, { canEdit, canFk, actions, onPin, onMove }) {
   const openTable = (name, tab) => navigate(href.table(conn, db, schema, name, tab));
   return {
     tableMenu(n, point) {
@@ -153,6 +153,7 @@ function createMenus({ conn, db, schema, caps = {} }, { canEdit, canFk, actions,
         { label: t('table.tab.ddl'), icon: 'file-code', onSelect: () => openTable(name, 'ddl') },
         { separator: true },
         { label: t('erd.highlight'), icon: 'network', onSelect: () => onPin(n) },
+        { label: t('erd.move'), icon: 'move', onSelect: () => onMove(n) },
         ...(canEdit ? [{ separator: true },
           canFk ? { label: t('erd.addRelation'), icon: 'link', onSelect: () => actions.relate(n) } : null,
           { label: t('erd.addColumn'), icon: 'plus', onSelect: () => actions.addColumn(n) },
@@ -193,7 +194,7 @@ function findBox({ diagram, viewport, highlight }) {
     const n = diagram.nodes.get(hit);
     viewport.centerOn(n);
     highlight.pin(n);
-    n.g.focus({ preventScroll: true });
+    n.btn.focus({ preventScroll: true });
   }
   return h('div', { class: 'min-w-[7rem] flex-1 sm:max-w-[14rem]' }, input, h('datalist', { id: listId }, names.map((name) => h('option', { value: name }))));
 }
@@ -307,7 +308,7 @@ export default {
     const layer = s('g', {}, diagram.edgeLayer, diagram.tableLayer);
     const summaryId = `erd-sum-${Date.now().toString(36)}`;
     const svg = s('svg', {
-      class: 'erd absolute inset-0 block size-full touch-none select-none outline-none', tabindex: '0', role: 'application',
+      class: 'erd absolute inset-0 block size-full touch-none select-none focus-visible:-outline-offset-2', tabindex: '0', role: 'application',
       'aria-label': t('erd.canvasLabel', { db }), 'aria-describedby': summaryId,
     }, s('style', {}, CSS), layer);
     const zoomLabel = h('span', { class: 'w-11 text-center text-xs tabular-nums text-muted max-sm:hidden', 'aria-live': 'polite', title: t('erd.zoomLevel') });
@@ -335,7 +336,7 @@ export default {
     const link = createLinkMode({ svg, relate: actions.relate });
     const parts = {
       svg, layer, diagram, viewport, link, highlight, layout, relate: actions.relate,
-      ...createMenus(ctx, { canEdit, canFk, actions, onPin: highlight.pin }),
+      ...createMenus(ctx, { canEdit, canFk, actions, onPin: highlight.pin, onMove: link.startMove }),
     };
     bindPointer(parts);
     bindKeyboard(parts);
@@ -348,7 +349,7 @@ export default {
     highlight.refresh();
     initialView(svg, viewport, layout.saved.view);
     if (opts.link) link.set(true);
-    if (opts.focus && diagram.nodes.has(opts.focus)) diagram.nodes.get(opts.focus).g.focus({ preventScroll: true });
+    if (opts.focus && diagram.nodes.has(opts.focus)) diagram.nodes.get(opts.focus).btn.focus({ preventScroll: true });
   },
 
   destroy() {

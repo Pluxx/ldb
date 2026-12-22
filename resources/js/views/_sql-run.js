@@ -20,7 +20,7 @@ export function createRunControl({ conn, canCancel, results, onRun }) {
   /** @type {null|{tabId: string, runId: string, started: number, stopping: boolean}} */
   let current = null;
   const mod = isMac() ? '⌘' : 'Ctrl';
-  const idle = [icon('play'), h('span', {}, t('sql.run')), h('kbd', { class: 'kbd hidden border-white/30 bg-white/15 text-current lg:inline-flex' }, `${mod}↵`)];
+  const idle = [icon('play'), h('span', {}, t('sql.run')), h('kbd', { class: 'kbd hidden lg:inline-flex' }, `${mod}↵`)];
   const button = h('button', { type: 'button', onClick: () => (current ? stop() : onRun()) });
 
   function update() {

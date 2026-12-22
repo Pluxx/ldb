@@ -25,7 +25,7 @@ const stateBadge = (kind) => h('span', { class: cls('badge', kind === 'drop' ? '
 
 function undoButton(name, onClick) {
   const label = t('structure.undoFor', { name });
-  return h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': label, title: label, onClick }, icon('history'), h('span', { class: 'max-sm:hidden' }, t('structure.undo')));
+  return h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': `${t('structure.undo')}: ${label}`, title: label, onClick }, icon('history'), h('span', { class: 'max-sm:hidden' }, t('structure.undo')));
 }
 
 /** Name cell of an index / foreign key: marked when dropped or new. */
@@ -130,7 +130,7 @@ export function columnsTable({ ctx, info, P, changes, editable, onEdit, redraw }
     const dropped = changes.drop.has(col.name);
     const d = modified || colToDef(col);
     const extra = extraText(col, d, P);
-    return h('tr', { class: cls(dropped && 'opacity-60', modified && !dropped && 'bg-warning/5'), 'data-col': col.name },
+    return h('tr', { class: cls(dropped && 'text-muted line-through', modified && !dropped && 'bg-warning/5'), 'data-col': col.name },
       h('td', { class: 'w-10 text-xs tabular-nums text-muted max-sm:hidden' }, String(i + 1)),
       h('td', { class: 'max-w-[18rem]' },
         h('div', { class: 'flex flex-wrap items-center gap-1.5' },
@@ -162,7 +162,7 @@ export function indexesTable({ info, changes, editable, redraw }) {
   const kindOf = (ix) => (ix.primary ? 'PRIMARY' : special(ix) ? String(ix.type).toUpperCase() : ix.unique ? 'UNIQUE' : 'INDEX');
   const existing = info.indexes.map((ix) => {
     const dropped = changes.dropIndex.has(ix.name);
-    return h('tr', { class: cls(dropped && 'opacity-60') },
+    return h('tr', { class: cls(dropped && 'text-muted line-through') },
       nameCell(ix.name, dropped ? 'drop' : null),
       h('td', {}, h('span', { class: cls('badge', ix.primary && 'badge-accent') }, kindOf(ix)), ix.type && !special(ix) ? h('span', { class: 'ms-1.5 text-[11px] text-muted max-sm:hidden' }, ix.type) : null),
       monoCell(ix.columns.join(', ')),
@@ -184,10 +184,10 @@ export function foreignKeysTable({ ctx, info, changes, editable, redraw }) {
     [fk.on_delete ? `ON DELETE ${fk.on_delete}` : null, fk.on_update ? `ON UPDATE ${fk.on_update}` : null].filter(Boolean).join(' · '));
   const existing = info.foreign_keys.map((fk) => {
     const dropped = changes.dropFk.has(fk.name);
-    return h('tr', { class: cls(dropped && 'opacity-60') },
+    return h('tr', { class: cls(dropped && 'text-muted line-through') },
       nameCell(fk.name, dropped ? 'drop' : null),
       monoCell(fk.columns.join(', ')),
-      monoCell(h('a', { class: 'hover:text-accent hover:underline', href: href.table(conn, db, schema, fk.ref_table, 'structure') }, target(fk)), ` (${fk.ref_columns.join(', ')})`),
+      monoCell(h('a', { class: 'link', href: href.table(conn, db, schema, fk.ref_table, 'structure') }, target(fk)), ` (${fk.ref_columns.join(', ')})`),
       actionsCell(fk),
       editable ? dropCell(fk.name, changes.dropFk, { title: t('structure.fk.drop'), label: t('structure.fk.dropNamed', { name: fk.name }) }, redraw) : h('td', { class: 'w-px whitespace-nowrap text-end' }));
   });
@@ -209,7 +209,7 @@ export function triggersTable({ ctx, triggers, onShowDdl }) {
     h('td', { class: 'max-w-[28rem] truncate font-mono text-[12px] text-muted max-md:hidden', dir: 'ltr', title: tr.statement || '' }, String(tr.statement || '').replace(/\s+/g, ' ')),
     h('td', { class: 'w-px whitespace-nowrap text-end' },
       h('a', { class: 'btn btn-ghost btn-sm', href: href.dbObject(conn, db, schema, 'trigger', tr.name, { table }), 'aria-label': t('routines.editNamed', { name: tr.name }) }, icon(readOnly ? 'eye' : 'pencil'), h('span', { class: 'max-sm:hidden' }, readOnly ? t('routines.view') : t('routines.edit'))),
-      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': t('structure.trg.ddlFor', { name: tr.name }), onClick: () => onShowDdl(tr) }, icon('file-code'), h('span', { class: 'max-sm:hidden' }, t('structure.trg.ddl'))))));
+      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': `${t('structure.trg.ddl')}: ${t('structure.trg.ddlFor', { name: tr.name })}`, onClick: () => onShowDdl(tr) }, icon('file-code'), h('span', { class: 'max-sm:hidden' }, t('structure.trg.ddl'))))));
   return grid([[t('structure.trg.name')], [t('structure.trg.when')], [t('structure.trg.statement'), 'max-md:hidden']], rows, t('structure.trg.none'));
 }
 
@@ -217,7 +217,7 @@ export function triggersTable({ ctx, triggers, onShowDdl }) {
 export function referencesList({ conn, db, schema }, references) {
   return h('ul', { class: 'divide-y divide-border' }, references.map((r) => h('li', { class: 'flex flex-wrap items-center gap-x-2 gap-y-0.5 px-4 py-2 text-[13px]' },
     icon('link', 'text-muted'),
-    h('a', { class: 'font-mono font-medium hover:text-accent hover:underline', dir: 'auto', href: href.table(conn, db, r.schema && r.schema !== db ? r.schema : schema, r.table, 'structure') }, r.table),
+    h('a', { class: 'font-mono font-medium hover:link', dir: 'auto', href: href.table(conn, db, r.schema && r.schema !== db ? r.schema : schema, r.table, 'structure') }, r.table),
     h('span', { class: 'font-mono text-xs text-muted', dir: 'ltr' }, `(${r.columns.join(', ')}) → (${r.ref_columns.join(', ')})`),
     h('span', { class: 'text-xs text-muted' }, r.name))));
 }

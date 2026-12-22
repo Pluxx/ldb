@@ -39,7 +39,7 @@ async function copyDatabase(conn, db, target, dropSource) {
 /** Objects that could not be copied. `kept`: the source database was not dropped because of them. */
 function showSkipped(db, res, kept) {
   if (!res?.skipped?.length) return;
-  const list = h('ul', { class: 'divide-y divide-border rounded-lg border border-border text-[13px]' },
+  const list = h('ul', { class: 'divide-y divide-border border border-border text-[13px]' },
     res.skipped.map((s) => h('li', { class: 'px-3 py-2' },
       h('div', { class: 'font-medium' }, h('span', { class: 'badge me-2' }, s.type), h('span', { dir: 'auto' }, s.name)),
       h('div', { class: 'mt-0.5 break-words text-xs text-muted', dir: 'auto' }, s.error))));

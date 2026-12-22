@@ -142,7 +142,7 @@ export function openColumnsDialog({ table, columns, choice, onChange }) {
   };
   const list = h('ul', { class: 'grid gap-0.5', 'aria-label': t('browse.columns') }, columns.map((c) => {
     const input = h('input', { type: 'checkbox', class: 'checkbox', checked: shown.has(c.name), onChange: commit });
-    const li = h('li', {}, h('label', { class: 'flex min-h-9 cursor-pointer items-center gap-2.5 rounded-md px-2 py-1 hover:bg-surface-2' },
+    const li = h('li', {}, h('label', { class: 'flex min-h-9 cursor-pointer items-center gap-2.5 px-2 py-1 hover:bg-surface-2' },
       input,
       c.primary ? icon('key-round', 'size-3 shrink-0 text-warning') : null,
       h('span', { class: 'min-w-0 flex-1 truncate text-[13px]', dir: 'auto' }, c.name),

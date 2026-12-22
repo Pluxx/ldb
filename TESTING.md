@@ -74,6 +74,7 @@ database or schema; SQLite tests use temporary files.
 | `mobile` | Chromium with a phone viewport (390 × 844, touch); skips tests tagged `@desktop-only` |
 | `rtl` | Chromium with an Arabic browser locale; runs only tests tagged `@rtl` |
 | `firefox` | optional, only with `LDB_E2E_FIREFOX=1` (`npx playwright install firefox` first) |
+| `webkit` | optional, only with `LDB_E2E_WEBKIT=1` (Safari's engine; needs its system libraries or the Playwright Docker image) |
 
 ```sh
 npm run test:e2e                              # all projects (about a minute)
@@ -95,6 +96,7 @@ Environment variables (defaults = DDEV):
 | `LDB_E2E_SQLITE_PASSWORD` | `sqlite` | SQLite login password |
 | `LDB_E2E_WORKERS` | 4 (CI: 2) | parallel workers |
 | `LDB_E2E_FIREFOX` | unset | adds the `firefox` project |
+| `LDB_E2E_WEBKIT` | unset | adds the `webkit` project |
 
 The tests expect the presets `mariadb`, `mysql`, `pgsql` and `mariadb-ro` (read-only, `env => 'production'`), which
 `config/config.ddev.php` and `config/config.docker.php` both define, the demo database `ldb_demo` and direct login
@@ -116,7 +118,7 @@ The tests expect the presets `mariadb`, `mysql`, `pgsql` and `mariadb-ro` (read-
 | `import-export.spec.mjs` | CSV export (download), CSV import |
 | `interactions.spec.mjs` | actions stay on their connection, Shift ranges, rejected edits, focus, history panel, CSV column mapping, interrupted compare / ER drag, driver cards by keyboard |
 | `i18n.spec.mjs` | key screens without horizontal overflow (also in Arabic), language switch to RTL, German labels |
-| `a11y.spec.mjs` | axe-core (WCAG 2.1 A/AA) on login, server, browse, SQL editor, statistics, insights; fails on serious/critical |
+| `a11y.spec.mjs` | every screen, dialogs, menus and grid states in light and dark: no axe-core WCAG 2.2 A/AA violation of any impact, no rounded corner, no sideways scrolling (also at 320 px); click alternatives to dragging |
 
 ### Conventions
 

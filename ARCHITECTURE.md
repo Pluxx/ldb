@@ -346,7 +346,8 @@ MySQL `CALL p(?, @ldb_pN)` + `SELECT @ldb_pN` for OUT/INOUT, PG `SELECT * FROM f
   (SQL editor), `layout/_tree-*` (sidebar), `views/_browse-*`, `_sql-*`, `_import-*`, `_structure-*`, `_table-stats-*`,
   `_erd-*`, `_diff-*`, `_routine-*`, `_privileges-*`, `_database-*`, `_insights-*`, `_admin-*`, `_monitor-*`. A view's
   `render()` wires these parts; each part owns its own state.
-- Theming: light/dark/system via `data-theme` on `<html>` (Tailwind `dark:` variant); semantic colors as `@theme` CSS variables (bg, surface, border, fg, muted, accent, danger, success, warning). Visual style: clean, dense-but-airy, Linear/Supabase-studio-like; Inter/system font stack, JetBrains Mono/ui-monospace for data & SQL.
+- Theming: light/dark/system via `data-theme` on `<html>` (Tailwind `dark:` variant); semantic colors as `@theme` CSS variables (bg, surface, border, fg, muted, accent, danger, success, warning). Visual style: white or very dark grey, ruled, square corners, a little dark red, see [DESIGN.md](DESIGN.md); system font stacks, monospace for data & SQL.
+- Accessibility: WCAG 2.2 AA on every screen in both themes, checked by `tests/e2e/a11y.spec.mjs`. Everything that is dragged also works with a click and the keyboard (sidebar, SQL split, column widths, diagram tables); `ui/scrollfocus.js` makes scroll boxes without focusable content tab stops.
 - Persisted per-browser in localStorage (wrapped in try/catch): insights growth history (`insights.growth.<driver>:<server>|<db>[@schema]`,
   plus the day marker `insights.growthDay.<same>` for the database overview's once-a-day recording; one size snapshot per day, ≤ 90 days, ≤ 200 tables, compact columnar JSON, shrunk on quota errors; `views/_insights-growth.js`), theme, query history (last 200),
   saved queries (`sql.saved`, max 500, JSON export/import; migrated from the old `sql.snippets`), sidebar width, grid page size.
@@ -362,7 +363,7 @@ MySQL `CALL p(?, @ldb_pN)` + `SELECT @ldb_pN` for OUT/INOUT, PG `SELECT * FROM f
   `dir()`. Missing keys fall back to `en`. Locale = localStorage `ldb.locale` → navigator.languages → en.
   Do NOT hard-code user-visible strings in views or components; always use `t()`.
 - RTL: set `<html lang dir>`; layout uses ONLY logical utilities (`ms-* me-* ps-* pe-* start-* end-*
-  text-start text-end border-s border-e rounded-s rounded-e`), never left/right variants; directional
+  text-start text-end border-s border-e`), never left/right variants; directional
   icons (chevrons, arrows) flipped with `rtl:-scale-x-100`. SQL editor, code, identifiers and data
   cells are always `dir="ltr"`/`dir="auto"` (cells `dir="auto"` so Arabic/Hebrew data renders right).
 - Fonts: system stacks only (no web fonts, lightweight): sans `ui-sans-serif, system-ui, -apple-system,

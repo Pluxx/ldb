@@ -100,8 +100,11 @@ final class SsoEndpoint
             . '<meta name="viewport" content="width=device-width, initial-scale=1">'
             . '<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">'
             . '<meta name="color-scheme" content="light dark"><title>LDB – sign-on failed</title>'
-            . '<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:15vh 16px;text-align:center}'
-            . 'main{max-width:28rem;margin:0 auto}h1{font-size:1.25rem}a{color:#4f46e5}</style></head><body><main>'
+            . '<style>html{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:15vh 16px;'
+            . 'background:#fafafa;color:#1a1a1a}main{max-width:28rem;margin:0 auto;padding:1.5rem;background:#fff;'
+            . 'border:1px solid #757575;border-top:.5rem solid #8a1c2a}h1{font-size:1.25rem;margin-top:0}a{color:#8a1c2a}'
+            . 'a:focus-visible{outline:2px solid;outline-offset:2px}@media(prefers-color-scheme:dark){'
+            . 'body{background:#121212;color:#ededed}main{background:#181818;border-color:#8c8c8c}a{color:#f0808a}}</style></head><body><main>'
             . '<h1>Single sign-on failed</h1><p>' . $e($message) . '</p>'
             . '<p>Request a new link from your control panel, or <a href="index.php#/login">sign in manually</a>.</p>'
             . '</main></body></html>';

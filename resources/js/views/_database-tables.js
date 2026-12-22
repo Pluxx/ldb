@@ -53,7 +53,7 @@ export function createTableList({ conn, db, schema, caps, readOnly: ro }, reload
     onInput: debounce(() => { filter = filterInput.value.trim().toLowerCase(); draw(); }, 100),
   });
   const box = h('div', { class: 'card overflow-hidden' });
-  const bulkBar = h('div', { class: 'flex flex-wrap items-center gap-2 rounded-lg border border-accent/30 bg-accent-soft px-3 py-2 text-[13px]', hidden: true, role: 'region', 'aria-label': t('db.bulk.label') });
+  const bulkBar = h('div', { class: 'flex flex-wrap items-center gap-2 border border-accent/30 bg-accent-soft px-3 py-2 text-[13px]', hidden: true, role: 'region', 'aria-label': t('db.bulk.label') });
 
   function drawBulk() {
     const n = selected.size;
@@ -194,7 +194,7 @@ export function createTableList({ conn, db, schema, caps, readOnly: ro }, reload
   async function maintenance(names, op) {
     try {
       const res = await api('table.maintenance', { conn, db, schema, tables: names, op });
-      const grid = createDataGrid({ columns: (res.columns || []).map((c) => (typeof c === 'string' ? { name: c } : c)), rows: res.rows || [], selectable: false, className: 'h-80 rounded-lg border border-border' });
+      const grid = createDataGrid({ columns: (res.columns || []).map((c) => (typeof c === 'string' ? { name: c } : c)), rows: res.rows || [], selectable: false, className: 'h-80 border border-border' });
       openModal({ title: t('db.maintenanceResult', { op }), body: grid.el, size: 'xl' }).closed.then(() => grid.destroy());
       invalidate(conn, db);
     } catch (e) { toastError(e); }

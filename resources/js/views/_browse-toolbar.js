@@ -44,7 +44,7 @@ function fitToOneRow(toolbar, searchBox) {
 export function createFilterPanel(state, onApply) {
   const count = h('span', { class: 'badge badge-accent h-4 px-1 text-[10px]', hidden: true });
   const button = h('button', { type: 'button', class: 'btn btn-sm', 'aria-pressed': 'false', 'aria-controls': 'browse-filters', 'aria-label': t('filter.title'), title: t('filter.title'), onClick: () => show(panel.hidden) },
-    icon('list-filter'), h('span', { class: 'tb-label hidden md:inline' }, t('filter.title')), count);
+    icon('list-filter'), h('span', { class: 'tb-label hidden md:inline' }, t('filter.title')), ' ', count);
   const panel = h('div', { id: 'browse-filters', class: 'reveal', hidden: true });
   let builder = null;
 
@@ -68,7 +68,7 @@ export function createFilterPanel(state, onApply) {
       count.hidden = !n;
       count.textContent = String(n);
       // the label may be collapsed to the icon (fitToOneRow): the name carries the count
-      button.setAttribute('aria-label', n ? `${t('filter.title')} (${fmtNumber(n)})` : t('filter.title'));
+      button.setAttribute('aria-label', n ? `${t('filter.title')} ${fmtNumber(n)}` : t('filter.title'));
     },
   };
 }
@@ -166,7 +166,9 @@ export function createToolbar({ state, readOnly, actions, filterButton, columnBu
       const noPk = state.result && !write;
       editBtn.title = noPk ? t('browse.noPrimaryKey') : t('browse.edit');
       delBtn.title = noPk ? t('browse.noPrimaryKey') : t('browse.delete');
-      delBtn.querySelector('span').textContent = n > 1 ? plural('browse.deleteRows', n) : t('browse.delete');
+      const delLabel = n > 1 ? plural('browse.deleteRows', n) : t('browse.delete');
+      delBtn.querySelector('span').textContent = delLabel;
+      delBtn.setAttribute('aria-label', delLabel);
       fitToOneRow(el, searchBox);
     },
     dispose: () => observer?.disconnect(),

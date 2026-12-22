@@ -154,7 +154,7 @@ export default {
     }
 
     function idleHint(large) {
-      return h('div', { class: 'rounded-lg border border-dashed border-border p-4 text-center text-[13px] text-muted' },
+      return h('div', { class: 'border border-dashed border-border p-4 text-center text-[13px] text-muted' },
         isView ? t('tstats.profile.viewHint') : large ? t('tstats.profile.bigHint', { n: num(large) }) : t('tstats.profile.hint'));
     }
 

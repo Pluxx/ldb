@@ -285,7 +285,7 @@ export default {
         const on = f.id === state.format;
         return h('button', {
           type: 'button', role: 'radio', 'aria-checked': String(on),
-          class: cls('card flex min-h-14 flex-col items-start gap-0.5 px-3 py-2 text-start transition-colors', on ? 'border-accent bg-accent-soft ring-1 ring-accent' : 'hover:border-border-strong'),
+          class: cls('card flex min-h-14 flex-col items-start gap-0.5 px-3 py-2 text-start transition-colors', on ? 'border-accent bg-accent-soft ring-1 ring-accent' : 'border-border-strong hover:border-fg'),
           onClick: () => { if (state.format === f.id) return; saveOptions(); state.format = f.id; loadOptions(); drawFormats(); drawOptions(); refresh(); },
         },
         h('span', { class: 'text-[13px] font-medium' }, t(`export.format.${f.id}`) === `export.format.${f.id}` ? f.label : t(`export.format.${f.id}`)),

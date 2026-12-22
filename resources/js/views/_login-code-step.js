@@ -47,7 +47,7 @@ export function createCodeStep({ onVerified, onBack }) {
     },
   },
   h('div', { class: 'flex items-start gap-3' },
-    h('span', { class: 'flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent' }, icon('shield-check', 'size-5')),
+    h('span', { class: 'flex size-9 shrink-0 items-center justify-center bg-accent-soft text-accent' }, icon('shield-check', 'size-5')),
     h('div', { class: 'min-w-0' }, h('h2', { id: 'twofa-step-title', class: 'text-[15px] font-semibold' }, t('twofa.heading')), intro)),
   code.el, verifyBtn,
   h('button', { type: 'button', class: 'inline-flex items-center justify-center gap-1 text-[13px] text-muted hover:text-fg', onClick: () => onBack() }, icon('arrow-left', 'size-3.5'), t('twofa.login.back')));

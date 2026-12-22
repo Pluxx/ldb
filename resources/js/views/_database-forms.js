@@ -160,7 +160,7 @@ function convertTables(tables) {
         h('button', { type: 'button', class: 'btn btn-sm', onClick: () => { picked.clear(); tables.filter((x) => x.differs).forEach((x) => picked.add(x.name)); drawList(); } }, t('dbOps.charset.selectDiffering')),
         h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => { picked.clear(); drawList(); } }, t('dbOps.charset.selectNone')),
         h('span', { class: 'flex-1' }), countLabel),
-      tables.length ? h('ul', { class: 'max-h-72 divide-y divide-border overflow-auto rounded-lg border border-border', 'aria-label': t('dbOps.charset.tablesLabel') }, tables.map((x) => {
+      tables.length ? h('ul', { class: 'max-h-72 divide-y divide-border overflow-auto border border-border', 'aria-label': t('dbOps.charset.tablesLabel') }, tables.map((x) => {
         const id = uid('cvt');
         return h('li', { class: 'flex min-h-10 items-center gap-3 px-3 py-1.5 text-[13px]' },
           h('input', { id, type: 'checkbox', class: 'checkbox', checked: picked.has(x.name), onChange: (e) => { if (e.target.checked) picked.add(x.name); else picked.delete(x.name); updateCount(); } }),

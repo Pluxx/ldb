@@ -305,7 +305,7 @@ export function createTypePicker(o) {
       }
       list.appendChild(h('div', {
         id: `${listId}-${i}`, role: 'option', 'aria-selected': String(i === active),
-        class: cls('flex min-h-8 cursor-pointer items-center justify-between gap-3 rounded px-2 py-1 font-mono text-[12.5px]', i === active && 'bg-surface-2'),
+        class: cls('flex min-h-8 cursor-pointer items-center justify-between gap-3 px-2 py-1 font-mono text-[12.5px]', i === active && 'bg-surface-2'),
         onPointerdown: (e) => { e.preventDefault(); choose(i); },
         onPointermove: () => { if (active !== i) setActive(i, false); },
       }, x.ty, q && !exact ? h('span', { class: 'font-sans text-[11px] text-muted' }, groupLabel(x.g)) : null));
@@ -434,7 +434,7 @@ export async function openColumnDialog(o) {
   const d = { ...o.def };
   const id = (s) => `${baseId}-${s}`;
   const baseId = uid('col');
-  const errorBox = h('div', { class: 'rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger', role: 'alert', hidden: true, dir: 'auto' });
+  const errorBox = h('div', { class: 'border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger', role: 'alert', hidden: true, dir: 'auto' });
 
   const nameIn = h('input', { id: id('name'), class: 'input font-mono', value: d.name, dir: 'auto', autocomplete: 'off', spellcheck: 'false', onInput: () => { d.name = nameIn.value; } });
   const picker = createTypePicker({ id: id('type'), value: d.type, groups: o.meta.types, label: t('structure.col.type'), onChange: (v) => { const was = d.type; d.type = v; if (v !== was) onTypeChange(was); } });
@@ -741,7 +741,7 @@ function createColumnPicker(o) {
   const addSel = h('select', { class: 'select', 'aria-label': t('structure.idx.addColumn'), onChange: () => { if (addSel.value) { chosen.push({ name: addSel.value, prefix: '' }); render(); o.onChange?.(); } } });
   const el = h('div', { class: 'space-y-2' }, list, addSel);
   function render() {
-    list.replaceChildren(...chosen.map((c, i) => h('li', { class: 'flex items-center gap-1.5 rounded-lg border border-border bg-surface-2/50 px-2 py-1' },
+    list.replaceChildren(...chosen.map((c, i) => h('li', { class: 'flex items-center gap-1.5 border border-border bg-surface-2/50 px-2 py-1' },
       h('span', { class: 'w-5 text-center text-xs tabular-nums text-muted' }, String(i + 1)),
       h('span', { class: 'min-w-0 flex-1 truncate font-mono text-[13px]', dir: 'auto' }, c.name),
       o.prefix ? h('input', { class: 'input input-sm w-20 font-mono', value: c.prefix || '', inputmode: 'numeric', placeholder: t('structure.idx.prefix'), 'aria-label': t('structure.idx.prefixFor', { name: c.name }), onInput: (e) => { c.prefix = e.target.value.replace(/\D/g, ''); o.onChange?.(); } }) : null,
@@ -773,7 +773,7 @@ function createColumnPicker(o) {
 export async function openIndexDialog(o) {
   const P = o.meta.prof;
   const kinds = P.indexKinds.filter((k) => !(k === 'primary' && o.hasPrimary));
-  const errorBox = h('div', { class: 'rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger', role: 'alert', hidden: true });
+  const errorBox = h('div', { class: 'border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger', role: 'alert', hidden: true });
   const kindId = uid('ik');
   const nameId = uid('in');
   const kindSel = h('select', { id: kindId, class: 'select', onChange: () => { nameBox.hidden = kindSel.value === 'primary'; suggest(); } },
@@ -842,7 +842,7 @@ const FK_ACTIONS = ['RESTRICT', 'CASCADE', 'SET NULL', 'NO ACTION', 'SET DEFAULT
  * @returns {Promise<object|null>} ForeignKey
  */
 export async function openFkDialog(o) {
-  const errorBox = h('div', { class: 'rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger', role: 'alert', hidden: true, dir: 'auto' });
+  const errorBox = h('div', { class: 'border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger', role: 'alert', hidden: true, dir: 'auto' });
   const ids = { name: uid('fk'), table: uid('fk'), del: uid('fk'), upd: uid('fk') };
   let nameTouched = false;
   let refCols = [];
@@ -938,7 +938,7 @@ export async function openFkDialog(o) {
 /** Highlighted, read-only SQL block for a list of statements. */
 export function sqlBlock(statements, extraClass = '') {
   const text = (statements || []).map((s) => `${String(s).replace(/;\s*$/, '')};`).join('\n\n');
-  return h('pre', { class: cls('overflow-auto rounded-lg border border-border bg-surface-2 p-3 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap break-words', extraClass), dir: 'ltr', tabindex: '0' }, highlightSql(text));
+  return h('pre', { class: cls('overflow-auto border border-border bg-surface-2 p-3 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap break-words', extraClass), dir: 'ltr', tabindex: '0' }, highlightSql(text));
 }
 
 /**

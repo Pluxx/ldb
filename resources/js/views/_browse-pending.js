@@ -75,7 +75,7 @@ export function createPendingChanges({ state, base, readOnly, grid, onChange, re
       .filter(([k]) => k).map(([k, key]) => t(key, { n: fmtNumber(k) }));
     const shortcut = isMac() ? '⌘S' : 'Ctrl+S';
     bar.replaceChildren(h('div', { class: 'flex items-center gap-2' },
-      h('span', { class: 'size-2 shrink-0 rounded-full bg-warning', 'aria-hidden': 'true' }),
+      h('span', { class: 'size-2 shrink-0 bg-warning', 'aria-hidden': 'true' }),
       h('span', { class: 'shrink-0 whitespace-nowrap text-[13px] font-medium' }, plural('browse.pending.count', n)),
       h('span', { class: 'hidden min-w-0 truncate text-xs text-muted sm:inline' }, `· ${parts.join(' · ')}`),
       h('div', { class: 'min-w-0 flex-1' }),

@@ -61,7 +61,7 @@ function warningTextParams(params) {
 
 function warningsList(warnings, ops, onMaintenance) {
   if (!warnings.length) return callout('success', t('tstats.health.ok'));
-  return h('ul', { class: 'divide-y divide-border rounded-lg border border-border', 'aria-label': t('tstats.health.warnings') }, warnings.map((w) => {
+  return h('ul', { class: 'divide-y divide-border border border-border', 'aria-label': t('tstats.health.warnings') }, warnings.map((w) => {
     const [ic, color] = SEVERITY[w.severity] || SEVERITY.info;
     const p = warningTextParams(w.params);
     return h('li', { class: 'flex flex-col gap-2 p-3 sm:flex-row sm:items-start' },

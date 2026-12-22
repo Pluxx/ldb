@@ -61,7 +61,7 @@ function passwordField(id) {
 }
 
 export async function showGrants(conn, u) {
-  const pre = h('pre', { class: 'max-h-[60dvh] overflow-auto rounded-lg border border-border bg-surface-2 p-3 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap break-words', dir: 'ltr', tabindex: '0' }, skeleton({ rows: 3 }));
+  const pre = h('pre', { class: 'max-h-[60dvh] overflow-auto border border-border bg-surface-2 p-3 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap break-words', dir: 'ltr', tabindex: '0' }, skeleton({ rows: 3 }));
   let text = '';
   const m = openModal({
     title: t('admin.user.grantsFor', { name: accountName(u) }), size: 'lg', body: pre,

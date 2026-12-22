@@ -10,6 +10,7 @@ import { sanitizeNext, serverHint } from './share.js';
 import { setLocale, detectLocale, t } from './i18n/index.js';
 import { h } from './ui/dom.js';
 import { initTheme } from './ui/theme.js';
+import { initScrollFocus } from './ui/scrollfocus.js';
 import { initPalette, registerPaletteProvider } from './ui/palette.js';
 import { errorState } from './ui/feedback.js';
 import { toast } from './ui/toast.js';
@@ -87,6 +88,7 @@ async function boot() {
   }
   await setLocale(detectLocale(), { persist: false });
   initTheme();
+  initScrollFocus();
   initPalette();
   registerPaletteProvider(paletteItems);
 

@@ -36,7 +36,7 @@ function scriptText(plan, r) {
 
 /** Outcome of every executed statement. */
 function statementResults(res) {
-  return h('ol', { class: 'divide-y divide-border rounded-lg border border-border text-[12.5px]', 'aria-label': t('diff.apply.results') },
+  return h('ol', { class: 'divide-y divide-border border border-border text-[12.5px]', 'aria-label': t('diff.apply.results') },
     res.results.map((x, i) => h('li', { class: 'flex items-start gap-2 px-3 py-1.5' },
       x.error ? icon('circle-x', 'mt-0.5 text-danger') : icon('circle-check', 'mt-0.5 text-success'),
       h('span', { class: 'sr-only' }, x.error ? t('diff.apply.statementFailed') : t('diff.apply.statementOk')),
@@ -86,7 +86,7 @@ export function createScriptPanel(compareAgain) {
     const ro = isReadOnly(target.conn);
     const text = () => scriptText(plan, r); // carries the current time
     const n = plan.statements.filter((s) => !s.tx_control).length;
-    const pre = h('pre', { class: 'max-h-[60vh] overflow-auto rounded-lg border border-border bg-surface-2 p-3 font-mono text-[12px] leading-relaxed', dir: 'ltr', tabindex: '0', 'aria-label': t('diff.script.title') });
+    const pre = h('pre', { class: 'max-h-[60vh] overflow-auto border border-border bg-surface-2 p-3 font-mono text-[12px] leading-relaxed', dir: 'ltr', tabindex: '0', 'aria-label': t('diff.script.title') });
     pre.appendChild(highlightSql(text()));
     const warnings = (plan.warnings || []).map((w) => callout(WARN_KIND[w.code] || 'info', t(`diff.warn.${w.code}`, w.params || {})));
     const applyBtn = ro ? null : h('button', { type: 'button', class: 'btn btn-danger btn-sm', disabled: !n || status, onClick: () => applyDialog() }, icon('play'), t('diff.apply.button'));
@@ -119,7 +119,7 @@ export function createScriptPanel(compareAgain) {
     const radio = (value, label, help) => {
       const id = uid('dtx');
       return h('div', { class: 'flex items-start gap-2' },
-        h('input', { id, type: 'radio', name: 'diff-tx', class: 'mt-1', value, checked: tx === value, onChange: () => { tx = value; } }),
+        h('input', { id, type: 'radio', name: 'diff-tx', class: 'checkbox mt-0.5', value, checked: tx === value, onChange: () => { tx = value; } }),
         h('label', { for: id, class: 'text-[13px]' }, label, h('span', { class: 'block text-xs text-muted' }, help)));
     };
     const applyBtn = h('button', { type: 'button', class: 'btn btn-danger', disabled: true }, icon('play'), t('diff.apply.confirm'));

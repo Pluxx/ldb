@@ -31,14 +31,21 @@ export function createGridHeader(model, on) {
     const si = model.sort.findIndex((s) => s.column === c.name);
     const sdir = si >= 0 ? model.sort[si].dir : null;
     const sticky = di === 0;
-    const handle = h('span', { class: 'dg-resize', 'aria-hidden': 'true', onPointerdown: (e) => startResize(e, ci, handle) });
+    const handle = h('span', { class: 'dg-resize', 'aria-hidden': 'true', title: t('grid.resizeHint'), onPointerdown: (e) => startResize(e, ci, handle) });
     const btn = h('button', {
       type: 'button',
       tabindex: '-1',
       'data-hc': String(di),
       class: 'flex h-full w-full min-w-0 items-center gap-1.5 px-2.5 text-start hover:bg-surface-3/60',
       title: c.type ? `${c.name} · ${c.type}` : c.name,
+      'aria-keyshortcuts': 'Shift+ArrowLeft Shift+ArrowRight', // column width
       onClick: (e) => on.sort(c.name, e.shiftKey),
+      onKeydown: (e) => {
+        if (!e.shiftKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setWidth(ci, model.widths[ci] + (e.key === 'ArrowRight' ? 16 : -16) * inlineDir());
+      },
     },
     c.primary ? icon('key-round', 'size-3 text-warning') : (c.fk ? icon('link', 'size-3 text-info') : null),
     h('span', { class: 'min-w-0 truncate text-[12.5px] font-semibold', dir: 'auto' }, c.name),
@@ -57,23 +64,44 @@ export function createGridHeader(model, on) {
     }, btn, handle);
   }
 
+  const inlineDir = () => (document.documentElement.dir === 'rtl' ? -1 : 1);
+  const colOf = (ci) => colgroup.children[model.display.indexOf(ci) + model.leadCols];
+
+  function setWidth(ci, width) {
+    model.widths[ci] = Math.max(48, Math.round(width));
+    colOf(ci).style.width = `${model.widths[ci]}px`;
+    on.resize();
+  }
+
+  /** Width that shows the longest rendered value and the column name. */
+  function fitWidth(ci) {
+    colOf(ci).style.width = '48px';
+    const name = row.querySelector(`th[data-ci="${ci}"] button > span`);
+    let width = name.scrollWidth + 56; // icons and sort arrow
+    row.closest('table').querySelectorAll(`td[data-c="${model.display.indexOf(ci)}"]`).forEach((td) => {
+      width = Math.max(width, td.scrollWidth + 4, ...[...td.children].map((x) => x.scrollWidth + 48));
+    });
+    return Math.min(640, width);
+  }
+
+  const fit = (ci) => setWidth(ci, fitWidth(ci));
+
   function startResize(e, ci, handle) {
     e.preventDefault();
     e.stopPropagation();
     const start = model.widths[ci];
-    const dirMul = document.documentElement.dir === 'rtl' ? -1 : 1;
     handle.classList.add('is-active');
-    const colEl = colgroup.children[model.display.indexOf(ci) + model.leadCols];
-    dragPointer(e, (dx) => {
-      model.widths[ci] = Math.max(48, Math.round(start + dx * dirMul));
-      colEl.style.width = `${model.widths[ci]}px`;
-      on.resize();
-    }, () => handle.classList.remove('is-active'));
+    dragPointer(e, (dx) => setWidth(ci, start + dx * inlineDir()), (dragged) => {
+      handle.classList.remove('is-active');
+      if (!dragged) fit(ci);
+    });
   }
 
   return {
     colgroup,
     row,
+    /** Fit a column's width to its content. */
+    fit,
     render() {
       colgroup.replaceChildren();
       row.replaceChildren();

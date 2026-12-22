@@ -21,7 +21,7 @@ function serialize(diagram) {
     s('style', {}, css), s('rect', { class: 'erd-bg', x: b.x - m, y: b.y - m, width: W, height: H }), diagram.edgeLayer.cloneNode(true), diagram.tableLayer.cloneNode(true));
   out.querySelectorAll('.is-hl,.is-src,.is-drop').forEach((x) => x.classList.remove('is-hl', 'is-src', 'is-drop'));
   out.querySelectorAll('.erd-hit,.erd-hd,.erd-tmp').forEach((x) => x.remove());
-  out.querySelectorAll('[tabindex]').forEach((x) => { x.removeAttribute('tabindex'); x.removeAttribute('role'); x.removeAttribute('aria-haspopup'); });
+  out.querySelectorAll('[role]').forEach((x) => { x.removeAttribute('tabindex'); x.removeAttribute('role'); x.removeAttribute('aria-haspopup'); });
   return { text: `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(out)}`, W, H };
 }
 

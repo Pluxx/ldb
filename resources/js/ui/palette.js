@@ -88,7 +88,7 @@ export async function openPalette(opts = {}) {
   const previous = document.activeElement;
 
   const input = h('input', {
-    class: 'h-12 w-full min-w-0 bg-transparent px-1 text-[15px] outline-none placeholder:text-subtle focus-visible:outline-none',
+    class: 'h-12 w-full min-w-0 bg-transparent px-1 text-[15px] placeholder:text-subtle focus-visible:-outline-offset-2',
     placeholder: opts.placeholder || t('palette.placeholder'),
     role: 'combobox', 'aria-expanded': 'true', 'aria-controls': listId, 'aria-autocomplete': 'list',
     'aria-label': t('palette.label'), autocomplete: 'off', spellcheck: 'false', dir: 'auto',
@@ -153,7 +153,7 @@ export async function openPalette(opts = {}) {
       }
       list.appendChild(h('div', {
         id: `${listId}-${i}`, role: 'option', 'aria-selected': String(i === index),
-        class: cls('flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-2.5 py-1.5 text-[13.5px]', i === index && 'bg-surface-2'),
+        class: cls('flex min-h-10 cursor-pointer items-center gap-3 px-2.5 py-1.5 text-[13.5px]', i === index && 'bg-surface-2'),
         onPointermove: () => { if (index !== i) { index = i; highlight(false); } },
         onClick: () => choose(it),
       },

@@ -9,6 +9,7 @@
  */
 import { h, cls, uid } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
+import { logo } from '../ui/logo.js';
 import { bindMenu } from '../ui/menu.js';
 import { callout } from '../ui/feedback.js';
 import { t, LOCALES, locale } from '../i18n/index.js';
@@ -104,13 +105,13 @@ function createDriverCards(drivers, onPick) {
         return h('button', {
           type: 'button', role: 'radio', 'aria-checked': String(checked), disabled: !d.available,
           tabindex: checked ? '0' : '-1',
-          class: cls('flex min-h-14 items-center gap-2.5 rounded-lg border p-2.5 text-start transition-colors',
-            checked ? 'border-accent bg-accent-soft ring-1 ring-accent' : 'border-border bg-surface hover:border-border-strong',
-            !d.available && 'opacity-55'),
+          class: cls('flex min-h-14 items-center gap-2.5 border p-2.5 text-start transition-colors',
+            checked ? 'border-accent bg-accent-soft ring-1 ring-accent' : 'border-border-strong bg-surface hover:border-fg',
+            !d.available && 'border-dashed text-subtle'),
           onClick: () => onPick(d.id),
           onKeydown: (e) => onKeydown(e, selected),
         },
-        h('span', { class: cls('flex size-8 shrink-0 items-center justify-center rounded-md', checked ? 'bg-accent text-accent-fg' : 'bg-surface-2 text-muted') }, icon(DRIVER_ICON[d.id] || 'database')),
+        h('span', { class: cls('flex size-8 shrink-0 items-center justify-center', checked ? 'bg-accent-fill text-accent-fg' : 'bg-surface-2 text-muted') }, icon(DRIVER_ICON[d.id] || 'database')),
         h('span', { class: 'min-w-0' },
           h('span', { class: 'block truncate text-[13px] font-medium' }, d.label),
           !d.available ? h('span', { class: 'block truncate text-[11px] text-warning' }, t('login.unavailable')) : null));
@@ -348,11 +349,12 @@ export default {
     el.replaceChildren(
       h('div', { class: 'flex justify-end gap-1 p-3 pt-[max(0.75rem,env(safe-area-inset-top))]' }, cornerControls()),
       h('main', { class: 'mx-auto flex w-full max-w-[420px] flex-col px-4 pb-16 pt-2 sm:pt-8' },
-        h('div', { class: 'mb-6 flex flex-col items-center text-center' },
-          h('span', { class: 'mb-3 flex size-12 items-center justify-center rounded-2xl bg-accent text-accent-fg shadow-pop' }, icon('logo', 'size-7')),
-          h('h1', { class: 'text-xl font-semibold tracking-tight' }, adding ? t('login.addTitle') : t('login.heading')),
-          h('p', { class: 'mt-1 text-[13px] text-muted' }, t('login.subtitle'))),
-        h('div', { class: 'card p-5 shadow-pop sm:p-6' },
+        h('div', { class: 'flex items-center gap-3.5 border border-b-0 border-border bg-surface p-5 sm:px-6' },
+          logo('size-[56px]'),
+          h('div', { class: 'min-w-0' },
+            h('h1', { class: 'text-lg font-semibold leading-6' }, adding ? t('login.addTitle') : t('login.heading')),
+            h('p', { class: 'mt-0.5 text-[13px] text-muted' }, t('login.subtitle')))),
+        h('div', { class: 'card p-5 sm:p-6' },
           adding ? h('a', { href: href.server(status.connections[0].id), class: 'mb-4 inline-flex items-center gap-1 text-[13px] text-muted hover:text-fg' }, icon('arrow-left', 'size-3.5'), t('common.back')) : null,
           reconnectBox ? h('div', { class: 'mb-4' }, reconnectBox) : null,
           cardBody),

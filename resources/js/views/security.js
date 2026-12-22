@@ -7,6 +7,7 @@
  */
 import { h, copyText, downloadText } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
+import { logo } from '../ui/logo.js';
 import { openModal } from '../ui/modal.js';
 import { toast, toastError, announce } from '../ui/toast.js';
 import { skeleton, errorState, callout } from '../ui/feedback.js';
@@ -23,7 +24,7 @@ const groupKey = (s) => s.replace(/(.{4})/g, '$1 ').trim();
 
 /** Header for enforced enrollment, where the app shell is missing. */
 const standaloneHeader = () => h('header', { class: 'flex h-12 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 pt-[env(safe-area-inset-top)]' },
-  h('span', { class: 'flex size-7 items-center justify-center rounded-lg bg-accent text-accent-fg' }, icon('logo', 'size-4')),
+  logo('size-[28px]'),
   h('span', { class: 'font-semibold' }, 'LDB'),
   h('div', { class: 'flex-1' }),
   h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => logout().catch(toastError) }, icon('log-out'), t('topbar.logout')));
@@ -48,13 +49,13 @@ async function startEnrollment(conn, area, startBtn, { onEnabled, onExpired }) {
     toastError(e);
     return;
   }
-  const qr = h('div', { class: 'mx-auto w-full max-w-[240px] rounded-lg bg-white p-2 sm:mx-0' }, qrSvg(data.uri, { label: t('twofa.qrLabel', { account: data.account }) }));
-  const keyText = h('code', { class: 'block select-all break-words rounded-md bg-surface-2 px-2 py-1.5 font-mono text-[13px]', dir: 'ltr' }, groupKey(data.secret));
+  const qr = h('div', { class: 'mx-auto w-full max-w-[240px] bg-white p-2 sm:mx-0' }, qrSvg(data.uri, { label: t('twofa.qrLabel', { account: data.account }) }));
+  const keyText = h('code', { class: 'block select-all break-words bg-surface-2 px-2 py-1.5 font-mono text-[13px]', dir: 'ltr' }, groupKey(data.secret));
   const copyBtn = h('button', { type: 'button', class: 'btn btn-sm', onClick: async () => { if (await copyText(data.secret)) toast.success(t('common.copied')); } }, icon('copy'), t('twofa.copySecret'));
   const confirm = enrollConfirmForm(conn, { onEnabled, onExpired });
   const step = (n, title, ...body) => h('li', { class: 'space-y-2' },
     h('h3', { class: 'flex items-center gap-2 text-[14px] font-medium' },
-      h('span', { class: 'flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent', 'aria-hidden': 'true' }, String(n)), title),
+      h('span', { class: 'flex size-6 shrink-0 items-center justify-center bg-accent-soft text-xs font-semibold text-accent', 'aria-hidden': 'true' }, String(n)), title),
     ...body);
   area.replaceChildren(h('ol', { class: 'space-y-5' },
     step(1, t('twofa.step1'), h('div', { class: 'flex flex-col gap-4 sm:flex-row sm:items-start' }, qr,
@@ -100,7 +101,7 @@ function enrollConfirmForm(conn, { onEnabled, onExpired }) {
 
 /** Recovery codes, shown once: copy or download them, then onDone. */
 function showRecoveryCodes(account, codes, onDone) {
-  const list = h('ol', { class: 'grid grid-cols-2 gap-x-6 gap-y-1 rounded-lg bg-surface-2 p-3 font-mono text-[14px]', dir: 'ltr' },
+  const list = h('ol', { class: 'grid grid-cols-2 gap-x-6 gap-y-1 bg-surface-2 p-3 font-mono text-[14px]', dir: 'ltr' },
     codes.map((c) => h('li', {}, c)));
   const text = `${t('twofa.recovery.fileHeader', { account })}\n\n${codes.join('\n')}\n`;
   const doneBtn = h('button', { type: 'button', class: 'btn btn-primary', onClick: () => m.close(true) }, icon('check'), t('twofa.recovery.done'));
