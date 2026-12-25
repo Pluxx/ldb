@@ -3,11 +3,11 @@
  * screens, a dialog on compact ones.
  * @module views/_sql-panel
  */
-import { h, copyText, isCompact, isMac, setChildren } from '../ui/dom.js';
+import { h, isCompact, isMac, setChildren } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { openModal } from '../ui/modal.js';
 import { bindMenu } from '../ui/menu.js';
-import { toast } from '../ui/toast.js';
+import { copyWithToast } from '../ui/toast.js';
 import { emptyState } from '../ui/feedback.js';
 import { t, plural, fmtNumber, fmtDuration, fmtDate } from '../i18n/index.js';
 import { storage } from '../store.js';
@@ -129,7 +129,7 @@ export function createSidePanel({ saved, onOpenSql, onOpenSaved, onCopyLink }) {
           ok === false ? icon('circle-alert', 'size-3 text-danger') : ok === true ? icon('check', 'size-3 text-success') : null,
           historyMeta(group))),
       h('div', { class: 'absolute end-1 top-1 flex gap-0.5' },
-        h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('common.copy'), onClick: () => copyText(sql).then(() => toast.success(t('common.copied'))) }, icon('copy', 'size-3.5'))));
+        h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('common.copy'), onClick: () => copyWithToast(sql) }, icon('copy', 'size-3.5'))));
   }
 
   function renderSaved() {
@@ -144,7 +144,7 @@ export function createSidePanel({ saved, onOpenSql, onOpenSaved, onCopyLink }) {
     const more = h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('common.moreActionsFor', { name: e.name }) }, icon('ellipsis', 'size-3.5'));
     bindMenu(more, () => [
       { label: t('savedQueries.open'), icon: 'external-link', onSelect: () => onOpenSaved(e) },
-      { label: t('common.copy'), icon: 'copy', onSelect: () => copyText(e.sql).then(() => toast.success(t('common.copied'))) },
+      { label: t('common.copy'), icon: 'copy', onSelect: () => copyWithToast(e.sql) },
       { label: t('share.queryLink'), icon: 'link', onSelect: () => onCopyLink(e) },
       { separator: true },
       { label: t('savedQueries.rename'), icon: 'pencil', onSelect: () => saved.rename(e) },
@@ -173,8 +173,9 @@ export function createSidePanel({ saved, onOpenSql, onOpenSaved, onCopyLink }) {
       refresh('history');
     },
     closeDialog: () => modal?.close(),
-    /** The window became wide while the panel is shown as a dialog. */
+    /** The window became wide while the panel is shown as a dialog, or too narrow for the aside. */
     onResize() {
+      if (kind && isCompact() && !modal) toggle(null);
       if (kind && !isCompact() && modal) { modal.close(); show(); }
     },
   };

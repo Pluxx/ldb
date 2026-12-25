@@ -6,7 +6,7 @@
 import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { callout } from '../ui/feedback.js';
-import { t, fmtNumber, fmtBytes, fmtDuration } from '../i18n/index.js';
+import { t, plural, fmtNumber, fmtBytes, fmtDuration } from '../i18n/index.js';
 import { href } from '../router.js';
 import { highlightSql } from '../sql/highlight.js';
 
@@ -28,10 +28,15 @@ export function createUploadProgress() {
 
 const stat = (label, value) => h('div', { class: 'card min-w-0 p-3' }, h('div', { class: 'text-xs text-muted' }, label), h('div', { class: 'truncate text-[15px] font-semibold tabular-nums' }, value));
 
+function errorText({ line, number, message }) {
+  if (line) return t('import.errorLine', { line: fmtNumber(line), message });
+  return number ? t('import.errorStatement', { n: fmtNumber(number), message }) : message;
+}
+
 function errorItem(e) {
   return h('li', { class: 'space-y-1.5 p-3 text-[13px]' },
     h('div', { class: 'flex items-start gap-2 text-danger' }, icon('circle-alert', 'mt-0.5'),
-      h('span', { class: 'min-w-0 break-words', dir: 'auto' }, e.line ? t('import.errorLine', { line: fmtNumber(e.line), message: e.message }) : e.message)),
+      h('span', { class: 'min-w-0 break-words', dir: 'auto' }, errorText(e))),
     e.statement ? h('pre', { class: 'max-h-32 overflow-auto rounded-lg bg-surface-2 p-3 font-mono text-xs whitespace-pre-wrap break-all', dir: 'ltr' }, highlightSql(e.statement)) : null);
 }
 
@@ -45,15 +50,18 @@ function errorItem(e) {
 export function importResult(r, { csv, target, onResume }) {
   const errs = r.errors || [];
   const schema = target.schema || undefined;
-  return h('section', { class: 'space-y-3', 'aria-live': 'polite' },
-    h('h2', { class: 'flex items-center gap-2 text-[15px] font-semibold' },
-      icon(errs.length ? 'warning' : 'circle-check', errs.length ? 'text-warning' : 'text-success'), t('import.result')),
+  const rowsKept = r.old_rows === 'kept';
+  return h('section', { class: 'space-y-3' },
+    h('h2', { tabindex: '-1', class: 'flex items-center gap-2 text-[15px] font-semibold' },
+      icon(errs.length || rowsKept ? 'warning' : 'circle-check', errs.length || rowsKept ? 'text-warning' : 'text-success'), t('import.result')),
     h('div', { class: 'grid grid-cols-2 gap-2 sm:grid-cols-4' },
       csv ? stat(t('import.stat.rows'), fmtNumber(r.rows)) : stat(t('import.stat.statements'), fmtNumber(r.statements)),
       !csv && r.skipped ? stat(t('import.stat.skipped'), fmtNumber(r.skipped)) : null,
       stat(t('import.stat.errors'), fmtNumber(errs.length)),
       stat(t('import.stat.time'), fmtDuration(r.time_ms ?? (r.time || 0) * 1000))),
-    r.aborted ? callout('warning', csv ? t('import.abortedCsv') : t('import.aborted', { n: fmtNumber(r.position || 0) })) : null,
+    rowsKept ? callout('warning', t('import.kept', { table: target.table })) : null,
+    r.old_rows === 'deleted' && errs.length ? callout('danger', t('import.emptied', { table: target.table })) : null,
+    r.aborted ? callout('warning', csv ? t('import.abortedCsv') : [h('div', {}, t('import.failedAt', { n: fmtNumber(r.position) })), h('div', {}, plural('import.statementsRun', r.statements))]) : null,
     !csv && r.aborted && r.position ? h('div', { class: 'flex flex-wrap items-center gap-2' },
       h('button', { type: 'button', class: 'btn btn-sm', onClick: () => onResume(r.position) }, icon('play'), t('import.resumeAfter', { n: fmtNumber(r.position) })),
       h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => onResume(r.position - 1) }, icon('refresh'), t('import.retryFailed'))) : null,

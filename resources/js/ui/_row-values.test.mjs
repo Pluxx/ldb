@@ -52,3 +52,19 @@ test('BIT(1) is a yes/no choice, a wider BIT a number', () => {
   const kind = (full) => inputKind(col('bit', { full_type: full })).kind;
   assert.deepEqual(['bit', 'bit(1)', 'bit(8)'].map(kind), ['bool', 'bool', 'number']);
 });
+
+test('a cleared field of an existing row is NULL where an empty text is no value', () => {
+  const clear = (kind, type, o) => write({ mode: 'edit', original: '5', isChanged: true, kind, col: col(type, o) });
+  assert.equal(clear('number', 'int'), null);
+  assert.equal(clear('date', 'date'), null);
+  assert.equal(clear('text', 'datetimeoffset'), null);
+  for (const type of ['DATETIME', 'smalldatetime', 'interval']) assert.equal(clear('text', type), null, type);
+  assert.equal(clear('number', 'int', { nullable: false }), ''); // the database says what is wrong
+  assert.equal(clear('text', 'varchar'), '');
+  assert.equal(clear('set', 'set'), '');
+});
+
+test('types with a time zone get a text field, the pickers would lose the offset', () => {
+  for (const type of ['datetimeoffset', 'timestamptz', 'timestamp with time zone', 'timetz', 'time with time zone']) assert.equal(inputKind(col(type)).kind, 'text', type);
+  assert.equal(inputKind(col('timestamp without time zone')).kind, 'datetime');
+});

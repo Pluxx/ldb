@@ -15,7 +15,7 @@ import { createSegmented } from '../ui/segmented.js';
 import { toast, toastError } from '../ui/toast.js';
 import { skeleton, errorState, emptyState, callout } from '../ui/feedback.js';
 import { t, plural, fmtNumber } from '../i18n/index.js';
-import { api, getCsrf, usingMock } from '../api.js';
+import { api, currentConn, getCsrf, recoverSession, usingMock } from '../api.js';
 import { storage } from '../store.js';
 import { href } from '../router.js';
 import { getDatabases, getObjects, getSchemas } from '../data.js';
@@ -30,11 +30,15 @@ function optLabel(format, o) {
   return s === key ? o.label : s;
 }
 
-/** {db}[_{table}]_{Ymd_His} — mirrors ExportController::fileBase(). */
-function fileName(db, single, ext, compression) {
+/** Now as Ymd_His in the user's time zone; sent along, so that the file gets the name shown here. */
+function timeStamp() {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
-  const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+/** {db}[_{table}]_{Ymd_His} — mirrors ExportController::fileBase(). */
+function fileName(db, single, stamp, ext, compression) {
   const base = [db || 'export', single, stamp].filter(Boolean).join('_').replace(/[\x00-\x1F\x7F/\\:*?"<>|]+/g, '_');
   if (compression === 'zip') return `${base}.zip`;
   return `${base}.${ext}${compression === 'gzip' ? '.gz' : ''}`;
@@ -44,24 +48,22 @@ function fileName(db, single, ext, compression) {
  * Submit a hidden form POST into a hidden iframe (downloads keep the SPA; an error page
  * fires the iframe's load event, which successful attachments do not).
  */
-function postDownload(fields, onError) {
+function postDownload(fields, onError, isRetry = false) {
   let frame = document.getElementById(FRAME);
   if (!frame) {
     frame = h('iframe', { id: FRAME, name: FRAME, hidden: true, tabindex: '-1', 'aria-hidden': 'true', title: '' });
     document.body.appendChild(frame);
   }
   frame.onload = () => {
-    let msg = '';
-    try {
-      const txt = frame.contentDocument?.body?.textContent || '';
-      msg = JSON.parse(txt)?.error?.message || '';
-    } catch { msg = ''; }
-    onError(msg);
+    let error = null;
+    try { error = JSON.parse(frame.contentDocument?.body?.textContent || '').error; } catch { /* no answer of LDB */ }
+    recoverSession(isRetry ? undefined : error?.code)
+      .then((again) => (again ? postDownload(fields, onError, true) : onError(error?.message || '')));
   };
   const form = h('form', { method: 'POST', action: 'api.php?action=export.download', target: FRAME, hidden: true });
   const add = (name, value) => form.appendChild(h('input', { type: 'hidden', name, value: String(value) }));
   add('csrf', getCsrf() || '');
-  for (const [k, v] of Object.entries(fields)) {
+  for (const [k, v] of Object.entries({ ...fields, conn: currentConn(fields.conn) })) { // the id changes when the user logs in again
     if (Array.isArray(v)) v.forEach((x) => add(`${k}[]`, x));
     else if (v !== undefined && v !== null) add(k, v);
   }
@@ -167,6 +169,8 @@ export default {
       format: known(formatIds, params.format, storage.get('export.format')) ?? formatIds[0],
       compression: known(compressions, storage.get('export.compression')) ?? 'none',
       options: {},
+      stamp: '',
+      includeObjects: null, // routines, triggers and events: null = not chosen, only with a whole database
       objects: null,
       filter: '',
     };
@@ -182,9 +186,15 @@ export default {
         const valid = v !== undefined && (o.type !== 'select' || (o.choices || []).some((c) => c.value === v));
         state.options[o.name] = valid ? v : o.default;
       }
+      applyObjects();
+    };
+    /** Not remembered: what fits depends on the source. A whole database without its routines is not whole. */
+    const applyObjects = () => {
+      if ('objects' in state.options) state.options.objects = state.includeObjects ?? state.mode === 'database';
     };
     const saveOptions = () => {
-      storage.set(`export.opts.${state.format}`, state.options);
+      const { objects, ...remembered } = state.options;
+      storage.set(`export.opts.${state.format}`, remembered);
       storage.set('export.format', state.format);
       storage.set('export.compression', state.compression);
     };
@@ -243,7 +253,7 @@ export default {
 
     const queryArea = h('textarea', {
       class: 'textarea font-mono text-[13px]', rows: 5, dir: 'ltr', spellcheck: 'false', placeholder: 'SELECT …', 'aria-label': t('export.mode.query'),
-      onInput: debounce(() => { state.query = queryArea.value; refresh(); }, 150),
+      onInput: () => { state.query = queryArea.value; refresh(); },
     });
     queryArea.value = state.query;
     const queryBox = h('div', {}, queryArea, h('p', { class: 'help' }, t('export.queryHelp')));
@@ -251,11 +261,20 @@ export default {
       label: t('export.source'),
       items: ['database', 'tables', 'query'].map((id) => ({ id, label: t(`export.mode.${id}`), icon: { database: 'database', tables: 'table', query: 'terminal' }[id] })),
       value: state.mode,
-      onPick: (id) => { state.mode = id; drawMode(); drawTables(); refresh(); },
+      onPick: (id) => { state.mode = id; applyObjects(); drawOptions(); drawMode(); drawTables(); refresh(); },
     });
     function drawMode() {
       queryBox.hidden = state.mode !== 'query';
       tablesBox.hidden = state.mode === 'query';
+    }
+
+    /** Whether routines, triggers and events of the database are in the file, null if it has none. */
+    function objectsNote() {
+      const labels = { routines: 'sidebar.group.routines', triggers: 'routines.groupTriggers', events: 'routines.groupEvents' };
+      const list = Object.entries(labels).filter(([kind]) => state.objects[kind]?.length)
+        .map(([kind, key]) => `${t(key)}: ${fmtNumber(state.objects[kind].length)}`).join(', ');
+      if (!list) return null;
+      return h('p', {}, t(state.options.objects && state.options.structure ? 'export.objects.included' : 'export.objects.left', { list }));
     }
 
     function drawTables() {
@@ -264,7 +283,7 @@ export default {
       if (!state.objects) return;
       const items = allObjects();
       if (state.mode === 'database') {
-        tablesBox.replaceChildren(h('p', { class: 'text-[13px] text-muted' }, plural('export.allTables', items.length)));
+        tablesBox.replaceChildren(h('div', { class: 'space-y-1 text-[13px] text-muted' }, h('p', {}, plural('export.allTables', items.length)), objectsNote()));
         return;
       }
       if (!items.length) { tablesBox.replaceChildren(emptyState({ icon: 'table', title: t('db.noTables') })); return; }
@@ -281,7 +300,7 @@ export default {
         return h('button', {
           type: 'button', role: 'radio', 'aria-checked': String(on),
           class: 'choice flex min-h-14 flex-col items-start gap-0.5 px-3 py-2 text-start',
-          onClick: () => { if (state.format === f.id) return; saveOptions(); state.format = f.id; loadOptions(); drawFormats(); drawOptions(); refresh(); },
+          onClick: () => { if (state.format === f.id) return; saveOptions(); state.format = f.id; loadOptions(); drawFormats(); drawOptions(); drawTables(); refresh(); },
         },
         h('span', { class: 'text-[13px] font-medium' }, t(`export.format.${f.id}`) === `export.format.${f.id}` ? f.label : t(`export.format.${f.id}`)),
         h('span', { class: 'font-mono text-xs text-muted', dir: 'ltr' }, `.${f.extension}`));
@@ -290,9 +309,9 @@ export default {
 
     function drawOptions() {
       const f = fmt();
-      const fields = (f?.options || []).map((o) => optionField(f.id, o, state.options[o.name], (v) => { state.options[o.name] = v; saveOptions(); refresh(); }));
+      const fields = (f?.options || []).map((o) => optionField(f.id, o, state.options[o.name], (v) => { state.options[o.name] = v; if (o.name === 'objects') state.includeObjects = v; if (state.mode === 'database') drawTables(); saveOptions(); refresh(); }));
       setChildren(optionsBox, fields.length ? fields : h('p', { class: 'text-[13px] text-muted' }, t('export.noOptions')));
-      const reset = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => { storage.remove(`export.opts.${state.format}`); loadOptions(); drawOptions(); refresh(); } }, icon('refresh'), t('export.resetOptions'));
+      const reset = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => { storage.remove(`export.opts.${state.format}`); state.includeObjects = null; loadOptions(); drawOptions(); drawTables(); refresh(); } }, icon('refresh'), t('export.resetOptions'));
       optionsBox.appendChild(h('div', { class: 'sm:col-span-2' }, reset));
     }
 
@@ -322,7 +341,8 @@ export default {
       const f = fmt();
       const tables = chosenTables();
       const single = state.mode === 'query' ? 'query' : tables.length === 1 ? tables[0] : null;
-      fileLabel.textContent = f ? fileName(state.db, single, f.extension, state.compression) : '';
+      state.stamp = timeStamp();
+      fileLabel.textContent = f ? fileName(state.db, single, state.stamp, f.extension, state.compression) : '';
       fileLabel.title = fileLabel.textContent;
       const reason = missing();
       exportBtn.disabled = !!reason || (state.mode !== 'query' && !state.objects);
@@ -331,13 +351,15 @@ export default {
       setChildren(warnBox, multiCsv && !state.options.multi ? callout('info', t('export.csvMulti')) : null);
     }
 
-    /** Errors after the download started would only truncate the file: validate the query first. */
+    /** Errors after the download started would only truncate the file: check the query first. */
     async function isQueryValid() {
       exportBtn.disabled = true;
       try {
-        await api('sql.explain', { conn, db: state.db || undefined, schema: state.schema || undefined, sql: state.query });
+        await api('export.check', { conn, db: state.db || undefined, schema: state.schema || undefined, query: state.query });
       } catch (e) {
-        if (e.code === 'db_error' || e.code === 'bad_request') { toastError(e, t('export.failed')); return false; }
+        if (e.code === 'read_only') toast.error(t('export.onlyReading'), { detail: e.message });
+        else toastError(e, t('export.failed'));
+        return false;
       } finally {
         refresh();
       }
@@ -347,13 +369,14 @@ export default {
     async function submit() {
       const f = fmt();
       if (!f || exportBtn.disabled) return;
-      if (state.mode === 'query' && caps.explain !== false && !(await isQueryValid())) return;
+      if (state.mode === 'query' && !(await isQueryValid())) return;
       saveOptions();
+      refresh();
       const options = { ...state.options, compression: state.compression };
       let tables = chosenTables();
       if (state.mode === 'query') { options.query = state.query; tables = []; }
       if (f.id === 'csv' && tables.length > 1) options.multi = true;
-      const fields = { conn, db: state.db || undefined, schema: state.schema || undefined, format: f.id, options: JSON.stringify(options) };
+      const fields = { conn, db: state.db || undefined, schema: state.schema || undefined, format: f.id, options: JSON.stringify(options), stamp: state.stamp };
       // whole database: no table list, the server exports every table (also ones created meanwhile)
       if (state.mode === 'tables') fields.tables = JSON.stringify(tables);
       const name = fileLabel.textContent;

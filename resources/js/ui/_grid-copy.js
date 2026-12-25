@@ -30,7 +30,7 @@ async function copy(text, count) {
  * @param {{table?: string, dialect: string}} o  table name and literal dialect for the SQL formats
  */
 export function createGridCopy(model, o) {
-  /** Serialize data rows (by index) as 'tsv' | 'csv' (RFC 4180) | 'json' | 'sql' (INSERT) | 'update' | 'where'. */
+  /** Serialize data rows (by index) as 'tsv' | 'tsvFile' (like CSV without formulas) | 'csv' (RFC 4180) | 'json' | 'sql' (INSERT) | 'update' | 'where'. */
   function serialize(indexes, format) {
     const cols = model.columns.map((c) => c.name);
     const data = indexes.map((i) => model.rows[i]);
@@ -39,12 +39,13 @@ export function createGridCopy(model, o) {
     }
     const toSql = { sql: insertSql, update: updateSql, where: whereSql }[format];
     if (toSql) {
-      const columns = model.columns.map((c, i) => ({ name: c.name, primary: c.primary, generated: c.generated, numeric: model.numeric[i] }));
+      const columns = model.columns.map((c, i) => ({ name: c.name, primary: c.primary, generated: c.generated, readOnly: c.read_only, numeric: model.numeric[i] }));
       return toSql({ table: o.table || 'table', columns, rows: data, dialect: o.dialect });
     }
     if (format === 'csv') return [cols, ...data].map((r) => r.map(csvField).join(',')).join('\r\n');
-    const head = cols.map(tsvField).join('\t');
-    return [head, ...data.map((r) => r.map((v) => tsvField(cellText(v))).join('\t'))].join('\n');
+    const text = format === 'tsvFile' ? (v) => withoutFormula(cellText(v)) : cellText;
+    const tsvLine = (r) => r.map((v) => (v === undefined ? '' : tsvField(text(v)))).join('\t'); // undefined: DEFAULT of a staged row
+    return [cols, ...data].map(tsvLine).join('\n');
   }
 
   return {

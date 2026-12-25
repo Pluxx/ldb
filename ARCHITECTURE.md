@@ -69,9 +69,9 @@ src/Db/{MySqlDriver,PgSqlDriver,SqliteDriver,SqlSrvDriver}.php
 src/Db/*Catalog.php             per engine: tables, columns, indexes, foreign keys, routines, triggers from the system catalogs
 src/Db/*TableDdl.php            per engine: CREATE / ALTER TABLE (AbstractTableDdl: shared fragments; PgSqlShowCreate: DDL of existing objects)
 src/Db/{BrowseFilter,RowChangeBatch,ForeignKeyValues,PortableLike}.php   browse WHERE clause, table.applyChanges, table.fkValues, LIKE on any engine
-src/Db/{MySqlDatabaseCopy,SqliteTableRebuild,SqliteCreateTableParser,DatabaseChanges}.php   db.copy, SQLite ALTER by rebuild, db.alter input
+src/Db/{MySqlDatabaseCopy,TableBatch,SqliteTableRebuild,SqliteCreateTableParser,DatabaseChanges}.php   db.copy, dropping/emptying several tables, SQLite ALTER by rebuild, db.alter input
 src/Db/DriverFactory.php
-src/Sql/{SqlSplitter,BlockTracker,SqlFormatter}.php   (BlockTracker: compound statements such as CREATE PROCEDURE bodies)
+src/Sql/{SqlSplitter,BlockTracker,TsqlVariables,SelectSource,SqlFormatter}.php   (BlockTracker: compound statements such as CREATE PROCEDURE bodies)
 src/Sql/{SqlLexer,ReadOnlyGuard,TransactionPolicy,ScriptRunner,RunRegistry}.php   editor guards, tx modes, cancel
 src/Setup/                 config file writer and server detection for bin/setup and the installer
 installer/installer.php    template of ldb-installer.php (PHP 5.6 syntax for its version message); bin/build-installer adds the release
@@ -81,7 +81,7 @@ src/Controller/*Controller.php
 src/Stats/{TableStats,MySqlTableStats,PgSqlTableStats,SqliteTableStats,SqlSrvTableStats}.php   table.health / table.profile per engine
 src/Stats/{ColumnKinds,ProfileSql,Histogram,Headroom,HealthRules}.php   pure: aggregates per type, sampling SQL, buckets, headroom, warnings
 src/Export/{ExporterInterface,SqlExporter,CsvExporter,JsonExporter,XmlExporter,MarkdownExporter,ExcelXmlExporter}.php
-src/Import/{SqlImporter,CsvImporter,CsvReader,BatchInserter}.php
+src/Import/{SqlImporter,CsvImporter,CsvReader,BatchInserter,TableReplacement,LostTransaction}.php   TableReplacement: "empty the table first", all or nothing
 src/Diff/{SchemaReader,SchemaSnapshot,SchemaComparer,Normalizer,ColumnType}.php   read, normalize and compare two schemas
 src/Diff/{MigrationPlanner,TablePlanner,ConstraintPlanner,ObjectPlanner}.php   changes → ordered SQL (MigrationPlanner: order of the phases)
 src/Diff/{ChangeSelection,TargetDefinitions,MigrationScript,PlanExecutor}.php   planner input, source DDL adapted to the target, output, execution
@@ -95,7 +95,7 @@ docker-compose.yml          dev stack: php 7.4 built-in server + mariadb + mysql
 
 - Login posts credentials; on success creds are stored in `$_SESSION` **encrypted** with
   AES-256-GCM (key = random 32 bytes kept in a cookie `ldb_k`, HttpOnly, SameSite=Strict;
-  session alone cannot decrypt). Session cookie HttpOnly + SameSite=Strict + Secure when HTTPS.
+  session alone cannot decrypt; it holds the key's hash and accepts no other key). Session cookie HttpOnly + SameSite=Strict + Secure when HTTPS.
 - Multiple connections per session are allowed (`connections[]`, each with `id`); every API
   call carries `conn` (connection id). The UI shows a connection switcher.
 - CSRF: token returned by `auth.status`/`auth.login`, sent as header `X-CSRF-Token` on every
@@ -107,7 +107,7 @@ docker-compose.yml          dev stack: php 7.4 built-in server + mariadb + mysql
   `allow_arbitrary_server` (default false), `sqlite_password_hash` (required for SQLite logins unless
   `sqlite_allow_no_password`), `cookie_secure`, `rate_limit_dir`. See SECURITY.md.
 - POSTs with `Sec-Fetch-Site: cross-site|same-site` are rejected; `auth.login` only accepts JSON bodies.
-  SQLite connections block `ATTACH`/`VACUUM INTO` (`Db\SqlitePdo`).
+  SQLite connections block `ATTACH`/`VACUUM INTO` (`Db\SqlitePdo`). `Db\SqliteNumbers` reads exact numbers on PHP before 8.1.
 
 ## HTTP API
 
@@ -127,8 +127,8 @@ script (`Sql\ScriptRunner`): `atomic` = BEGIN … COMMIT, ROLLBACK on the first 
 there); `dryrun` = always ROLLBACK (`rolled_back:true`). `Sql\TransactionPolicy` refuses, before
 anything runs, transaction control in the script (BEGIN/COMMIT/SAVEPOINT/SET autocommit …),
 statements that cannot run in a transaction (PG VACUUM/CREATE DATABASE/… CONCURRENTLY, SQLite
-VACUUM, SQL Server CREATE/ALTER DATABASE/BACKUP …) and MySQL implicit-commit DDL in dry runs
-(warning in atomic mode). `run_id` (client random, `[A-Za-z0-9_-]{8,64}`) registers
+VACUUM, SQL Server CREATE/ALTER DATABASE/BACKUP …) and MySQL implicit-commit DDL and EXECUTE in dry runs
+(warning in atomic mode). Without `tx`, SQL Server batches run with XACT_ABORT ON while `stop_on_error` is on. `run_id` (client random, `[A-Za-z0-9_-]{8,64}`) registers
 `{driver, backend id, conn, started}` in `Sql\RunRegistry` under sha256(session id | run id);
 `table.browse` takes the same `run_id` (browse Stop button; `Sql\CancellableRun` maps the
 interruption to `cancelled`, and the driver skips the COUNT(*) once the run is flagged).
@@ -140,7 +140,7 @@ Downloads (export) stream a file instead of JSON (`action=export.download`, form
 
 | action | params | data |
 |---|---|---|
-| `auth.status` | none | `{authenticated, csrf, connections:[{id,driver,host,user,label,server,read_only,version,version_number,version_supported,min_version,version_flavor}], presets:[…+read_only], drivers:[{id,label,available}], version}` |
+| `auth.status` | none | `{authenticated, csrf, connections:[{id,driver,host,user,label,server,file_id(SQLite: hash of the path),read_only,version,version_number,version_supported,min_version,version_flavor}], presets:[…+read_only], drivers:[{id,label,available}], version}` |
 | `auth.login` | `driver,host,port,user,password,database?,label?,preset?,file?(sqlite),read_only?` | same as status + `conn` (+`twofa_enroll`), or + `twofa_required:true` (nothing stored yet → `auth.verify2fa`) |
 | `auth.logout` | `conn?` (all if omitted) | status |
 | `auth.verify2fa` | `code` or `recovery_code` (second login step; CSRF) | same as status + `conn` |
@@ -155,12 +155,12 @@ Downloads (export) stream a file instead of JSON (`action=export.download`, form
 | `server.kill` | `conn, id` | `true` |
 | `server.users` | `conn` | `[{user,host,...}]` |
 | `server.userGrants` | `conn,user,host` | `[sql…]` |
-| `server.userSave` | `conn,user,host,password?,grants:[sql]` (create/alter) | `true` |
-| `server.userDrop` | `conn,user,host` | `true` |
+| `server.userSave` | `conn,user,host,password?,grants:[sql],db?` (create/alter; db: where the grants run; a new account is dropped again when one fails) | `true` |
+| `server.userDrop` | `conn,user,host` | `true`; removes privileges / users in all databases, 409 `in_use` when it owns objects or passed privileges on (PG, SQL Server) |
 | `server.privileges` | `conn,user,host?,db?` | `PrivilegeState` (db: object-level privileges of that database, for PostgreSQL and SQL Server) |
 | `server.privilegeObjects` | `conn,db` | `{db,schemas:[name],tables:[{schema,name,kind:'table'|'view'|'sequence',columns:[name]}]}` |
-| `server.privilegesPlan` | `conn,user,host?,changes:PrivilegeChanges` (preview, nothing runs) | `{statements:[{sql,db}],warnings:[code],self_lockout:[code],self}` |
-| `server.privilegesApply` | same + `confirm_self?,stop_on_error?` (WRITE; re-plans on the server) | `{results:[{sql,db,ok,error}],executed,failed,warnings}`; 409 `self_lockout` (details.reasons) unless `confirm_self` |
+| `server.privilegesPlan` | `conn,user,host?,changes:PrivilegeChanges` (preview, nothing runs) | `{statements:[{sql,db}],warnings:[code\|{code,…params}],self_lockout:[code],self,fingerprint}`; warnings: `pg_rename_md5`, `revoke_direct`, `{code:'cascade',privs,object,accounts}`, `{code:'not_copied',items}` |
+| `server.privilegesApply` | same + `confirm_self?,stop_on_error?,fingerprint?` (WRITE; re-plans on the server, 409 `stale` when the plan is not the one with that fingerprint) | `{results:[{sql,db,ok,error}],executed,failed,warnings}`; 409 `self_lockout` (details.reasons) unless `confirm_self` |
 | `server.roleCreate` / `server.roleDrop` | `conn,name,host?(MySQL 8),db?(SQL Server),preview?` (WRITE) | `{statements,results,executed,failed}` |
 | `server.collations`/`server.charsets`/`server.engines` | `conn` | lists |
 | `db.list` | `conn` | `[{name,collation,tables,size}]` |
@@ -170,7 +170,7 @@ Downloads (export) stream a file instead of JSON (`action=export.download`, form
 | `db.alter` | `conn,db,changes:DatabaseChanges,preview?` (WRITE, caps `db_alter`; `rename` also `db_rename`) | `{sql:[…],warnings:[code],executed}` |
 | `db.copy` | `conn,db,target,drop_source?,preview?` (WRITE, caps `db_copy`; `drop_source` = MySQL rename/move, `db_rename`) | `{sql,warnings,executed,copied:{tables,views,routines,triggers,events},skipped:[{type,name,error}],dropped}` |
 | `db.schemas` | `conn,db` | `[name]` (only if capability `schemas`) |
-| `db.objects` | `conn,db,schema?` | `{tables:[TableSummary], views:[…], routines:[…], triggers:[…], events:[…]}` |
+| `db.objects` | `conn,db,schema?` | `{schema:?string, tables:[TableSummary], views:[…], routines:[…], triggers:[…], events:[…]}` |
 | `db.search` | `conn,db,schema?,term,tables?,mode(contains/exact/regex)` | `[{table,column_matches:{col:count},count}]` |
 | `db.erd` | `conn,db,schema?` | `{tables:[{name,columns:[{name,type,primary,nullable}]}], relations:[{from_table,from_columns,to_table,to_columns,name,on_delete,on_update}]}` |
 | `db.indexHealth` | `conn,db,schema?` (read-only; `Insights\IndexHealth` over `DriverInterface::indexCatalog()` + `indexUsage()`) | `{driver,tables,indexes,duplicates:[{table,index,columns,unique,constraint,duplicate_of,drop_sql}],redundant:[{table,index,columns,covered_by,covered_by_columns,drop_sql}],unused:{available,reason(disabled\|no_privilege\|unsupported\|error),source,since(ISO UTC),resets_on_restart,items:[{table,index,columns,scans,drop_sql}]},no_primary_key:[{table,unique_index}],unindexed_foreign_keys:[{table,name,columns,ref_table}]}`; `drop_sql` is text to copy (null when not droppable), never executed |
@@ -181,10 +181,11 @@ Downloads (export) stream a file instead of JSON (`action=export.download`, form
 | `table.update` | `…table,key:{pkcol:val},values:{col:val}` | `{affected}` |
 | `table.delete` | `…table,keys:[{pkcol:val}]` | `{affected}` |
 | `table.create` | `…,definition:TableDefinition,preview?` | `{sql:[…]}` (+executed if !preview) |
-| `table.alter` | `…table,changes:AlterSpec,preview?` | `{sql:[…]}` |
+| `table.alter` | `…table,changes:AlterSpec,preview?` | `{sql:[…]}`; all or nothing except on MySQL, where a `db_error` after the first statement has details `applied`, `total` |
 | `table.drop`/`table.truncate`/`table.empty` | `…,tables:[names]` | `{affected}` |
 | `table.rename` | `…table,new_name` | `true` |
-| `table.copy` | `…table,new_name,target_db?,with_data` | `true` |
+| `table.copy` | `…table,new_name,target_db?,with_data,preview?` (`target_db`: database on MySQL, schema elsewhere) | `{skipped:[{type,name}],executed}`: what the copy lacks |
+| `table.move` | `…table,target_db` (native rename; refuses rather than losing a part) | `true` |
 | `table.maintenance` | `…tables,op(optimize/analyze/check/repair/vacuum)` | `{columns,rows}` |
 | `table.fkValues` | `…table,column,term?` | `[{value,label}]` (for FK dropdowns, max 100) |
 | `table.health` | `…table` | `TableHealth` (views: `{driver,is_view:true}`); cheap catalog queries only |
@@ -197,11 +198,11 @@ Downloads (export) stream a file instead of JSON (`action=export.download`, form
 | `trigger.info` / `trigger.save` / `trigger.drop` | `…,name,table?` / `…,definition:TriggerDefinition,original?:{name,table},preview?` | `TriggerDefinition+{sql}` / plan as above (caps `triggers`) |
 | `event.info` / `event.save` / `event.drop` | `…,name` / `…,definition:EventDefinition,original?:{name},preview?` | `EventDefinition+{sql}` / plan (MySQL only, caps `events`) |
 | `sql.execute` | `conn,db?,schema?,sql,limit?(default 1000),stop_on_error?,tx?(none/atomic/dryrun),run_id?` | `{results:[QueryResult+{error_code?:'cancelled'}],tx,rolled_back,cancelled,warnings:[string]}` |
-| `sql.explain` | `conn,db?,sql,run_id?` | `QueryResult` (error code `cancelled` when stopped) |
+| `sql.explain` | `conn,db?,sql,run_id?` | `QueryResult`; exactly one statement, which never changes data (error code `cancelled` when stopped) |
 | `sql.cancel` | `conn,run_id` | `{cancelled,found}`; stops the running `sql.execute`, `sql.explain` or `table.browse` of this session with that `run_id` |
-| `sql.format` | `sql` | `{sql}` |
+| `sql.format` | `sql`, `driver` | `{sql}` |
 | `sql.completions` | `conn,db,schema?` | `{tables:{name:[cols]}, relations:[{table,columns,ref_table,ref_columns}], functions:[…], keywords:[…]}` |
-| `diff.compare` | `source:{conn,db,schema?},target:{conn,db,schema?},options:{include:{tables,views,routines,triggers,events},ignore:{comments,auto_increment,collation,column_order,definer},detect_renames}` (both connections of this session, same driver, else 400) | `{changes:[Change],summary,driver,options,source,target}` |
+| `diff.compare` | `source:{conn,db,schema?},target:{conn,db,schema?},options:{include:{tables,views,routines,triggers,events},ignore:{comments,auto_increment,collation,column_order,definer},detect_renames}` (both connections of this session, same driver, else 400) | `{changes:[Change],warnings:[{code:'not_compared',params:{object,source,target}}],summary,driver,options,source,target}` |
 | `diff.plan` | same + `selected?:[change id]`, `exclude_destructive?` | `{statements:[{sql,phase,changes,tx_control,destructive}],sql,warnings:[{code,params,change}],included,excluded,hash}` |
 | `diff.apply` | same + `conn` (= target.conn; WRITE), `hash` (from diff.plan), `tx` (atomic/none) | ScriptRunner result + `{failed,statements,plan_warnings}`; 409 `stale` when the recomputed plan differs |
 | `server.dataTypes` | `conn` | grouped type list for the column editor |
@@ -210,8 +211,9 @@ Downloads (export) stream a file instead of JSON (`action=export.download`, form
 | `server.advice` | `conn` | `{hints:[{id, severity, metric, value, params}], ts}`; the rule codes are translated by the UI (`monitor.advice.<id>.*`, `Monitor\Advisor`) |
 | `export.formats` | `conn` | `{formats:[…], compression:[…]}` |
 | `import.options` | `conn` | `{encodings:[{id,label}], upload_max:int(bytes, effective min of config/php.ini)}` |
-| `import.upload` | multipart: `conn,db,schema?,file,format(sql/csv),table?,csv_options` | `{statements,errors:[],time}` |
-| `export.download` | form POST: `conn,db,schema?,tables[],format,options(json)` | file stream |
+| `import.upload` | multipart: `conn,db,schema?,file,format(sql/csv),table?,csv_options` | `{statements (successful), position (last one reached), errors:[{line?,number?,message}], time, old_rows? (kept/deleted, CSV with truncate_first)}` |
+| `export.check` | `conn,db,schema?,query` | `{}`; `read_only` when the query does more than read |
+| `export.download` | form POST: `conn,db,schema?,tables[],format,options(json),stamp?(local time for the file name)` | file stream |
 
 ### Shapes
 
@@ -236,8 +238,9 @@ BrowseResult = {columns:[{name,type,nullable,primary,fk:?{table,column},comment,
                 page:int,per_page:int (capped by max_rows_browse),total:int|null,total_estimated?:true (rows may exist beyond total),referenced_by:[{table,schema,columns,ref_columns}],primary_key:[string],editable:bool,sql:string,time_ms:float}
 QueryResult = {sql,is_result_set:bool,columns:[{name,type?,table?}],rows:[[…]],
                affected:?int,insert_id:?string,time_ms:float,truncated:bool,error:?string,
-               editable:?{table,primary_key:[string]},
-               more_results?:[{is_result_set,columns,rows,affected:?int,truncated}]}  // further result sets of a batch/CALL
+               editable:?{table,primary_key:[string],database:?string,schema:?string},
+               more_results?:[{is_result_set,columns,rows,affected:?int,truncated}],  // further result sets of a batch/CALL (at most 99)
+               dropped_results?:int}  // number of result sets beyond that
 ColumnDefinition = {name,type,length:?string,unsigned:bool,nullable:bool,
                     default_kind:'none'|'null'|'value'|'expression',default:?string,
                     auto_increment:bool,comment:?string,collation:?string}
@@ -278,7 +281,10 @@ AlterSpec = {add:[ColumnDefinition+{after?:string|null,first?:bool}],
 Privileges editor (`src/Privileges/`: `PrivilegeManager::for($driver)` reads state / runs plans; pure
 `*PrivilegePlanner` classes generate SQL from whitelisted privilege names and quote every identifier
 (MySQL accounts as `` `user`@`host` ``, PG `"…"`, SQL Server `[…]`); no-op changes are dropped against the
-current state; statements that must run in a database carry `db`):
+current state; statements that must run in a database carry `db`). Object rows of PostgreSQL / SQL Server also
+carry, when present, `grantable:[priv]` (held WITH GRANT OPTION), `grantors:{priv:[name|null]}` (granted by
+others than the owner = null) and `passed_on:{priv:[account]}`; `catalog` includes privileges the server
+reports that the planner does not list:
 ```
 PrivilegeState = {driver,flavor,version,self,current_user,current_database?,
   account:{user,host,exists,is_role,plugin?,locked?,password_expired?,password_lifetime?,require_ssl?,limits?,
@@ -298,7 +304,7 @@ PrivilegeChanges (unknown keys / privileges → bad_request) = {
   roles?:{add:[{name,host?}],remove,default?:[…]}, server_roles?/db_roles?:[{db,add,remove}] (sqlsrv), create_db_user?:{db} (sqlsrv),
   limits?:{max_queries_per_hour,max_updates_per_hour,max_connections_per_hour,max_user_connections,max_statement_time(MariaDB)},
   account?:{lock?,unlock?,password_expire?(true|'never'|'default'|days),require_ssl?('NONE'|'SSL'|'X509')},
-  attributes?:{…pg role attributes}, rename?:{user,host?}, clone_from?:{user,host?,db?} (adds what the source has)}
+  attributes?:{…pg role attributes}, rename?:{user,host?}, clone_from?:{user,host?,db?} (adds what the source has; not sqlsrv)}
 ```
 Self-lockout guard (target = login account): revoking admin privileges (SUPER, CREATE USER, GRANT OPTION,
 SYSTEM_USER…/sysadmin/securityadmin/db_owner), all global privileges, CONNECT/USAGE, removing own
@@ -316,15 +322,18 @@ RoutineDefinition = {name, type:'PROCEDURE'|'FUNCTION', parameters:[{mode:IN|OUT
   mysql:  deterministic, data_access, security:DEFINER|INVOKER, definer:'user@host', sql_mode
   pgsql:  signature (pg_get_function_identity_arguments), language, volatility, strict, security, leakproof, parallel,
           cost, rows, config:['name=value'], atomic_body (BEGIN ATOMIC / RETURN body), definer (owner), returns 'SETOF x'/'TABLE(...)'
-  sqlsrv: function_kind:scalar|inline|multi, execute_as, schemabinding, recompile}
+  sqlsrv: function_kind:scalar|inline|multi, execute_as, schemabinding, recompile, options:[string] (other WITH options), for_replication}
 TriggerDefinition = {name, table, timing:BEFORE|AFTER|INSTEAD OF, events:[INSERT|UPDATE|DELETE|TRUNCATE], body,
-  pgsql: level:ROW|STATEMENT, columns (UPDATE OF), when, function, function_schema, arguments:[string] (no body)
-  sqlite: columns, when;  mysql: definer, order:{kind:FOLLOWS|PRECEDES, trigger}}
+  pgsql: level:ROW|STATEMENT, columns (UPDATE OF), when, function, function_schema, arguments:[string] (no body), old_table, new_table (REFERENCING),
+         enabled_mode:O|D|A|R, comment;  sqlsrv: execute_as, options, for_replication, order:{event:First|Last}, enabled
+  sqlite: columns, when;  mysql: definer, order:{kind:FOLLOWS|PRECEDES, trigger}, next_trigger (read only: the place a save keeps without order)}
 EventDefinition (MySQL) = {name, schedule:{type:'at', at} | {type:'every', interval_value, interval_field, starts?, ends?},
   preserve, status:ENABLE|DISABLE|DISABLE ON SLAVE, comment, definer, body}
 ```
-Bodies, defaults and WHEN conditions are user SQL passed verbatim (defaults / WHEN must be a single expression);
-names are quoted, modes / types / characteristics validated. Replace strategy: MariaDB CREATE OR REPLACE;
+Bodies, defaults and WHEN conditions are user SQL passed verbatim (defaults / WHEN must be a single expression by the
+quoting rules of the engine, `RoutineEditor::QUOTED`);
+names are quoted, modes / types / characteristics validated. Properties the form does not show are taken from the
+stored object when the request leaves them out (`RoutineEditor::withKept()`). Replace strategy: MariaDB CREATE OR REPLACE;
 MySQL DROP + CREATE (warnings `grants_lost`, `not_atomic`; the original DDL is captured first and re-run if CREATE
 fails), events via ALTER EVENT (incl. RENAME TO); PostgreSQL CREATE OR REPLACE when parameters/return type are
 unchanged (+ ALTER … RENAME TO), otherwise DROP + CREATE in one transaction (`grants_lost`); triggers CREATE OR
@@ -341,13 +350,18 @@ MySQL `CALL p(?, @ldb_pN)` + `SELECT @ldb_pN` for OUT/INOUT, PG `SELECT * FROM f
   `#/c/{conn}/db/{db}/routine|trigger|event[/{name}]` (routine editor; `?new=procedure|function`, `?type=`, `?sig=`, `?table=`),
   `#/c/{conn}/sql`, `#/c/{conn}/security` (2FA), `#/c/{conn}/db/{db}/erd`, `#/c/{conn}/db/{db}/settings` (database settings), `#/c/{conn}/db/{db}/insights` (sizes, growth, index health), `#/c/{conn}/server/{tab}`, `#/c/{conn}/server/monitor` (server monitor, own view), `#/c/{conn}/import`, `#/c/{conn}/export`.
 - `api.js` exports `api(action, params)` → Promise(data), throws `ApiError{message,code,sql}`;
-  handles CSRF header, redirect to login on `auth_required`.
+  handles CSRF header, one retry with a fresh token after `csrf`/`auth_required` (login in another tab). After that, app.js goes to `#/login?next=…`, or, when the page holds unsaved input, opens
+  `views/_login-again.js`: same server and user, the page stays and `renewConnection()` maps its connection id to the new one.
+- Unsaved input: a view calls `setLeaveGuard(el, {dirty, confirm})` (router.js) once; the router asks on links, Back and
+  Forward and installs `beforeunload`. Actions that end in leaving (logout, language) call `confirmLeave()` first. The
+  router numbers history entries in `history.state.pos`, returns to the guarded entry with `history.go()` while asking and
+  then moves on, so the history stays intact.
 - View module contract: `export default { title(ctx), async render(el, ctx) , destroy?() }`
   where `ctx = {conn, db, schema, table, tab, params, caps}`.
 - `ui/` contains shared components: `dom.js` (`h()` hyperscript helper), `toast.js`,
   `modal.js` (confirm/prompt/form dialogs), `datagrid.js`, `sqleditor.js`, `tabs.js`, `segmented.js` (one of a few), `motion.js`,
   `icons.js` (inline SVG), `palette.js` (dialog of the Ctrl/Cmd+K command palette; `resources/js/palette.js` loads it and its items from `palette-items.js` on first use), `menu.js` (context menus),
-  `rowform.js` / `recordview.js` (row dialogs).
+  `rowform.js` / `recordview.js` (row dialogs). Menus and messages go into `topLayer()` (`dom.js`), as everything outside an open dialog is inert; dialogs that save use `formSubmission()` (`modal.js`): one request at a time, whose result counts even when the dialog is closed meanwhile; copy buttons use `copyWithToast()`.
 - Modules named `_<name>.js` are private parts of the module or view next to them: `ui/_grid-*` (datagrid), `ui/_sqled-*`
   (SQL editor), `layout/_tree-*` (sidebar), `views/_browse-*`, `_sql-*`, `_import-*`, `_structure-*`, `_table-stats-*`,
   `_erd-*`, `_diff-*`, `_routine-*`, `_privileges-*`, `_database-*`, `_insights-*`, `_admin-*`, `_monitor-*`. A view's
@@ -356,6 +370,7 @@ MySQL `CALL p(?, @ldb_pN)` + `SELECT @ldb_pN` for OUT/INOUT, PG `SELECT * FROM f
 - Accessibility: WCAG 2.2 AA on every screen in both themes, checked by `tests/e2e/a11y.spec.mjs`. Everything that is dragged also works with a click and the keyboard (sidebar, SQL split, column widths, diagram tables); `ui/scrollfocus.js` makes scroll boxes without focusable content tab stops.
 - Persisted per-browser in localStorage (wrapped in try/catch): insights growth history (`insights.growth.<driver>:<server>|<db>[@schema]`,
   plus the day marker `insights.growthDay.<same>` for the database overview's once-a-day recording; one size snapshot per day, ≤ 90 days, ≤ 200 tables, compact columnar JSON, shrunk on quota errors; `views/_insights-growth.js`), theme, query history (last 200),
+  SQL editor tabs per server (`sql.tabs.<driver>:<server>`, SQLite with `:<file_id>`; merged between windows; `sql/tabs.js`),
   saved queries (`sql.saved`, max 500, JSON export/import; migrated from the old `sql.snippets`), sidebar width and whether it is closed (`sidebar`), animations (`motion`), grid page size.
 - Share links: browse `Copy link` (where/order/search/cols/page/per_page) and SQL `?q=<base64url, ≤8 KB>` (opens a new tab, never auto-runs) carry only a non-secret `srv` hint (preset id or driver); a link to a connection not open in this session goes to `#/login?next=…&srv=…` and continues on the new connection id after login (`share.js`, app.js guard, login.js).
 
@@ -415,9 +430,11 @@ trigger/event DDL) through the driver; `SchemaComparer` (pure) lists changes
 with normalisation (MySQL int display width, DEFINER, own db/schema qualifiers, event STARTS, generated
 constraint names matched by definition; column order only on MySQL/SQLite; renames only with
 `detect_renames`). `MigrationPlanner` orders the SQL (drop FKs → triggers/routines/events/views →
-checks → drop/create/alter tables via the target driver's `buildCreateTable`/`buildAlterTable` →
-indexes/checks/FKs → views (dependency order) → routines/triggers/events); FKs touching changed
+checks → PostgreSQL routines that CREATE OR REPLACE cannot change → drop/create/alter tables via the target driver's `buildCreateTable`/`buildAlterTable` →
+indexes/checks/FKs → routines → views (dependency order) → triggers/events; PostgreSQL routines in stages, see `ObjectPlanner`); FKs touching changed
 columns and PostgreSQL views depending on changed tables are dropped and re-created. `PlanExecutor`
 runs it through `ScriptRunner` (SQLite rebuild BEGIN/COMMIT and the foreign_keys switch run outside
 the atomic wrapper). The plan is always recomputed server-side; `diff.apply` compares its hash with
-the reviewed one. SQL Server and cross-driver comparison are not supported.
+the reviewed one. What is read but not compared (`uncompared` of the snapshot: PostgreSQL partitions, EXCLUDE, row
+security, types …) becomes a `not_compared` warning by `SchemaComparer::notCompared()` when the sides differ.
+SQL Server and cross-driver comparison are not supported.

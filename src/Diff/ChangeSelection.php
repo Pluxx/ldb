@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ldb\Diff;
 
+use Ldb\Support\DependencyOrder;
+
 /** The SchemaComparer changes selected for a migration, looked up by table and kind or by object. */
 final class ChangeSelection
 {
@@ -51,6 +53,17 @@ final class ChangeSelection
     public function tablesRemoved(): array
     {
         return $this->tablesRemoved;
+    }
+
+    /** @return string[] removed tables, referencing ones first; only a cycle leaves a reference to a table before it */
+    public function tablesToDrop(SchemaSnapshot $target): array
+    {
+        $names = array_map('strval', array_keys($this->tablesRemoved));
+        $references = [];
+        foreach ($names as $name) {
+            $references[$name] = array_map('strval', array_column($target->table($name)['foreign_keys'] ?? [], 'ref_table'));
+        }
+        return array_reverse(DependencyOrder::sort($names, $references));
     }
 
     /** @return string[] tables with changes inside (columns, indexes, constraints, options) */

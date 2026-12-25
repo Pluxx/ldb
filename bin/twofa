@@ -125,13 +125,19 @@ if ($opt('sqlite') !== null) {
     exit(2);
 }
 $identity = TwoFactor::identity($params);
-$file = $dir . '/' . hash('sha256', $identity) . '.json';
-if (!is_file($file)) {
+$files = [];
+foreach (array_filter([$identity, TwoFactor::formerIdentity($identity)]) as $id) {
+    $files[] = $dir . '/' . hash('sha256', $id) . '.json';
+}
+$files = array_filter($files, 'is_file');
+if ($files === []) {
     fwrite(STDERR, 'No two-factor record for ' . TwoFactor::describe($identity) . "\n");
     exit(1);
 }
-if (!@unlink($file)) {
-    fwrite(STDERR, "Could not delete $file (run as the PHP user?)\n");
-    exit(1);
+foreach ($files as $file) {
+    if (!@unlink($file)) {
+        fwrite(STDERR, "Could not delete $file (run as the PHP user?)\n");
+        exit(1);
+    }
 }
 echo 'Two-factor authentication reset for ' . TwoFactor::describe($identity) . "\n";

@@ -42,7 +42,7 @@ final class PrivilegesController extends AbstractController
     public function privileges(): array
     {
         $m = $this->manager();
-        $state = $m->read($this->request->string('user'), $this->host(), $this->request->optString('db'));
+        $state = $m->read($this->accountName(), $this->host(), $this->request->optString('db'));
         if (empty($state['account']['exists'])) {
             throw ApiException::notFound('Account not found');
         }
@@ -55,21 +55,22 @@ final class PrivilegesController extends AbstractController
         return $this->manager()->objects($this->request->string('db'));
     }
 
-    /** {statements:[{sql, db}], warnings, self_lockout:[code], self} — nothing is executed. */
+    /** {statements:[{sql, db}], warnings, self_lockout:[code], self, fingerprint} — nothing is executed. */
     public function plan(): array
     {
-        return $this->manager()->plan($this->request->string('user'), $this->host(), $this->changes());
+        return $this->manager()->plan($this->accountName(), $this->host(), $this->changes());
     }
 
     /** WRITE: re-plan and execute; {results:[{sql, db, ok, error}], executed, failed, warnings}. */
     public function apply(): array
     {
         return $this->manager()->apply(
-            $this->request->string('user'),
+            $this->accountName(),
             $this->host(),
             $this->changes(),
             $this->request->bool('confirm_self'),
             $this->request->bool('stop_on_error'),
+            $this->request->optString('fingerprint'),
         );
     }
 

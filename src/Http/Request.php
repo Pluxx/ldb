@@ -196,8 +196,8 @@ final class Request
 
     public function isHttps(): bool
     {
-        $https = $this->server['HTTPS'] ?? '';
-        return ($https !== '' && strtolower((string) $https) !== 'off')
+        $https = strtolower((string) ($this->server['HTTPS'] ?? ''));
+        return !in_array($https, ['', '0', 'off'], true)
             || (string) ($this->server['SERVER_PORT'] ?? '') === '443';
     }
 }

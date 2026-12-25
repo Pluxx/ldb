@@ -66,7 +66,7 @@ final class SsoEndpoint
             $service = new LoginService($this->config, $session, new DriverFactory($this->config), $limiter);
             // SSO flag: a 2FA-enabled login is refused unless sso_bypass_2fa (LoginService).
             $conn = (string) ($service->login($input, $key, $allowArbitrary, LoginService::VIA_SSO)['conn'] ?? '');
-            $fragment = Sso::redirectFragment($claims, $conn);
+            $fragment = Sso::redirectFragment(DirectLoginEndpoint::sqliteTarget($claims, $session, $conn), $conn);
         } catch (ApiException $e) {
             // LoginService already counted the failure.
             self::log('login failed (' . $e->getErrorCode() . '): ' . $e->getMessage(), $request);

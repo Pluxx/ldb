@@ -76,10 +76,14 @@ final class MySqlRoutineEditor extends RoutineEditor
         return '`' . str_replace('`', '``', $name) . '`';
     }
 
-    /** String literal safe with and without NO_BACKSLASH_ESCAPES. */
-    private static function lit(string $s): string
+    /** String literal for the sql_mode $def is saved under: with NO_BACKSLASH_ESCAPES a doubled backslash stays two. */
+    private function lit(string $s, array $def = []): string
     {
-        return "'" . str_replace(['\\', "'"], ['\\\\', "''"], $s) . "'";
+        $mode = (string) ($def['sql_mode'] ?? $this->server['sql_mode'] ?? '');
+        if (stripos($mode, 'NO_BACKSLASH_ESCAPES') === false) {
+            $s = str_replace('\\', '\\\\', $s);
+        }
+        return "'" . str_replace("'", "''", $s) . "'";
     }
 
     private function database(): string
@@ -100,9 +104,9 @@ final class MySqlRoutineEditor extends RoutineEditor
      * DEFINER clause: omitted for empty / CURRENT_USER / the connected account (that is the
      * default); otherwise 'user'@'host' (validated).
      */
-    private function definerClause($definer): string
+    private function definerClause(array $def): string
     {
-        $d = self::optStr($definer);
+        $d = self::optStr($def['definer'] ?? null);
         if ($d === null || preg_match('/^CURRENT_USER(\(\))?$/i', $d)) {
             return '';
         }
@@ -114,7 +118,7 @@ final class MySqlRoutineEditor extends RoutineEditor
         if ($cur !== '' && $cur === $m[1] . '@' . $m[2]) {
             return '';
         }
-        return 'DEFINER = ' . self::lit($m[1]) . '@' . self::lit($m[2]) . ' ';
+        return 'DEFINER = ' . $this->lit($m[1], $def) . '@' . $this->lit($m[2], $def) . ' ';
     }
 
     // ------------------------------------------------------------------ routines: read
@@ -216,14 +220,14 @@ final class MySqlRoutineEditor extends RoutineEditor
                 $params[] = $mode . ' ' . self::q($pname) . ' ' . $ptype;
             }
         }
-        $sql = 'CREATE ' . ($orReplace ? 'OR REPLACE ' : '') . $this->definerClause($def['definer'] ?? null)
+        $sql = 'CREATE ' . ($orReplace ? 'OR REPLACE ' : '') . $this->definerClause($def)
             . $type . ' ' . $this->qualified($name) . '(' . implode(', ', $params) . ')';
         if ($type === 'FUNCTION') {
             $sql .= ' RETURNS ' . self::type($def['returns'] ?? '', 'return type');
         }
         $chars = [];
         if (self::optStr($def['comment'] ?? null) !== null) {
-            $chars[] = 'COMMENT ' . self::lit((string) $def['comment']);
+            $chars[] = 'COMMENT ' . $this->lit((string) $def['comment'], $def);
         }
         $chars[] = !empty($def['deterministic']) ? 'DETERMINISTIC' : 'NOT DETERMINISTIC';
         $chars[] = self::choice($def['data_access'] ?? '', self::DATA_ACCESS, 'SQL data access', 'CONTAINS SQL');
@@ -268,15 +272,15 @@ final class MySqlRoutineEditor extends RoutineEditor
      */
     private function sqlModeStatements(array $def): array
     {
-        $mode = self::optStr($def['sql_mode'] ?? null);
+        $mode = isset($def['sql_mode']) ? trim(self::str($def['sql_mode'])) : null; // '' is a mode, too
         $cur = (string) ($this->server['sql_mode'] ?? '');
         if ($mode === null || strcasecmp($mode, $cur) === 0) {
             return ['sql' => [], 'warnings' => []];
         }
-        if (!preg_match('/^[A-Z_,]*$/i', $mode)) {
+        if (!preg_match('/^[A-Z0-9_,]*$/i', $mode)) {
             throw ApiException::badRequest('Invalid sql_mode');
         }
-        return ['sql' => ['SET SESSION sql_mode = ' . self::lit($mode)], 'warnings' => [self::WARN_SQL_MODE]];
+        return ['sql' => ['SET SESSION sql_mode = ' . $this->lit($mode)], 'warnings' => [self::WARN_SQL_MODE]];
     }
 
     public function buildRoutineDrop(string $name, string $type, ?string $signature = null): array
@@ -298,7 +302,10 @@ final class MySqlRoutineEditor extends RoutineEditor
                 $ddl = $db->createStatement((string) $original['name'], $type === 'function' ? 'function' : 'procedure');
                 $plan['restore'] = [$ddl];
             } elseif ($kind === 'trigger') {
-                $plan['restore'] = [$db->createStatement((string) $original['name'], 'trigger')];
+                $ddl = $db->createStatement((string) $original['name'], 'trigger');
+                $next = self::optStr($original['next_trigger'] ?? null);
+                $definition = $next === null ? null : self::definition($ddl, self::str($original['sql_mode'] ?? ''));
+                $plan['restore'] = [$definition === null ? $ddl : $definition->withTriggerOrder('PRECEDES ' . self::q($next))];
             }
         } catch (\Throwable $e) {
             // object missing or definition hidden: nothing to restore
@@ -376,9 +383,35 @@ final class MySqlRoutineEditor extends RoutineEditor
             'body' => ($definition === null ? null : $definition->triggerBody()) ?? (string) $r['ACTION_STATEMENT'],
             'definer' => (string) $r['DEFINER'],
             'action_order' => (int) $r['ACTION_ORDER'],
+            'next_trigger' => $this->nextTrigger($r),
             'sql_mode' => (string) $r['SQL_MODE'],
             'sql' => $ddl,
         ];
+    }
+
+    /** Trigger that runs right after the one of this information_schema row, null for the last one. */
+    private function nextTrigger(array $row): ?string
+    {
+        $stmt = $this->requireDb()->pdo()->prepare('SELECT TRIGGER_NAME FROM information_schema.TRIGGERS
+            WHERE TRIGGER_SCHEMA = ? AND EVENT_OBJECT_TABLE = ? AND ACTION_TIMING = ? AND EVENT_MANIPULATION = ? AND ACTION_ORDER > ?
+            ORDER BY ACTION_ORDER LIMIT 1');
+        $stmt->execute([$this->database(), $row['EVENT_OBJECT_TABLE'], $row['ACTION_TIMING'], $row['EVENT_MANIPULATION'], (int) $row['ACTION_ORDER']]);
+        $next = $stmt->fetchColumn();
+        $stmt->closeCursor();
+        return $next === false ? null : (string) $next;
+    }
+
+    /** A re-created trigger runs last: without another choice in the form it goes back before the next one. */
+    private static function withKeptOrder(array $def, array $original): array
+    {
+        $next = self::optStr($original['next_trigger'] ?? null);
+        $isMoved = self::str($def['table'] ?? '') !== self::str($original['table'] ?? '')
+            || strcasecmp(self::str($def['timing'] ?? ''), self::str($original['timing'] ?? '')) !== 0
+            || array_map('strtoupper', array_values((array) ($def['events'] ?? []))) !== ($original['events'] ?? []);
+        if ($next !== null && !$isMoved && self::optStr($def['order']['trigger'] ?? null) === null) {
+            $def['order'] = ['kind' => 'PRECEDES', 'trigger' => $next];
+        }
+        return $def;
     }
 
     public function createTriggerSql(array $def, bool $orReplace = false): string
@@ -390,7 +423,7 @@ final class MySqlRoutineEditor extends RoutineEditor
         if (count($events) !== 1) {
             throw ApiException::badRequest('MySQL triggers fire on exactly one event (INSERT, UPDATE or DELETE)');
         }
-        $sql = 'CREATE ' . ($orReplace ? 'OR REPLACE ' : '') . $this->definerClause($def['definer'] ?? null) . 'TRIGGER ' . $this->qualified($name)
+        $sql = 'CREATE ' . ($orReplace ? 'OR REPLACE ' : '') . $this->definerClause($def) . 'TRIGGER ' . $this->qualified($name)
             . ' ' . $timing . ' ' . $events[0] . ' ON ' . self::q($table) . "\nFOR EACH ROW";
         $order = $def['order'] ?? null;
         if (is_array($order) && self::optStr($order['trigger'] ?? null) !== null) {
@@ -405,6 +438,7 @@ final class MySqlRoutineEditor extends RoutineEditor
         if ($original === null) {
             return self::plan(array_merge($pre['sql'], [$this->createTriggerSql($def)]), $pre['warnings']);
         }
+        $def = self::withKeptOrder($def, $original);
         $oname = self::name($original['name'] ?? '', 'original trigger name', self::MAX_NAME);
         if ($oname === trim((string) ($def['name'] ?? '')) && $this->canReplaceTrigger()) {
             return self::plan(array_merge($pre['sql'], [$this->createTriggerSql($def, true)]), $pre['warnings']);
@@ -479,7 +513,7 @@ final class MySqlRoutineEditor extends RoutineEditor
         }
         $type = strtolower(self::str($schedule['type'] ?? ''));
         if ($type === 'at') {
-            return 'AT ' . self::lit(self::datetime($schedule['at'] ?? '', 'execution time'));
+            return 'AT ' . $this->lit(self::datetime($schedule['at'] ?? '', 'execution time'));
         }
         if ($type !== 'every') {
             throw ApiException::badRequest('Invalid schedule type (at or every)');
@@ -495,13 +529,13 @@ final class MySqlRoutineEditor extends RoutineEditor
             if (!preg_match('/^\d+(?:[ :.\-]\d+){0,3}$/', $value)) {
                 throw ApiException::badRequest('Invalid interval for ' . $field . ': ' . $value);
             }
-            $sql = 'EVERY ' . self::lit($value) . ' ' . $field;
+            $sql = 'EVERY ' . $this->lit($value) . ' ' . $field;
         }
         if (self::optStr($schedule['starts'] ?? null) !== null) {
-            $sql .= ' STARTS ' . self::lit(self::datetime($schedule['starts'], 'start time'));
+            $sql .= ' STARTS ' . $this->lit(self::datetime($schedule['starts'], 'start time'));
         }
         if (self::optStr($schedule['ends'] ?? null) !== null) {
-            $sql .= ' ENDS ' . self::lit(self::datetime($schedule['ends'], 'end time'));
+            $sql .= ' ENDS ' . $this->lit(self::datetime($schedule['ends'], 'end time'));
         }
         return $sql;
     }
@@ -524,7 +558,7 @@ final class MySqlRoutineEditor extends RoutineEditor
         $sql = "\n" . $status;
         $comment = self::str($def['comment'] ?? '');
         if ($comment !== '' || array_key_exists('comment', $def)) {
-            $sql .= "\nCOMMENT " . self::lit($comment);
+            $sql .= "\nCOMMENT " . $this->lit($comment, $def);
         }
         return $sql . "\nDO " . self::body($def['body'] ?? '');
     }
@@ -532,7 +566,7 @@ final class MySqlRoutineEditor extends RoutineEditor
     public function createEventSql(array $def): string
     {
         $name = self::name($def['name'] ?? '', 'event name', self::MAX_NAME);
-        return 'CREATE ' . $this->definerClause($def['definer'] ?? null) . 'EVENT ' . $this->qualified($name)
+        return 'CREATE ' . $this->definerClause($def) . 'EVENT ' . $this->qualified($name)
             . $this->eventClauses($def) . $this->eventTail($def);
     }
 
@@ -544,7 +578,7 @@ final class MySqlRoutineEditor extends RoutineEditor
         }
         $oname = self::name($original['name'] ?? '', 'original event name', self::MAX_NAME);
         $name = self::name($def['name'] ?? '', 'event name', self::MAX_NAME);
-        $sql = 'ALTER ' . $this->definerClause($def['definer'] ?? null) . 'EVENT ' . $this->qualified($oname)
+        $sql = 'ALTER ' . $this->definerClause($def) . 'EVENT ' . $this->qualified($oname)
             . $this->eventClauses($def)
             . ($oname !== $name ? "\nRENAME TO " . $this->qualified($name) : '')
             . $this->eventTail($def);

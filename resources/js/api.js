@@ -60,6 +60,47 @@ export function setCsrf(token) { csrfToken = token || null; }
 /** Current CSRF token (needed for form-POST downloads). */
 export const getCsrf = () => csrfToken;
 
+let sessionReload = null; // shared by the requests that fail together
+
+/**
+ * Another tab may have logged in or out: the session cookie, which all tabs share, then has a new CSRF
+ * token. After an error that means this, fetches the token. The server checks session and token before
+ * anything else, so the refused request did not run and may be sent again.
+ * @param {string} [code]  error code of the request
+ * @returns {Promise<boolean>}  whether to send the request once more
+ */
+export async function recoverSession(code) {
+  if (code !== 'csrf' && code !== 'auth_required') return false;
+  sessionReload ??= transport('auth.status', {})
+    .then(({ body }) => (body?.ok ? body.data : null), () => null)
+    .finally(() => { sessionReload = null; });
+  const status = await sessionReload;
+  if (typeof status?.csrf !== 'string') return false;
+  setCsrf(status.csrf);
+  return code === 'csrf' || !!status.authenticated;
+}
+
+/** Connections that got a new id because the user logged in again: old id → current id. */
+const renewed = new Map();
+
+/** The page keeps using `oldId`; its requests go to `newId` from now on. */
+export function renewConnection(oldId, newId) {
+  for (const [id, target] of renewed) if (target === oldId) renewed.set(id, newId);
+  renewed.set(oldId, newId);
+}
+
+/** Current id of a connection. */
+export const currentConn = (id) => renewed.get(id) ?? id;
+
+/** Parameters with the current ids; a comparison (diff.*) also names connections in source and target. */
+function withCurrentConn(params) {
+  if (!renewed.size || !params) return params;
+  const current = { ...params };
+  if (renewed.has(params.conn)) current.conn = currentConn(params.conn);
+  for (const side of ['source', 'target']) if (renewed.has(params[side]?.conn)) current[side] = withCurrentConn(params[side]);
+  return current;
+}
+
 /** Register the callback invoked when the server answers `auth_required`. */
 export function onAuthRequired(fn) { authRequiredHandler = fn; }
 
@@ -74,7 +115,9 @@ export function onAuthRequired(fn) { authRequiredHandler = fn; }
 export async function api(action, params = {}, opts = {}) {
   let res;
   try {
-    res = await transport(action, params, opts.signal);
+    const send = () => transport(action, withCurrentConn(params), opts.signal);
+    res = await send();
+    if (await recoverSession(res.body?.error?.code)) res = await send();
   } catch (e) {
     if (e && e.name === 'AbortError') throw new ApiError('Aborted', 'aborted');
     throw new ApiError(e?.message || 'Network error', 'network');
@@ -101,7 +144,20 @@ export async function api(action, params = {}, opts = {}) {
  * @returns {Promise<any>} the `data` member of the envelope
  * @throws {ApiError}
  */
-export function uploadForm(action, fields, opts = {}) {
+export async function uploadForm(action, fields, opts = {}) {
+  const refused = (error) => {
+    if (error.code === 'auth_required' && authRequiredHandler) authRequiredHandler(error);
+    throw error;
+  };
+  try {
+    return await sendForm(action, fields, opts);
+  } catch (error) {
+    if (await recoverSession(error.code) && !opts.signal?.aborted) return sendForm(action, fields, opts).catch(refused);
+    return refused(error);
+  }
+}
+
+function sendForm(action, fields, opts) {
   const enc = (v) => (v !== null && typeof v === 'object' && !(v instanceof Blob) ? JSON.stringify(v) : v);
   if (transport !== httpTransport) {
     const params = {};
@@ -120,7 +176,7 @@ export function uploadForm(action, fields, opts = {}) {
   return new Promise((resolve, reject) => {
     const form = new FormData();
     form.append('csrf', csrfToken || '');
-    for (const [k, v] of Object.entries(fields)) {
+    for (const [k, v] of Object.entries(withCurrentConn(fields))) {
       if (v === undefined || v === null) continue;
       if (v instanceof Blob) form.append(k, v, v.name || k);
       else form.append(k, String(enc(v)));
@@ -141,9 +197,7 @@ export function uploadForm(action, fields, opts = {}) {
       try { body = JSON.parse(xhr.responseText); } catch { body = null; }
       if (body && body.ok) { resolve(body.data); return; }
       const err = body?.error || {};
-      const error = new ApiError(err.message || `HTTP ${xhr.status}`, err.code || (xhr.status >= 500 ? 'internal' : 'bad_request'), err.sql || null, xhr.status);
-      if (error.code === 'auth_required' && authRequiredHandler) authRequiredHandler(error);
-      reject(error);
+      reject(new ApiError(err.message || `HTTP ${xhr.status}`, err.code || (xhr.status >= 500 ? 'internal' : 'bad_request'), err.sql || null, xhr.status));
     };
     xhr.send(form);
   });

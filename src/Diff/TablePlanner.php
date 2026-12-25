@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ldb\Diff;
 
 use Ldb\Db\DriverInterface;
+use Ldb\Db\SqliteCreateTableParser;
 use Ldb\Support\DependencyOrder;
 
 /** Plans DROP / CREATE / ALTER TABLE; one AlterSpec per table (on SQLite including its foreign keys). */
@@ -41,12 +42,7 @@ final class TablePlanner
     public function drop(): void
     {
         $ids = $this->changes->tablesRemoved();
-        $names = array_map('strval', array_keys($ids));
-        if ($this->driver === 'sqlite') {
-            // referencing tables first
-            $names = array_reverse($this->orderByForeignKeys($names, $this->tgt));
-        }
-        foreach ($names as $table) {
+        foreach ($this->changes->tablesToDrop($this->tgt) as $table) {
             $this->script->emit('drop_table', ['DROP TABLE ' . $this->db->quoteTable($table)], [$ids[$table]], true);
         }
     }
@@ -85,6 +81,12 @@ final class TablePlanner
 
     private function createTable(string $name, array $table, string $changeId): void
     {
+        if ($this->driver === 'sqlite' && $table['ddl'] !== null) {
+            $columns = substr($table['ddl'], (int) SqliteCreateTableParser::findTopLevel($table['ddl'], '('));
+            $this->script->emit('create_table', ['CREATE TABLE ' . $this->db->quoteTable($name) . ' ' . $columns], [$changeId]);
+            $this->script->emit('add_index', array_filter(array_column($table['indexes'], 'create')), [$changeId]);
+            return;
+        }
         $columns = [];
         foreach ($table['columns'] as $c) {
             $columns[] = $this->definitions->columnDef($c, null);
@@ -133,7 +135,7 @@ final class TablePlanner
     {
         $kinds = self::ALTER_KINDS;
         if ($this->driver === 'sqlite') {
-            array_push($kinds, 'fk_removed', 'fk_added', 'fk_changed');
+            array_push($kinds, 'fk_removed', 'fk_added', 'fk_changed', 'check_removed', 'check_added', 'check_changed');
         }
         $used = $this->changes->in($table, ...$kinds);
         $ids = array_values(array_unique(array_map(static fn(array $c): string => (string) $c['id'], $used)));
@@ -150,10 +152,13 @@ final class TablePlanner
             }
         }
         if ($this->driver === 'sqlite') {
-            $spec += $this->foreignKeySpec($table);
+            $spec += $this->foreignKeySpec($table) + $this->checkSpec($table);
         }
         $spec = array_filter($spec);
         if ($spec) {
+            if ($this->driver === 'sqlite') {
+                $spec['drop_trigger'] = $this->droppedTriggers($table);
+            }
             $sqls = $this->db->buildAlterTable($table, $spec);
             if ($this->driver === 'sqlite' && strpos(implode("\n", $sqls), 'ldb:rebuild') !== false) {
                 $this->script->warn('sqlite_rebuild', ['table' => $table]);
@@ -220,8 +225,8 @@ final class TablePlanner
         }
         $changed = [];
         $moved = [];
-        foreach ($this->changes->in($table, 'column_changed') as $c) {
-            $changed[(string) $c['object']] = true;
+        foreach ($this->changes->in($table, 'column_changed', 'column_renamed') as $c) {
+            $changed[(string) $c['object']] = (string) $c['before']['name'];
             if (in_array('position', (array) $c['fields'], true)) {
                 $moved[(string) $c['object']] = true;
             }
@@ -229,12 +234,6 @@ final class TablePlanner
         $positions = $this->definitions->positions($table, array_map('strval', array_keys($added)), $moved);
 
         $modify = [];
-        foreach ($this->changes->renames($table) as $old => $new) {
-            $col = $this->src->column($table, $new);
-            if ($col !== null) {
-                $modify[] = ['column' => (string) $old, 'definition' => $this->definitions->columnDef($col, $this->tgt->column($table, (string) $old))];
-            }
-        }
         $modifyMoving = [];
         $add = [];
         // in source column order, so every AFTER refers to a column already in place
@@ -244,15 +243,44 @@ final class TablePlanner
             if (isset($added[$name])) {
                 $add[] = $this->definitions->columnDef($col, null) + $position;
             } elseif (isset($changed[$name])) {
-                $def = $this->definitions->columnDef($col, $this->tgt->column($table, $name));
+                $def = $this->definitions->columnDef($col, $this->tgt->column($table, $changed[$name]));
                 if ($position) {
-                    $modifyMoving[] = ['column' => $name, 'definition' => $def + $position] + $position;
+                    $modifyMoving[] = ['column' => $changed[$name], 'definition' => $def + $position] + $position;
                 } else {
-                    $modify[] = ['column' => $name, 'definition' => $def];
+                    $modify[] = ['column' => $changed[$name], 'definition' => $def];
                 }
             }
         }
         return ['modify' => array_merge($modify, $modifyMoving), 'add' => $add];
+    }
+
+    /** SQLite: CHECK constraints are part of the table definition. */
+    private function checkSpec(string $table): array
+    {
+        $spec = [];
+        foreach ($this->changes->in($table, 'check_removed', 'check_changed') as $c) {
+            $spec['drop_check'][] = (string) $c['before']['definition'];
+        }
+        foreach ($this->changes->in($table, 'check_added', 'check_changed') as $c) {
+            $name = (string) $c['after']['name'];
+            $isNamed = !Normalizer::isAutoName($name, $table, $this->driver, 'check');
+            $spec['add_check'][] = ($isNamed ? 'CONSTRAINT ' . $this->db->quoteIdentifier($name) . ' ' : '') . $c['after']['definition'];
+        }
+        return $spec;
+    }
+
+    /** SQLite: triggers the plan has dropped before the rebuild, which must not create them again. @return string[] */
+    private function droppedTriggers(string $table): array
+    {
+        $out = [];
+        foreach (['removed', 'changed'] as $action) {
+            foreach ($this->changes->objects('trigger', $action) as $c) {
+                if ((string) $c['table'] === $table) {
+                    $out[] = (string) $c['object'];
+                }
+            }
+        }
+        return $out;
     }
 
     /** SQLite: foreign keys can only change with a rebuild, so they are part of the AlterSpec. */

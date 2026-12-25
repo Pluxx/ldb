@@ -66,6 +66,9 @@ export function createBrowseState(params, { readOnly }) {
     /** Existing rows can be updated / deleted. */
     canWrite: () => !readOnly && !!state.result?.editable && !!state.result?.primary_key?.length,
 
+    /** These rows can be edited / deleted: staged new ones need no key. */
+    canChange: (rows) => rows.length > 0 && (state.canWrite() || rows.every((di) => state.pending.isNew(di))),
+
     /** Primary key of a row as {column: value}. */
     keyOf: (row) => Object.fromEntries(state.result.primary_key.map((k) => [k, row[state.result.columns.findIndex((c) => c.name === k)]])),
     /** The same as a comparable string, to find a row again after a reload. */

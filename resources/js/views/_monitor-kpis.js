@@ -3,7 +3,7 @@
  * @module views/_monitor-kpis
  */
 import { t, fmtNumber, fmtBytes, fmtDuration } from '../i18n/index.js';
-import { summary } from './_monitor-math.js';
+import { latest } from './_monitor-math.js';
 import { timeChart } from './_monitor-chart.js';
 
 const C = ['var(--mon-1)', 'var(--mon-2)', 'var(--mon-3)', 'var(--mon-4)'];
@@ -33,7 +33,7 @@ export function engineCharts(driver) {
   ].filter(Boolean);
 }
 
-const lastValue = (points, key) => summary(points.slice(-3), key)?.last ?? null;
+const lastValue = (points, key) => latest(points, key, 3);
 
 /**
  * KPI tiles (options of statCard).

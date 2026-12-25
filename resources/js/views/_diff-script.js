@@ -3,10 +3,10 @@
  * in the SQL editor, and applying it to the target (diff.apply).
  * @module views/_diff-script
  */
-import { h, uid, setChildren, copyText, downloadText } from '../ui/dom.js';
+import { h, uid, setChildren, downloadText } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { openModal } from '../ui/modal.js';
-import { toast, toastError, announce } from '../ui/toast.js';
+import { copyWithToast, toast, toastError, announce } from '../ui/toast.js';
 import { callout } from '../ui/feedback.js';
 import { t, fmtNumber } from '../i18n/index.js';
 import { api } from '../api.js';
@@ -18,7 +18,7 @@ import { highlightSql } from '../sql/highlight.js';
 import { buildScript, scriptFilename } from '../diff/plan.js';
 import { sideName } from './_diff-result.js';
 
-const WARN_KIND = { drop_table: 'danger', drop_column: 'danger', narrowing: 'danger', not_null_nulls: 'danger', not_null: 'warning', fk_dropped: 'warning', fk_missing_table: 'warning', generated_unsupported: 'warning', partitioning_unsupported: 'warning', definition_missing: 'warning' };
+const WARN_KIND = { drop_table: 'danger', drop_column: 'danger', narrowing: 'danger', not_null_nulls: 'danger', not_null: 'warning', fk_dropped: 'warning', fk_missing_table: 'warning', generated_unsupported: 'warning', partitioning_unsupported: 'warning', not_compared: 'warning', routine_recreated: 'warning', definition_missing: 'warning' };
 
 function scriptText(plan, r) {
   return buildScript(plan, {
@@ -95,7 +95,7 @@ export function createScriptPanel(compareAgain) {
         h('div', { class: 'me-auto min-w-0' },
           h('h2', { id: 'diff-script-h', class: 'text-[15px] font-semibold' }, t('diff.script.title')),
           h('p', { class: 'text-xs text-muted' }, t('diff.script.count', { n: fmtNumber(n), db: r.target.db }))),
-        h('button', { type: 'button', class: 'btn btn-sm', onClick: async () => { await copyText(text()); toast.success(t('common.copied')); } }, icon('copy'), t('common.copy')),
+        h('button', { type: 'button', class: 'btn btn-sm', onClick: () => copyWithToast(text()) }, icon('copy'), t('common.copy')),
         h('button', { type: 'button', class: 'btn btn-sm', onClick: () => downloadText(scriptFilename(r.source.db, r.target.db), text(), 'application/sql;charset=utf-8') }, icon('download'), t('diff.script.download')),
         h('button', {
           type: 'button', class: 'btn btn-sm',

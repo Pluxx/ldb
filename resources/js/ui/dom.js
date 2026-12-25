@@ -149,6 +149,9 @@ export function leave(el) {
   Promise.allSettled(running.map((a) => a.finished)).then(() => el.remove());
 }
 
+/** Where a menu or message belongs: the open modal dialog on top (all outside it is inert), else the page. */
+export const topLayer = () => [...document.querySelectorAll('dialog[open]')].pop() ?? document.body;
+
 /** Debounce a function. The returned function has `.cancel()`. */
 export function debounce(fn, ms = 200) {
   let timer;
@@ -188,11 +191,13 @@ export async function copyText(text) {
   } catch {
     const ta = h('textarea', { class: 'fixed opacity-0 pointer-events-none', 'aria-hidden': 'true' });
     ta.value = text;
-    document.body.appendChild(ta);
+    const focused = document.activeElement;
+    topLayer().appendChild(ta);
     ta.select();
     let ok = false;
     try { ok = document.execCommand('copy'); } catch { ok = false; }
     ta.remove();
+    focused?.focus({ preventScroll: true });
     return ok;
   }
 }
@@ -223,21 +228,25 @@ export function focusables(root) {
 
 /**
  * Pointer-driven drag helper (mouse + touch + pen). Calls onMove(dx, dy, ev) during the drag.
+ * Other buttons than the main one do nothing.
  * @param {PointerEvent} startEv
  * @param {(dx: number, dy: number, ev: PointerEvent) => void} onMove
  * @param {(dragged: boolean) => void} [onEnd]  dragged: false when it was only a click (the drag-free alternative)
  */
 export function dragPointer(startEv, onMove, onEnd) {
+  if (startEv.button !== 0) return;
   const x0 = startEv.clientX;
   const y0 = startEv.clientY;
   const target = startEv.currentTarget || startEv.target;
   try { target.setPointerCapture?.(startEv.pointerId); } catch { /* ignore */ }
   let dragged = false;
   const move = (e) => {
+    if (e.pointerId !== startEv.pointerId) return; // another finger
     dragged = dragged || Math.hypot(e.clientX - x0, e.clientY - y0) > 3;
     if (dragged) onMove(e.clientX - x0, e.clientY - y0, e);
   };
   const up = (e) => {
+    if (e.pointerId !== startEv.pointerId) return;
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
     window.removeEventListener('pointercancel', up);

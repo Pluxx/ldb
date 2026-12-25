@@ -142,15 +142,30 @@ final class PgSqlTableDdl
         $qc = $this->db->quoteIdentifier($old);
         $alterColumn = 'ALTER TABLE ' . $qt . ' ALTER COLUMN ' . $qc . ' ';
         $out = [];
-
-        $newType = $this->typeSql($def, true);
-        $collation = isset($def['collation']) && $def['collation'] !== '' ? (string) $def['collation'] : null;
-        if (strtolower(preg_replace('/\s+/', ' ', $newType)) !== strtolower((string) $cur['full_type']) || $collation !== $cur['collation']) {
-            $out[] = $alterColumn . 'TYPE ' . $newType . ($collation !== null ? ' COLLATE ' . $this->db->quoteIdentifier($collation) : '')
-                . ' USING ' . $qc . '::' . $newType;
+        if ($this->isSerialType((string) ($def['type'] ?? ''))) {
+            $def['auto_increment'] = true;
         }
 
+        // as reported, for types typeSql() cannot write: geometry(Point,4326)
+        $isSameType = strcasecmp(trim((string) ($def['type'] ?? '')), (string) $cur['type']) === 0 && trim((string) ($def['length'] ?? '')) === (string) $cur['length'];
+        $newType = $isSameType ? (string) $cur['full_type'] : $this->typeSql($def, true);
         $isSerial = $cur['auto_increment'] && !self::isIdentity($cur);
+        $sequence = self::sequenceOf($cur);
+        $collation = isset($def['collation']) && $def['collation'] !== '' ? (string) $def['collation'] : null;
+        if (strtolower(preg_replace('/\s+/', ' ', $newType)) !== strtolower((string) $cur['full_type']) || $collation !== $cur['collation']) {
+            // the default may not be castable to the new type (1 -> boolean): set again below
+            if (in_array($cur['default_kind'], ['value', 'expression'], true) && !$cur['auto_increment']) {
+                $out[] = $alterColumn . 'DROP DEFAULT';
+                $cur = ['default_kind' => 'none', 'default' => null] + $cur;
+            }
+            $out[] = $alterColumn . 'TYPE ' . $newType . ($collation !== null ? ' COLLATE ' . $this->db->quoteIdentifier($collation) : '')
+                . ' USING ' . $qc . '::' . $newType;
+            // PostgreSQL adapts the sequence of an identity column, but not that of a serial
+            if ($isSerial && !empty($def['auto_increment']) && $sequence !== null && in_array(strtolower($newType), ['smallint', 'int2', 'integer', 'int', 'int4', 'bigint', 'int8'], true)) {
+                $out[] = 'ALTER SEQUENCE ' . $sequence . ' AS ' . $newType;
+            }
+        }
+
         if (!empty($def['auto_increment'])) {
             $kind = self::identityKind($def);
             if (!$cur['auto_increment'] || ($isSerial && $kind === 'ALWAYS')) {
@@ -162,8 +177,11 @@ final class PgSqlTableDdl
                 $out[] = $alterColumn . 'SET GENERATED ' . $kind;
             }
         } else {
-            if ($cur['auto_increment']) {
-                $out[] = $alterColumn . ($isSerial ? 'DROP DEFAULT' : 'DROP IDENTITY IF EXISTS');
+            if ($isSerial) {
+                $keepsSequence = stripos((string) ($def['default'] ?? ''), 'nextval(') !== false;
+                $out = array_merge($out, $keepsSequence ? [$alterColumn . 'DROP DEFAULT'] : $this->dropSerial($alterColumn, $cur));
+            } elseif ($cur['auto_increment']) {
+                $out[] = $alterColumn . 'DROP IDENTITY IF EXISTS';
             }
             $nullable = !array_key_exists('nullable', $def) || !empty($def['nullable']);
             if ($nullable !== $cur['nullable']) {
@@ -213,11 +231,14 @@ final class PgSqlTableDdl
     /** The sequence goes too, or pg_get_serial_sequence() would still find it. @return string[] */
     private function dropSerial(string $alterColumn, array $cur): array
     {
-        $out = [$alterColumn . 'DROP DEFAULT'];
-        if (preg_match("/nextval\\('((?:[^']|'')+)'/", (string) $cur['extra'], $m)) {
-            $out[] = 'DROP SEQUENCE ' . str_replace("''", "'", $m[1]);
-        }
-        return $out;
+        $sequence = self::sequenceOf($cur);
+        return array_merge([$alterColumn . 'DROP DEFAULT'], $sequence !== null ? ['DROP SEQUENCE ' . $sequence] : []);
+    }
+
+    /** Quoted name of the sequence in the default of a serial column. */
+    private static function sequenceOf(array $cur): ?string
+    {
+        return preg_match("/nextval\\('((?:[^']|'')+)'/", (string) $cur['extra'], $m) ? str_replace("''", "'", $m[1]) : null;
     }
 
     /** ALWAYS or BY DEFAULT. */

@@ -7,7 +7,7 @@ import { appStore, bus } from './store.js';
 import { setLocale, t } from './i18n/index.js';
 import { toast } from './ui/toast.js';
 import { clearCache } from './data.js';
-import { navigate, href } from './router.js';
+import { navigate, href, confirmLeave } from './router.js';
 
 /**
  * Store an auth.status / auth.login payload.
@@ -85,12 +85,13 @@ export function withoutWrites(items, conn) {
  * @param {string} [conn]
  */
 export async function logout(conn) {
+  if (!(await confirmLeave())) return; // before the connection is gone: the changes may still be applied
   const status = await api('auth.logout', conn ? { conn } : {});
   setAuth(status);
   clearCache();
   const rest = status?.connections || [];
-  if (!status?.authenticated || !rest.length) navigate(href.login());
-  else navigate(href.server(rest[0].id));
+  if (!status?.authenticated || !rest.length) navigate(href.login(), { force: true });
+  else navigate(href.server(rest[0].id), { force: true });
 }
 
 /**
@@ -98,6 +99,7 @@ export async function logout(conn) {
  * @param {string} code
  */
 export async function changeLocale(code) {
+  if (!(await confirmLeave())) return;
   try {
     await setLocale(code);
   } catch {

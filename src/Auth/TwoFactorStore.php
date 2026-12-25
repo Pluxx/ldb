@@ -116,6 +116,16 @@ final class TwoFactorStore
         });
     }
 
+    /** Hand a record over to another identity, which has none. @throws \RuntimeException */
+    public function move(string $from, string $to): void
+    {
+        $record = $this->load($from);
+        if ($record !== null) {
+            $this->save($to, $record);
+            $this->delete($from);
+        }
+    }
+
     public function delete(string $identity): bool
     {
         $done = false;

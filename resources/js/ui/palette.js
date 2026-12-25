@@ -5,6 +5,7 @@
  * @module ui/palette
  */
 import { h, cls, uid, leave } from './dom.js';
+import { toastError } from './toast.js';
 import { icon } from './icons.js';
 import { t } from '../i18n/index.js';
 
@@ -66,7 +67,7 @@ export async function togglePalette(loadItems) {
   let all = [];
   let shown = [];
   let index = 0;
-  let loaded = false;
+  let loading = null; // the page being loaded
   const previous = document.activeElement;
 
   const input = h('input', {
@@ -98,7 +99,7 @@ export async function togglePalette(loadItems) {
   openDialog = { close };
 
   function filter() {
-    if (!loaded) return; // typed before the items arrived: filtered once they do
+    if (loading) return; // typed before the items arrived: filtered once they do
     const q = input.value.trim().toLowerCase();
     const scored = [];
     for (const it of all) {
@@ -142,6 +143,25 @@ export async function togglePalette(loadItems) {
     highlight();
   }
 
+  /** Get the items of a page; not shown when the user has left it by then. */
+  async function load(source) {
+    const page = loading = {};
+    all = shown = [];
+    altHint.hidden = true;
+    input.removeAttribute('aria-activedescendant');
+    list.replaceChildren(h('div', { class: 'late px-3 py-6 text-center text-[13px] text-muted' }, t('common.loading')));
+    let items = [];
+    try { items = await source(); } catch (e) {
+      if (page !== loading || !dialog.open) return;
+      toastError(e);
+      if (stack.length) { pop(); return; }
+    }
+    if (page !== loading || !dialog.open) return;
+    loading = null;
+    all = items;
+    filter();
+  }
+
   function highlight(scroll = true) { // not while hovering: the list must not move under the pointer
     list.querySelectorAll('[role=option]').forEach((el) => {
       const sel = el.id === `${listId}-${index}`;
@@ -153,16 +173,21 @@ export async function togglePalette(loadItems) {
     altHint.hidden = !shown[index]?.alt;
   }
 
-  async function choose(it) {
+  function move(to) {
+    if (!shown.length) return;
+    index = Math.max(0, Math.min(shown.length - 1, to));
+    highlight();
+  }
+
+  function choose(it) {
     if (!it) return;
     if (it.children) {
       stack.push({ items: all, query: input.value, placeholder: input.placeholder });
-      all = await it.children();
       input.value = '';
       input.placeholder = it.label;
       back.hidden = false;
-      filter();
       input.focus();
+      load(it.children);
       return;
     }
     close();
@@ -172,6 +197,7 @@ export async function togglePalette(loadItems) {
   function pop() {
     const prev = stack.pop();
     if (!prev) return;
+    loading = null;
     all = prev.items;
     input.value = prev.query;
     input.placeholder = prev.placeholder;
@@ -183,9 +209,9 @@ export async function togglePalette(loadItems) {
   input.addEventListener('input', filter);
   input.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === 'ArrowDown') { e.preventDefault(); index = Math.min(shown.length - 1, index + 1); highlight(); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); index = Math.max(0, index - 1); highlight(); }
-    else if (e.key === 'Home' && e.ctrlKey) { e.preventDefault(); index = 0; highlight(); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); move(index + 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); move(index - 1); }
+    else if (e.key === 'Home' && e.ctrlKey) { e.preventDefault(); move(0); }
     else if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); const it = shown[index]; if (it?.alt) { close(); it.alt(); } }
     else if (e.key === 'Enter') { e.preventDefault(); choose(shown[index]); }
     else if (e.key === 'Backspace' && !input.value && stack.length) { e.preventDefault(); pop(); }
@@ -194,9 +220,5 @@ export async function togglePalette(loadItems) {
   document.body.appendChild(dialog);
   dialog.showModal();
   input.focus();
-  list.appendChild(h('div', { class: 'late px-3 py-6 text-center text-[13px] text-muted' }, t('common.loading')));
-  all = await Promise.resolve().then(loadItems).catch(() => []);
-  loaded = true;
-  if (!dialog.open) return;
-  filter();
+  await load(loadItems);
 }

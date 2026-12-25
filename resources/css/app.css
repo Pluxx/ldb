@@ -494,7 +494,8 @@
     transition: opacity .22s ease-in-out, scale .22s ease-in-out, translate .22s ease-in-out, overlay .22s allow-discrete, display .22s allow-discrete;
   }
   dialog.modal::backdrop { background: rgb(0 0 0 / 0.55); opacity: 0; transition: opacity .22s ease-in-out, overlay .22s allow-discrete, display .22s allow-discrete; }
-  dialog.modal[open] { display: flex; flex-direction: column; opacity: 1; scale: 1; transition: opacity var(--o-fade), scale var(--o-move) var(--o-spring-soft), translate var(--o-move) var(--o-ease); }
+  /* none, not 1 or 0: else menus and toasts inside were placed in the dialog instead of the window */
+  dialog.modal[open] { display: flex; flex-direction: column; opacity: 1; scale: none; transition: opacity var(--o-fade), scale var(--o-move) var(--o-spring-soft), translate var(--o-move) var(--o-ease); }
   dialog.modal[open]::backdrop { opacity: 1; transition: opacity var(--o-fade); }
   dialog.modal:not([open]), dialog.modal:not([open])::backdrop { pointer-events: none; }
   @starting-style {
@@ -505,10 +506,10 @@
   @media (max-width: 639.98px) {
     dialog.modal.modal-sheet {
       width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0;
-      padding-block-end: env(safe-area-inset-bottom); scale: 1; translate: 0 24px;
+      padding-block-end: env(safe-area-inset-bottom); scale: none; translate: 0 24px;
     }
-    dialog.modal.modal-sheet[open] { translate: 0 0; }
-    @starting-style { dialog.modal.modal-sheet[open] { scale: 1; translate: 0 24px; } }
+    dialog.modal.modal-sheet[open] { translate: none; }
+    @starting-style { dialog.modal.modal-sheet[open] { scale: none; translate: 0 24px; } }
   }
 
   /* Syntax highlighting tokens (sql/highlight.js, JSON viewer) */

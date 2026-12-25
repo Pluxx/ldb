@@ -227,6 +227,15 @@ final class DirectLoginTest extends TestCase
         $free = $this->config(['allow_arbitrary_server' => true]);
         [$input] = DirectLogin::loginInput(['driver' => 'mysql', 'host' => '10.0.0.1', 'port' => '3307', 'user' => 'u'], $free);
         $this->assertSame('10.0.0.1:3307', (new DriverFactory($free))->resolveLogin($input, null)['server']);
+        foreach (['99999', 'abc', '0', 3306.5, []] as $port) {
+            try {
+                (new DriverFactory($free))->resolveLogin(['port' => $port] + $input, null);
+                $this->fail('port accepted: ' . json_encode($port));
+            } catch (\Ldb\Http\ApiException $e) {
+                $this->assertStringContainsString('port', $e->getMessage());
+            }
+        }
+        $this->assertSame('10.0.0.1:3306', (new DriverFactory($free))->resolveLogin(['port' => ''] + $input, null)['server']);
 
         // Read-only can be added, never removed (preset and global read_only).
         $config = $this->config();

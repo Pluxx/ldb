@@ -89,22 +89,42 @@ export function inList(values, dialect, o = {}) {
 }
 
 /**
- * Multi-row INSERT (one statement; SQL Server: one per 1000 rows).
+ * Multi-row INSERT (SQL Server: one per 1000 rows). Left out: columns only the server fills, and those a staged
+ * row leaves to the DEFAULT (undefined), so rows with other columns get a statement of their own.
+ * SQL Server and PostgreSQL have to be told that the values of an identity column are meant.
  * @param {object} o
  * @param {string} o.table
- * @param {{name: string, numeric?: boolean}[]} o.columns
+ * @param {{name: string, numeric?: boolean, generated?: boolean, readOnly?: boolean}[]} o.columns
+ *   generated: also auto-increment; readOnly: cannot be written at all
  * @param {any[][]} o.rows
  * @param {string} o.dialect
  * @returns {string}
  */
 export function insertSql({ table, columns, rows, dialect }) {
-  const head = `INSERT INTO ${quoteIdent(table || 'table', dialect)} (${columns.map((c) => quoteIdent(c.name, dialect)).join(', ')}) VALUES\n`;
+  const groups = new Map();
+  for (const row of rows) {
+    const used = columns.filter((c, i) => row[i] !== undefined && !c.readOnly);
+    const key = used.map((c) => c.name).join('\0');
+    if (!groups.has(key)) groups.set(key, { used, rows: [] });
+    groups.get(key).rows.push(used.map((c) => row[columns.indexOf(c)]));
+  }
+  return [...groups.values()].map((g) => insertRows({ table, columns: g.used, rows: g.rows, dialect })).join('\n');
+}
+
+/** INSERT of rows that have a value for every column; without columns only defaults. */
+function insertRows({ table, columns, rows, dialect }) {
+  const into = quoteIdent(table || 'table', dialect);
+  if (!columns.length) return rows.map(() => `INSERT INTO ${into} ${dialect === 'mysql' ? '() VALUES ()' : 'DEFAULT VALUES'};`).join('\n');
+  const hasIdentity = columns.some((c) => c.generated);
+  const overriding = hasIdentity && dialect === 'pgsql' ? 'OVERRIDING SYSTEM VALUE ' : '';
+  const head = `INSERT INTO ${into} (${columns.map((c) => quoteIdent(c.name, dialect)).join(', ')}) ${overriding}VALUES\n`;
   const tuple = (r) => `  (${columns.map((c, i) => sqlLiteral(r[i], dialect, { numeric: !!c.numeric })).join(', ')})`;
-  const size = dialect === 'sqlsrv' ? SQLSRV_MAX_ROWS : Math.max(1, rows.length);
+  const size = dialect === 'sqlsrv' ? SQLSRV_MAX_ROWS : rows.length;
   const parts = [];
-  for (let i = 0; i < rows.length || (i === 0 && !rows.length); i += size) {
+  for (let i = 0; i < rows.length; i += size) {
     parts.push(`${head}${rows.slice(i, i + size).map(tuple).join(',\n')};`);
   }
+  if (hasIdentity && dialect === 'sqlsrv') return `SET IDENTITY_INSERT ${into} ON;\n${parts.join('\n')}\nSET IDENTITY_INSERT ${into} OFF;`;
   return parts.join('\n');
 }
 

@@ -236,7 +236,7 @@ function execOne(db, stmt, limit) {
     }
     rows = rows.slice(0, lim).map((r) => idx.map((i) => r[i]));
     const pk = cols.filter((c) => c.primary).map((c) => c.name);
-    const editable = pk.length && pk.every((p) => idx.some((i) => cols[i].name === p)) ? { table: sel[2], primary_key: pk } : null;
+    const editable = pk.length && pk.every((p) => idx.some((i) => cols[i].name === p)) ? { table: sel[2], primary_key: pk, database: db, schema: null } : null;
     return { ...base, is_result_set: true, columns: idx.map((i) => ({ name: cols[i].name, type: cols[i].full_type, table: sel[2] })), rows, truncated: tb.rows.length > lim, editable, time_ms: performance.now() - t0 + 2.3 };
   }
   if (/^\s*(select|show|describe|explain)\b/i.test(stmt)) {
@@ -463,10 +463,20 @@ const handlers = {
     const src = DB[p.db]?.tables[p.table];
     const dst = DB[p.target_db || p.db];
     if (!src || !dst) return fail(404, 'not_found', 'Unknown table or database');
+    if (p.preview) return ok({ skipped: [], executed: false });
     if (dst.tables[p.new_name]) return fail(400, 'db_error', `Table '${p.new_name}' already exists`);
     const copy = JSON.parse(JSON.stringify(src));
     if (p.with_data === false) copy.rows = [];
     dst.tables[p.new_name] = copy;
+    return ok({ skipped: [], executed: true });
+  },
+  'table.move': (p) => {
+    const src = DB[p.db]?.tables;
+    const dst = DB[p.target_db]?.tables;
+    if (!src?.[p.table] || !dst) return fail(404, 'not_found', 'Unknown table or database');
+    if (dst[p.table]) return fail(400, 'db_error', `Table '${p.table}' already exists`);
+    dst[p.table] = src[p.table];
+    delete src[p.table];
     return ok(true);
   },
 };
@@ -563,6 +573,7 @@ const handlers = {
     { id: 'markdown', label: 'Markdown', extension: 'md', options: [opt('data', 'bool', 'Include data', true)] },
   ];
   handlers['export.formats'] = () => ok({ formats: FORMATS, compression: ['none', 'gzip', 'zip'] });
+  handlers['export.check'] = () => ok({ ok: true });
   handlers['export.download'] = (p) => {
     const o = typeof p.options === 'string' ? JSON.parse(p.options) : (p.options || {});
     const d = getDb(p.db) || { tables: {} };
@@ -588,7 +599,7 @@ const handlers = {
     const skipped = Number(o.skip_statements) || 0;
     const fails = skipped === 0;
     return ok({
-      statements: fails ? 12 : 30, skipped, position: skipped + (fails ? 12 : 30), aborted: fails && !!o.stop_on_error,
+      statements: fails ? 11 : 30, skipped, position: skipped + (fails ? 12 : 30), aborted: fails && !!o.stop_on_error,
       errors: fails ? [{ statement: "INSERT INTO `orders` (`id`, `customer_id`) VALUES (1, 9999);", message: 'SQLSTATE[23000]: Integrity constraint violation: 1452 Cannot add or update a child row: a foreign key constraint fails' }] : [],
       time_ms: 312.5, time: 0.313,
     });

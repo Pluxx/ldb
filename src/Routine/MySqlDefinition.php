@@ -81,6 +81,13 @@ final class MySqlDefinition
         return $this->rest($body);
     }
 
+    /** The statement with FOLLOWS / PRECEDES …, which the server leaves out. */
+    public function withTriggerOrder(string $order): string
+    {
+        $row = $this->find(['FOR', 'EACH', 'ROW']);
+        return $row === null ? $this->ddl : substr_replace($this->ddl, ' ' . $order, $this->tokens[$row + 2][2], 0);
+    }
+
     public function eventBody(): ?string
     {
         $do = $this->find(['DO']);

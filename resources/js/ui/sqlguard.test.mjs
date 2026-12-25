@@ -78,7 +78,8 @@ test('CTE + UPDATE/DELETE', () => {
   assert.deepEqual(kinds('WITH x AS (SELECT 1 WHERE true) UPDATE t SET a = 1', 'pgsql'), ['update-no-where']);
   assert.deepEqual(kinds('WITH x AS (SELECT 1) UPDATE t SET a = 1 WHERE id IN (SELECT * FROM x)', 'pgsql'), []);
   assert.deepEqual(kinds('WITH RECURSIVE x AS (SELECT 1) DELETE FROM t', 'pgsql'), ['delete-no-where']);
-  assert.deepEqual(kinds('WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x', 'pgsql'), []);
+  assert.deepEqual(kinds('WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x WHERE a = 1', 'pgsql'), ['delete-no-where']);
+  assert.deepEqual(kinds('WITH x AS (DELETE FROM t WHERE a = 1 RETURNING *) DELETE FROM u WHERE b = 2', 'pgsql'), []);
 });
 
 test('case-insensitive and whitespace tolerant', () => {
@@ -114,4 +115,33 @@ test('dialect-aware splitting: DELIMITER (mysql), $$ (pgsql), GO (sqlsrv)', () =
   assert.deepEqual(kinds('DELIMITER $$\nCREATE PROCEDURE p() BEGIN DELETE FROM t; END$$\nDELIMITER ;\nDROP TABLE x', 'mysql'), ['drop']);
   assert.deepEqual(kinds('CREATE FUNCTION f() RETURNS void AS $$ BEGIN DELETE FROM t; END; $$ LANGUAGE plpgsql; DROP TABLE x', 'pgsql'), ['drop']);
   assert.deepEqual(kinds('SELECT 1\nGO\nDELETE FROM t\nGO', 'sqlsrv'), ['delete-no-where']);
+});
+
+test('SQL Server: statements in a GO batch and without ";" in between', () => {
+  const found = analyzeRisk('SET NOCOUNT ON; DELETE FROM users;\nGO\nSELECT 1 DROP TABLE IF EXISTS t\nGO', 'sqlsrv');
+  assert.deepEqual(found.map((r) => [r.kind, r.target, r.statement]), [['delete-no-where', 'users', 'DELETE FROM users'], ['drop', 't', 'DROP TABLE IF EXISTS t']]);
+  const sqlsrv = (sql) => kinds(sql, 'sqlsrv');
+  assert.deepEqual(sqlsrv('DELETE FROM a SELECT * FROM b WHERE x = 1'), ['delete-no-where']);
+  assert.deepEqual(sqlsrv('IF EXISTS (SELECT 1) TRUNCATE TABLE t ELSE ALTER TABLE t DROP COLUMN a'), ['truncate', 'alter-drop']);
+  assert.deepEqual(sqlsrv('UPDATE t SET a = CASE WHEN b = 1 THEN 2 ELSE 3 END WHERE c = 1 UPDATE STATISTICS t'), []);
+  assert.deepEqual(sqlsrv('MERGE t USING u ON t.a = u.a WHEN MATCHED THEN UPDATE SET b = 1 WHEN NOT MATCHED BY SOURCE THEN DELETE;'), []);
+  assert.deepEqual(sqlsrv('GRANT SELECT, DELETE, UPDATE ON t TO u ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES u (a) ON DELETE CASCADE ON UPDATE CASCADE'), []);
+  assert.deepEqual(analyzeRisk('ALTER TABLE t DROP COLUMN c DROP DATABASE prod', 'sqlsrv').map((r) => [r.kind, r.target, r.database]), [['alter-drop', 't', undefined], ['drop', 'prod', true]]);
+  assert.deepEqual(sqlsrv('ALTER TABLE t DROP CONSTRAINT a, COLUMN b'), ['alter-drop']);
+  assert.deepEqual(sqlsrv('CREATE OR ALTER TRIGGER r ON t AFTER UPDATE, DELETE AS BEGIN DELETE FROM u END\nGO'), []);
+});
+
+test('EXPLAIN ANALYZE runs the statement', () => {
+  assert.deepEqual(kinds('EXPLAIN (ANALYZE, BUFFERS) DELETE FROM t', 'pgsql'), ['delete-no-where']);
+  assert.deepEqual(kinds('EXPLAIN ANALYZE WITH x AS (SELECT 1) UPDATE t SET a = 1', 'pgsql'), ['update-no-where']);
+  assert.deepEqual(kinds('ANALYZE FORMAT=JSON DELETE FROM t', 'mysql'), ['delete-no-where']);
+  assert.deepEqual(kinds('EXPLAIN DELETE FROM t', 'pgsql'), []);
+  assert.deepEqual(kinds('EXPLAIN ANALYZE SELECT * FROM t FOR UPDATE', 'pgsql'), []);
+  assert.deepEqual(kinds('ANALYZE TABLE t UPDATE HISTOGRAM ON a'), []);
+});
+
+test('comments as the server reads them', () => {
+  assert.deepEqual(kinds('/* a /* b */ -- */ DROP TABLE t', 'pgsql'), ['drop']);
+  assert.deepEqual(kinds('/*!50000 DROP TABLE t */; /*M! DELETE FROM u */; /*! UPDATE t SET a = 1 */ WHERE b = 1'), ['drop', 'delete-no-where']);
+  assert.deepEqual(kinds('SELECT 5--3; DROP TABLE t'), ['drop']);
 });

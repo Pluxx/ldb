@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ldb\Tests\Unit\Export;
 
 use Ldb\Export\ExporterFactory;
+use Ldb\Export\SqlExporter;
 use Ldb\Tests\Unit\Support\FakeSqliteDriver;
 use PHPUnit\Framework\TestCase;
 
@@ -199,5 +200,16 @@ final class ExportersTest extends TestCase
     {
         $this->expectException(\InvalidArgumentException::class);
         ExporterFactory::create('nope', $this->db, []);
+    }
+
+    public function testSqlModeOfAStoredObjectIsPortableAndCannotCarrySql(): void
+    {
+        $this->assertSame("SET SQL_MODE = 'ANSI_QUOTES,STRICT_ALL_TABLES';\n", SqlExporter::setMySqlMode('ANSI_QUOTES,STRICT_ALL_TABLES'));
+        $this->assertSame(
+            "SET SQL_MODE = CONCAT('STRICT_ALL_TABLES' /*M!100000 , ',NO_AUTO_CREATE_USER' */);\n",
+            SqlExporter::setMySqlMode('STRICT_ALL_TABLES,NO_AUTO_CREATE_USER'),
+        );
+        $this->expectException(\UnexpectedValueException::class);
+        SqlExporter::setMySqlMode("'; DROP TABLE t; --");
     }
 }

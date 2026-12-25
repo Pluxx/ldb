@@ -391,10 +391,13 @@ final class RoutineEditorPgSqlTest extends TestCase
         $this->assertSame(1, (int) $pdo->query("SELECT count(*) FROM items WHERE label = 'CHANGED'")->fetchColumn());
 
         // AFTER trigger with a literal argument
-        $note = ['name' => 'trg_items_ai', 'table' => 'items', 'timing' => 'AFTER', 'events' => ['INSERT'], 'level' => 'ROW', 'function' => 'trg_note', 'arguments' => ["x'y"]];
+        $note = ['name' => 'trg_items_ai', 'table' => 'items', 'timing' => 'AFTER', 'events' => ['INSERT'], 'level' => 'ROW', 'function' => 'trg_note', 'arguments' => ["x'y", 'a\\b, \\'],
+            'when' => "NEW.label <> 'C:\\'"];
         $this->save($e, $e->buildTriggerSave($note, null));
         $info2 = $e->triggerInfo('trg_items_ai');
-        $this->assertSame(["x'y"], $info2['arguments']);
+        $this->assertSame($note['arguments'], $info2['arguments']);
+        $this->save($e, $e->buildTriggerSave($info2, $info2));
+        $this->assertSame($info2, $e->triggerInfo('trg_items_ai'), 'backslashes are as they were');
         $pdo->exec("INSERT INTO items (label) VALUES ('n')");
         $this->assertSame("x'y", $pdo->query("SELECT current_setting('ldb.note')")->fetchColumn());
 
@@ -407,6 +410,71 @@ final class RoutineEditorPgSqlTest extends TestCase
 
         $this->save($e, $e->buildRoutineDrop('trg_upper', 'FUNCTION', ''));
         $this->save($e, $e->buildRoutineDrop('trg_note', 'FUNCTION', ''));
+    }
+
+    /** What the form does not show survives a save, in place (rename) and by re-creating (other table). */
+    public function testTriggerKeepsHiddenProperties(): void
+    {
+        $e = $this->editor();
+        $pdo = self::$d->pdo();
+        $pdo->exec('CREATE TABLE other_items (id int, label text)');
+        $pdo->exec("CREATE FUNCTION trg_rows() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM count(*) FROM new_rows; RETURN NULL; END'");
+        $pdo->exec('CREATE TRIGGER trg_t AFTER INSERT ON items REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION trg_rows()');
+        $pdo->exec("COMMENT ON TRIGGER trg_t ON items IS 'note'");
+        $hidden = static fn(array $info): array => array_intersect_key($info, ['old_table' => 1, 'new_table' => 1, 'enabled_mode' => 1, 'comment' => 1]);
+        foreach (['D' => 'DISABLE', 'A' => 'ENABLE ALWAYS', 'R' => 'ENABLE REPLICA'] as $mode => $action) {
+            $pdo->exec("ALTER TABLE items $action TRIGGER trg_t");
+            $info = $e->triggerInfo('trg_t', 'items');
+            $expected = ['enabled_mode' => $mode, 'old_table' => null, 'new_table' => 'new_rows', 'comment' => 'note'];
+            $this->assertSame($expected, $hidden($info));
+
+            $this->save($e, $e->buildTriggerSave(['name' => 'trg_t2'] + $info, $info));
+            $renamed = $e->triggerInfo('trg_t2', 'items');
+            $this->assertSame($expected, $hidden($renamed));
+
+            $this->save($e, $e->buildTriggerSave(['table' => 'other_items'] + $renamed, $renamed));
+            $moved = $e->triggerInfo('trg_t2', 'other_items');
+            $this->assertSame($expected, $hidden($moved));
+            $this->save($e, $e->buildTriggerSave(['name' => 'trg_t', 'table' => 'items'] + $moved, $moved));
+        }
+        $pdo->exec('DROP TABLE other_items');
+
+        $info = $e->triggerInfo('trg_t', 'items');
+        $this->save($e, $e->buildTriggerSave(['comment' => 'changed'] + $info, $info));
+        $info = $e->triggerInfo('trg_t', 'items');
+        $this->assertSame('changed', $info['comment']);
+        // not allowed by the server, and not in the form
+        foreach ([['events' => ['DELETE']], ['timing' => 'BEFORE'], ['events' => ['INSERT', 'UPDATE']], ['events' => ['UPDATE'], 'columns' => ['label']]] as $change) {
+            $plan = $e->buildTriggerSave($change + $info, $info);
+            $this->assertSame([RoutineEditor::WARN_TRANSITION_TABLES], $plan['warnings']);
+            $this->save($e, $plan);
+            $this->assertNull($e->triggerInfo('trg_t', 'items')['new_table']);
+        }
+        $pdo->exec('DROP FUNCTION trg_rows() CASCADE');
+    }
+
+    public function testConfigurationValuesAndVariadicDefault(): void
+    {
+        $e = $this->editor();
+        $config = ['search_path=public, "S x"', 'work_mem=4MB', 'lock_timeout=1s', 'application_name=MyApp'];
+        $this->save($e, $e->buildRoutineSave($this->fn('conf', 'integer', 'SELECT cardinality(rest) + a', 'integer', [
+            'parameters' => [
+                ['mode' => 'IN', 'name' => 'a', 'type' => 'integer', 'default' => '1'],
+                ['mode' => 'VARIADIC', 'name' => 'rest', 'type' => 'integer[]', 'default' => "'{7,8}'"],
+            ],
+            'config' => $config,
+        ]), null));
+        $info = $e->routineInfo('conf');
+        $this->assertSame($config, $info['config']);
+        $this->save($e, $e->buildRoutineSave($info, $info));
+        $this->assertSame($config, $e->routineInfo('conf')['config']);
+
+        $default = ['value' => null, 'null' => false, 'default' => true];
+        $given = ['value' => '{1,2,3}', 'null' => false, 'default' => false];
+        $this->assertSame('6', (string) $e->execute($info, [['value' => '3', 'null' => false, 'default' => false], $given], 10, false)['results'][0]['rows'][0][0]);
+        $this->assertSame('4', (string) $e->execute($info, [$default, $given], 10, false)['results'][0]['rows'][0][0]);
+        $this->assertSame('3', (string) $e->execute($info, [$default, $default], 10, false)['results'][0]['rows'][0][0]);
+        self::$d->pdo()->exec('DROP FUNCTION conf');
     }
 
     public function testEventsAreUnsupported(): void

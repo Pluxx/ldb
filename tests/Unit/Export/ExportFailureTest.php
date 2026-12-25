@@ -158,4 +158,22 @@ final class ExportFailureTest extends TestCase
         rewind($out);
         return (string) stream_get_contents($out);
     }
+
+    /** An empty archive would be sent as a complete download in place of the error. */
+    public function testGzipSendsNothingWhenTheFirstQueryFails(): void
+    {
+        $exportGzip = new \ReflectionMethod(ExportController::class, 'exportGzip');
+        $exportGzip->setAccessible(true);
+        $out = fopen('php://output', 'wb');
+        ob_start();
+        try {
+            $exportGzip->invoke(null, ExporterFactory::create('csv', $this->db, []), ['missing_table'], $out);
+            $this->fail('no error');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('missing_table', $e->getMessage());
+        } finally {
+            $sent = ob_get_clean();
+        }
+        $this->assertSame('', $sent);
+    }
 }

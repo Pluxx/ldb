@@ -60,11 +60,12 @@ export function createTableList({ conn, db, schema, caps, readOnly: ro }, reload
     bulkBar.hidden = n === 0;
     if (!n) return;
     const names = [...selected];
-    setChildren(bulkBar, // skips the null entries (read-only, no maintenance)
+    const tables = names.filter((name) => items.some((x) => x.name === name && x.type !== 'view')); // emptying a view could delete the rows of its table
+    setChildren(bulkBar, // skips the null entries (read-only, no maintenance, only views)
       h('span', { class: 'me-auto font-medium' }, plural('db.bulk.selected', n)),
       h('button', { type: 'button', class: 'btn btn-sm', onClick: () => navigate(href.export(conn, { db, schema, tables: names.join(',') })) }, icon('download'), t('db.bulk.export')),
-      caps.maintenance !== false && !ro ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => maintenance(names, 'optimize') }, icon('sparkles'), t('db.bulk.optimize')) : null,
-      ro ? null : h('button', { type: 'button', class: 'btn btn-sm', onClick: () => bulk('table.empty', names) }, icon('eraser'), t('db.bulk.empty')),
+      caps.maintenance !== false && !ro && tables.length ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => maintenance(tables, 'optimize') }, icon('sparkles'), t('db.bulk.optimize')) : null,
+      ro || !tables.length ? null : h('button', { type: 'button', class: 'btn btn-sm', onClick: () => bulk('table.empty', tables) }, icon('eraser'), t('db.bulk.empty')),
       ro ? null : h('button', { type: 'button', class: 'btn btn-danger btn-sm', onClick: () => bulk('table.drop', names) }, icon('trash'), t('common.drop')),
       h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('db.bulk.clear'), onClick: () => { selected.clear(); draw(); } }, icon('x')));
   }

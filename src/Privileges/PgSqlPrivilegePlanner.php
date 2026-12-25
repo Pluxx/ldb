@@ -31,6 +31,11 @@ final class PgSqlPrivilegePlanner extends AbstractPrivilegePlanner
         $this->version = $version;
     }
 
+    public function atLeast(int $version): bool
+    {
+        return $this->version >= $version;
+    }
+
     private function table(): array
     {
         $t = self::TABLE;
@@ -81,8 +86,8 @@ final class PgSqlPrivilegePlanner extends AbstractPrivilegePlanner
         $this->planMemberships($plan, $user, $this->section($changes, 'roles'));
         $this->planDatabases($plan, $this->entries($changes, 'databases'));
         $this->planSchemas($plan, $this->entries($changes, 'schemas'));
-        $this->planTables($plan, $this->entries($changes, 'tables'));
-        $this->planColumns($plan, $this->entries($changes, 'columns'));
+        $revoked = $this->planTables($plan, $this->entries($changes, 'tables'));
+        $this->planColumns($plan, $this->entries($changes, 'columns'), $revoked);
         $this->planRename($plan, $user, $this->section($changes, 'rename'));
         return $plan->toArray();
     }
@@ -175,7 +180,6 @@ final class PgSqlPrivilegePlanner extends AbstractPrivilegePlanner
         $available = $plan->current['roles']['available'] ?? null;
         $granted = $plan->current['roles']['granted'] ?? null;
         $add = [];
-        $remove = [];
         foreach ((array) ($roles['add'] ?? []) as $r) {
             $ref = $this->roleRef($r, false);
             if ($ref['name'] === $user) {
@@ -185,21 +189,47 @@ final class PgSqlPrivilegePlanner extends AbstractPrivilegePlanner
                 throw ApiException::badRequest('Unknown role: ' . $ref['name']);
             }
             if ($granted === null || !self::hasRole($granted, $ref)) {
-                $add[] = $this->ident($ref['name'], 'role name');
+                $add[self::membershipOptions($r)][] = $this->ident($ref['name'], 'role name');
             }
         }
         foreach ((array) ($roles['remove'] ?? []) as $r) {
             $ref = $this->roleRef($r, false);
             if ($granted === null || self::hasRole($granted, $ref)) {
-                $remove[] = $this->ident($ref['name'], 'role name');
+                $this->revokeMembership($plan, $ref['name'], self::findState($granted, ['name' => $ref['name']]));
             }
         }
-        if ($remove) {
-            $plan->add('REVOKE ' . implode(', ', array_unique($remove)) . ' FROM ' . $plan->grantee);
+        foreach ($add as $options => $names) {
+            $plan->add('GRANT ' . implode(', ', array_unique($names)) . ' TO ' . $plan->grantee . $options);
         }
-        if ($add) {
-            $plan->add('GRANT ' . implode(', ', array_unique($add)) . ' TO ' . $plan->grantee);
+    }
+
+    /** One REVOKE per grantor (PostgreSQL 16+ keeps one membership for each of them). */
+    private function revokeMembership(PrivilegePlan $plan, string $role, array $state): void
+    {
+        $cascade = !empty($state['passed_on']);
+        if ($cascade) {
+            $plan->warn('cascade', ['privs' => [$role], 'object' => $plan->current['account']['user'], 'accounts' => $state['passed_on']]);
         }
+        foreach ($state['grantors'] ?? [null] as $grantor) {
+            $plan->add('REVOKE ' . $this->ident($role, 'role name') . ' FROM ' . $plan->grantee
+                . ($grantor === null ? '' : ' GRANTED BY ' . $this->ident($grantor, 'role name'))
+                . ($cascade ? ' CASCADE' : ''));
+        }
+    }
+
+    /**
+     * Options of a copied membership that the source may use only in part (PostgreSQL 16+).
+     * @param mixed $role
+     */
+    private static function membershipOptions($role): string
+    {
+        $off = [];
+        foreach (['inherit', 'set'] as $option) {
+            if (is_array($role) && ($role[$option] ?? true) === false) {
+                $off[] = strtoupper($option) . ' FALSE';
+            }
+        }
+        return $off ? ' WITH ' . implode(', ', $off) : '';
     }
 
     /** Database privileges live in the cluster-wide catalog: the statements run anywhere. */
@@ -209,11 +239,12 @@ final class PgSqlPrivilegePlanner extends AbstractPrivilegePlanner
         foreach ($entries as $e) {
             $db = $this->nameField($e, 'db', 63);
             $ar = $this->addRemove($e, $whitelist, 'database ' . $db, self::ALIASES);
+            $row = self::findState($plan->current['databases'] ?? null, ['db' => $db]);
             $ar = self::effective($ar, self::findPrivs($plan->current['databases'] ?? null, ['db' => $db]));
             if (in_array('CONNECT', $ar['remove'], true)) {
                 $plan->lockoutRisk('revoke_connect');
             }
-            $this->grantRevoke($plan, 'DATABASE ' . $this->ident($db, 'database name'), $ar, null);
+            $this->grantRevoke($plan, 'DATABASE ' . $this->ident($db, 'database name'), $ar, null, $row, $db);
         }
     }
 
@@ -224,43 +255,76 @@ final class PgSqlPrivilegePlanner extends AbstractPrivilegePlanner
             $db = $this->nameField($e, 'db', 63);
             $schema = $this->nameField($e, 'schema', 63);
             $ar = $this->addRemove($e, $whitelist, 'schema ' . $schema, self::ALIASES);
-            $ar = self::effective($ar, self::findPrivs($plan->current['schemas'] ?? null, ['db' => $db, 'schema' => $schema]));
+            $match = ['db' => $db, 'schema' => $schema];
+            $row = self::findState($plan->current['schemas'] ?? null, $match);
+            $ar = self::effective($ar, self::findPrivs($plan->current['schemas'] ?? null, $match));
             if (in_array('USAGE', $ar['remove'], true)) {
                 $plan->lockoutRisk('revoke_usage');
             }
-            $this->grantRevoke($plan, 'SCHEMA ' . $this->ident($schema, 'schema name'), $ar, $db);
+            $this->grantRevoke($plan, 'SCHEMA ' . $this->ident($schema, 'schema name'), $ar, $db, $row, $schema);
         }
     }
 
-    /** Tables, views and sequences. */
-    private function planTables(PrivilegePlan $plan, array $entries): void
+    /** Tables, views and sequences. @return array<string,string[]> table (objectKey) => revoked privileges */
+    private function planTables(PrivilegePlan $plan, array $entries): array
     {
+        $revoked = [];
         foreach ($entries as $e) {
             $db = $this->nameField($e, 'db', 63);
             [$schema, $table, $q] = $this->rel($e);
             $kind = ($e['kind'] ?? 'table') === 'sequence' ? 'sequence' : 'table';
             $ar = $this->addRemove($e, $this->whitelist($kind), $kind . ' ' . $table, self::ALIASES);
-            $ar = self::effective($ar, self::findPrivs($plan->current['tables'] ?? null, ['db' => $db, 'schema' => $schema, 'table' => $table]));
-            $this->grantRevoke($plan, strtoupper($kind) . ' ' . $q, $ar, $db);
+            $match = ['db' => $db, 'schema' => $schema, 'table' => $table];
+            $row = self::findState($plan->current['tables'] ?? null, $match);
+            $ar = self::effective($ar, self::findPrivs($plan->current['tables'] ?? null, $match));
+            $this->grantRevoke($plan, strtoupper($kind) . ' ' . $q, $ar, $db, $row, $schema . '.' . $table);
+            $revoked[self::objectKey($match, array_keys($match))] = $ar['remove'];
         }
+        return $revoked;
     }
 
-    private function planColumns(PrivilegePlan $plan, array $entries): void
+    /** @param array<string,string[]> $revoked of planTables */
+    private function planColumns(PrivilegePlan $plan, array $entries, array $revoked): void
     {
+        $fields = ['db', 'schema', 'table'];
         $byTable = [];
+        $changed = [];
         foreach ($entries as $e) {
             $db = $this->nameField($e, 'db', 63);
             [$schema, $table, $q] = $this->rel($e);
             $col = $this->nameField($e, 'column', 63);
             $this->ident($col, 'column name');
             $ar = $this->addRemove($e, self::COLUMN, 'column ' . $col, self::ALIASES);
-            $ar = self::effective($ar, self::findPrivs($plan->current['columns'] ?? null, ['db' => $db, 'schema' => $schema, 'table' => $table, 'column' => $col]));
-            $key = $db . "\0" . $q;
+            $match = ['db' => $db, 'schema' => $schema, 'table' => $table, 'column' => $col];
+            $row = self::findState($plan->current['columns'] ?? null, $match);
+            $ar = self::effective($ar, self::findPrivs($plan->current['columns'] ?? null, $match));
+            $key = self::objectKey($match, $fields);
             $byTable[$key]['db'] = $db;
             $byTable[$key]['on'] = 'TABLE ' . $q;
-            foreach (['add', 'remove'] as $op) {
-                foreach ($ar[$op] as $p) {
-                    $byTable[$key][$op][$p][] = $col;
+            foreach (array_merge($ar['add'], $ar['remove']) as $p) {
+                $changed[$key . "\0" . $col . "\0" . $p] = true;
+            }
+            foreach ($ar['add'] as $p) {
+                $byTable[$key]['add'][$p][] = $col;
+            }
+            $cascade = self::warnPassedOn($plan, $ar['remove'], $row, $schema . '.' . $table . '.' . $col);
+            if ($cascade || isset($row['grantors'])) {
+                $this->revoke($plan, 'TABLE ' . $q, $ar['remove'], $db, $row, $cascade, ' (' . $this->ident($col) . ')');
+                continue;
+            }
+            foreach ($ar['remove'] as $p) {
+                $byTable[$key]['remove'][$p][] = $col;
+            }
+        }
+        foreach (self::keptColumns($plan->current['columns'] ?? null, $revoked, $changed, $fields) as $kept) {
+            $row = $kept['row'];
+            $key = self::objectKey($row, $fields);
+            $byTable[$key] = ($byTable[$key] ?? []) + ['on' => 'TABLE ' . $this->rel($row)[2], 'db' => $row['db']];
+            foreach ($kept['privileges'] as $p) {
+                if (in_array($p, $row['grantable'] ?? [], true)) {
+                    $plan->add('GRANT ' . $p . ' (' . $this->ident($row['column']) . ') ON ' . $byTable[$key]['on'] . ' TO ' . $plan->grantee . ' WITH GRANT OPTION', $row['db']);
+                } else {
+                    $byTable[$key]['add'][$p][] = $row['column'];
                 }
             }
         }
@@ -277,13 +341,29 @@ final class PgSqlPrivilegePlanner extends AbstractPrivilegePlanner
         }
     }
 
-    private function grantRevoke(PrivilegePlan $plan, string $on, array $ar, ?string $db): void
+    /** @param array $row state row of the object, $label its name in warnings */
+    private function grantRevoke(PrivilegePlan $plan, string $on, array $ar, ?string $db, array $row, string $label): void
     {
-        if ($ar['remove']) {
-            $plan->add('REVOKE ' . implode(', ', $ar['remove']) . ' ON ' . $on . ' FROM ' . $plan->grantee, $db);
-        }
+        $this->revoke($plan, $on, $ar['remove'], $db, $row, self::warnPassedOn($plan, $ar['remove'], $row, $label));
         if ($ar['add']) {
             $plan->add('GRANT ' . implode(', ', $ar['add']) . ' ON ' . $on . ' TO ' . $plan->grantee, $db);
+        }
+    }
+
+    /**
+     * REVOKE works as the owner of the object and silently skips what others granted, so these are revoked
+     * as the role that granted them.
+     * @param string $columns " (col)" for column privileges
+     */
+    private function revoke(PrivilegePlan $plan, string $on, array $privileges, ?string $db, array $row, bool $cascade, string $columns = ''): void
+    {
+        foreach (self::byGrantor($privileges, $row) as $grantor => $names) {
+            $sql = 'REVOKE ' . implode(', ', array_map(static fn($p) => $p . $columns, $names)) . ' ON ' . $on . ' FROM ' . $plan->grantee
+                . ($cascade ? ' CASCADE' : '');
+            if ((string) $grantor !== '') {
+                $sql = 'SET ROLE ' . $this->ident((string) $grantor, 'role name') . '; ' . $sql . '; RESET ROLE';
+            }
+            $plan->add($sql, $db);
         }
     }
 

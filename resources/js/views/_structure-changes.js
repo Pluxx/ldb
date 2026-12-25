@@ -4,9 +4,9 @@
  * @module views/_structure-changes
  */
 import { t } from '../i18n/index.js';
-import { colToDef, toDefinition } from './_table-editor.js';
+import { colToDef, toDefinition } from './_column-definition.js';
+import { followColumns, forgetColumns } from './_staged-keys.js';
 
-const posToSpec = (v) => (v === 'first' ? { first: true } : v && v.startsWith('after:') ? { after: v.slice(6) } : {});
 const sameDef = (a, b, P) => JSON.stringify({ ...toDefinition(a, P), p: a._position || '' }) === JSON.stringify({ ...toDefinition(b, P), p: b._position || '' });
 
 /**
@@ -14,6 +14,13 @@ const sameDef = (a, b, P) => JSON.stringify({ ...toDefinition(a, P), p: a._posit
  * @param {() => object[]} newColumns  editable definitions of the columns to add
  */
 export function createStructureChanges(P, newColumns) {
+  /** The columns once applied; an id stays the same when a column is renamed. */
+  const currentColumns = (columns) => [
+    ...columns.filter((c) => !changes.drop.has(c.name)).map((c) => ({ id: `old:${c.name}`, name: changes.nameOf(c) })),
+    ...newColumns().map((d) => ({ id: `new:${d._key}`, name: String(d.name || '').trim() })),
+  ];
+  /** `_position` holds the name before the change, the server expects the one after it. */
+  const posToSpec = (v) => (v === 'first' ? { first: true } : v ? { after: changes.currentName(v.slice(6)) } : {});
   const changes = {
     /** @type {Map<string, object>} column name → editable definition (`_position` when moved) */
     modify: new Map(),
@@ -25,7 +32,8 @@ export function createStructureChanges(P, newColumns) {
     options: {},
 
     /** Name of an existing column after the change. */
-    nameOf: (col) => changes.modify.get(col.name)?.name || col.name,
+    nameOf: (col) => changes.currentName(col.name),
+    currentName: (name) => changes.modify.get(name)?.name || name,
     /** Stage an edited definition; one equal to the original unstages the column. */
     setColumn(col, def) {
       if (sameDef(def, colToDef(col), P)) changes.modify.delete(col.name);
@@ -37,7 +45,25 @@ export function createStructureChanges(P, newColumns) {
       changes.modify.set(col.name, def);
     },
     /** Column names once applied. */
-    columnNames: (columns) => [...columns.filter((c) => !changes.drop.has(c.name)).map(changes.nameOf), ...newColumns().map((d) => d.name).filter(Boolean)],
+    columnNames: (columns) => currentColumns(columns).map((c) => c.name).filter(Boolean),
+    /**
+     * After columns were renamed or dropped: staged keys take the new names, a position "after" a dropped column
+     * becomes one after its predecessor.
+     * @param {object[]} columns  columns of the TableInfo
+     * @param {string} table
+     * @returns {object[]} staged keys that lost a column and are gone
+     */
+    settle(columns, table) {
+      for (const [own, def] of [...changes.modify, ...newColumns().map((d) => [null, d])]) {
+        if (!def._position?.startsWith('after:')) continue;
+        const chosen = columns.findIndex((c) => c.name === def._position.slice(6));
+        if (chosen < 0 || !changes.drop.has(columns[chosen].name)) continue;
+        const before = columns.slice(0, chosen).reverse().find((c) => c.name !== own && !changes.drop.has(c.name));
+        def._position = before ? `after:${before.name}` : 'first';
+      }
+      const now = currentColumns(columns);
+      return [...followColumns(changes.addIndex, now, table), ...followColumns(changes.addFk, now, table)];
+    },
     hasPrimary: (indexes) => indexes.some((x) => x.primary && !changes.dropIndex.has(x.name)) || changes.addIndex.some((x) => x.primary),
 
     clear() {
@@ -48,6 +74,24 @@ export function createStructureChanges(P, newColumns) {
       changes.addFk = [];
       changes.dropFk.clear();
       changes.options = {};
+    },
+
+    /**
+     * Unstage what a failed apply left applied: its first statements, in the order in which MySQL
+     * runs them (dropped foreign keys, everything else in one ALTER, new foreign keys).
+     * @param {number} applied  number of statements
+     * @returns {boolean} the new columns were added, too
+     */
+    unstage(applied) {
+      const { drop_fk: dropFk, add_fk: addFk, ...rest } = changes.toSpec();
+      const steps = [dropFk && 'dropFk', Object.keys(rest).length && 'rest', addFk && 'addFk'].filter(Boolean).slice(0, applied);
+      if (steps.includes('dropFk')) changes.dropFk.clear();
+      if (!steps.includes('rest')) return false;
+      const pendingFk = changes.addFk;
+      forgetColumns(pendingFk);
+      changes.clear();
+      changes.addFk = pendingFk;
+      return true;
     },
 
     /** One [icon, text] per change, for the pending bar. */

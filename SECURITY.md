@@ -21,7 +21,7 @@ Please report security problems privately, either by e-mail to dev@phongluutran.
 | Hostile data in the database (names, cells, comments, routine bodies, error messages) | The UI builds the DOM only through text nodes and attributes. It does not use `innerHTML`, `eval` or inline handlers, and the CSP blocks inline scripts. Identifiers are always quoted with the driver's `quoteIdentifier()`; values are bound. CSV exports neutralise formula cells (`excel_safe`, default on). |
 | Malicious import file | Uploads must be real `is_uploaded_file()` uploads within `upload_max`, and are stored under a random temp name that is deleted afterwards. Archives (gz/bz2/zip) are decompressed as a stream into the database and never extracted to disk (no zip-slip). Statements run with the user's own DB privileges. |
 | Other websites (CSRF, clickjacking) | Cookies are `HttpOnly; SameSite=Strict` (and `Secure` over HTTPS or with `cookie_secure`). Every POST needs the `X-CSRF-Token` header. The export form uses a `csrf` field instead. POSTs marked by the browser as `Sec-Fetch-Site: cross-site` or `same-site` are rejected. Login only accepts `application/json`, which blocks login-CSRF. Direct login (`signon.php`) accepts form posts only with an `Origin` (or `Referer`) from `direct_login_origins`. `frame-ancestors 'none'` and `X-Frame-Options: DENY` are sent, except on export downloads, which use `'self'`/`SAMEORIGIN` so the UI's hidden frame can read errors. `frame_ancestors` (default empty) replaces this with `frame-ancestors <listed origins>`. Also sent: `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy: same-origin`. |
-| Stolen session file / shared hosting | DB passwords in the session are encrypted with AES-256-GCM. The key lives only in a separate `ldb_k` cookie and is rotated on logout. The session ID is regenerated on login and logout (`use_strict_mode`). There is an idle timeout (`session_idle_timeout`). The rate-limiter directory must be private (0700, owned by the PHP user), or the limiter is disabled and a message is logged. |
+| Stolen session file / shared hosting | DB passwords in the session are encrypted with AES-256-GCM. The key lives only in a separate `ldb_k` cookie and is rotated on logout. A session accepts only the key LDB created for it, so a cookie planted by somebody else is never used to encrypt. The session ID is regenerated on login and logout (`use_strict_mode`). There is an idle timeout (`session_idle_timeout`). The rate-limiter directory must be private (0700, owned by the PHP user), or the limiter is disabled and a message is logged. |
 | Attacker who knows a DB password | Optional two-factor authentication per login (TOTP app + single-use recovery codes, `twofa_required` to enforce it): the password alone no longer opens LDB. Code attempts are limited per IP, per login and per pending login. See *Two-factor authentication*. |
 
 The following is out of scope: anything the logged-in DB account is allowed to do (including running
@@ -44,7 +44,8 @@ rate-limit bucket, and that `X-Forwarded-For` is deliberately ignored, because i
    `'cookie_secure' => true`. HSTS is sent automatically on HTTPS.
 3. **Restrict servers.** Keep `allow_arbitrary_server` off and list `servers`, or set
    `only_presets`. Please note that the host and port of the presets are shown to anonymous visitors on the login page.
-4. **SQLite:** set `sqlite_paths` to directories **outside the web root**, and set
+4. **SQLite:** set `sqlite_paths` to directories **outside the web root** (a login can create new `.sqlite`, `.sqlite3`,
+   `.db` and `.db3` files there), and set
    `sqlite_password_hash` (`php -r 'echo password_hash("…", PASSWORD_DEFAULT);'`). Anyone who
    knows this password can read and write every database in those directories. Setting
    `open_basedir` adds a second barrier (pdo_sqlite then also checks attached files).
@@ -83,7 +84,7 @@ rate-limit bucket, and that `X-Forwarded-For` is deliberately ignored, because i
 | `data_dir` | `null` | Persistent private directory for 2FA records (`<data_dir>/twofa`); required for 2FA |
 | `twofa_required` | `false` | `true` or a list of preset ids: logins must set up 2FA before anything else |
 | `twofa_max_failures` / `twofa_window` | `10` / `900` | Wrong second-factor codes per login (identity) per window |
-| `sso_bypass_2fa` | `false` | SSO links may log in to logins that have 2FA enabled |
+| `sso_bypass_2fa` | `false` | SSO links may log in to logins that have 2FA enabled, and skip the setup `twofa_required` asks for |
 | `direct_login` | `false` | Direct login: panels post plain credentials to `signon.php`, see below |
 | `direct_login_origins` | `[]` | Panel origins allowed to post a direct login (required; empty = off) |
 | `direct_login_allowed_presets` | `[]` | Presets direct login may use (`[]` = all, plus free hosts/SQLite as on the login form) |
@@ -212,7 +213,7 @@ the login under *Account security* (connection menu, `#/c/{conn}/security`) with
   cleared after the second factor) and a per-identity lockout (`twofa_max_failures` per
   `twofa_window`, also used for disabling and regenerating recovery codes).
 - **Policy:** `twofa_required` (`true` or a list of preset ids; a listed preset also covers
-  free host entry to its host:port) forces logins without 2FA into
+  free host entry to its host:port, a SQLite preset all SQLite files) forces logins without 2FA into
   the setup right after the login. The API answers every other action with `403 twofa_enroll_required`
   (only `auth.*` and `twofa.status/enrollStart/enrollConfirm` remain available). Users cannot disable a
   required 2FA. Read-only connections are not exempt, because 2FA concerns the login.
@@ -243,6 +244,8 @@ re-checked on every request). The enforcement happens on the server and has seve
    with side effects (`nextval`, `set_config`, `pg_terminate_backend`, `lo_import`, `dblink`,
    `get_lock`, `sleep`, `load_file`, replication slots, `NEXT VALUE FOR`, …) reject the whole batch (`Sql\ReadOnlyGuard`). Ambiguous
    lexing (backslash escapes, `--` rules, executable comments) is resolved conservatively.
+   Exports of an SQL query (`export.download`, `export.check`) and their `where` option use the same guard and a
+   read-only database session on every connection, not only on read-only ones.
 3. **Database session:** MySQL/MariaDB `SET SESSION TRANSACTION READ ONLY`, PostgreSQL
    `default_transaction_read_only = on`, SQLite `PRAGMA query_only = ON` (and, on PHP >= 8.1,
    the file is opened with `SQLITE_OPEN_READONLY`). This also stops writes hidden in functions or
@@ -260,7 +263,7 @@ queries without locks; `query_timeout` limits those.
 
 - The privileges editor never accepts SQL from the browser: it sends a change description, and the
   server validates privilege names against per-driver whitelists, quotes every identifier and
-  re-generates the statements on apply. Changes that could lock the logged-in account out (revoking
+  re-generates the statements on apply; if they differ from the reviewed ones, nothing runs. Changes that could lock the logged-in account out (revoking
   admin privileges or CONNECT, locking or renaming the account itself) need an explicit confirmation (`confirm_self`).
   This is a safety net against mistakes and not a permission boundary: the database decides what the
   account may grant.

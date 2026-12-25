@@ -3,8 +3,8 @@
  * Esc/backdrop dismissal, focus restoration, and a full-screen sheet layout on phones.
  * @module ui/modal
  */
-import { h, focusables, uid, cls, copyText, leave } from './dom.js';
-import { toast } from './toast.js';
+import { h, focusables, uid, cls, leave } from './dom.js';
+import { copyWithToast, toastError } from './toast.js';
 import { icon } from './icons.js';
 import { t } from '../i18n/index.js';
 import { highlightSql, highlightJson, prettyJson } from '../sql/highlight.js';
@@ -33,6 +33,7 @@ const SIZES = { sm: 'sm:max-w-sm', md: 'sm:max-w-lg', lg: 'sm:max-w-2xl', xl: 's
  * @param {'sm'|'md'|'lg'|'xl'|'full'} [o.size='md']
  * @param {boolean} [o.sheet=true]  full-screen sheet below the sm breakpoint
  * @param {boolean} [o.dismissible=true]  Esc / backdrop / close button allowed
+ * @param {{dirty: () => boolean, confirm: () => Promise<boolean>}} [o.guard]  asked before a dismissal loses input
  * @param {HTMLElement|string} [o.initialFocus]  element or selector to focus first
  * @param {(result: any) => void} [o.onClose]
  * @returns {ModalHandle}
@@ -48,7 +49,7 @@ export function openModal(o) {
 
   const body = h('div', { class: 'min-h-0 flex-1 overflow-auto px-5 py-4' });
   [].concat(o.body || []).forEach((n) => n && body.appendChild(n));
-  const footer = h('div', { class: 'flex flex-wrap items-center justify-end gap-2 border-t border-border bg-surface-2/50 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-3' });
+  const footer = h('div', { 'data-toast-avoid': '', class: 'flex flex-wrap items-center justify-end gap-2 border-t border-border bg-surface-2/50 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-3' });
   (o.actions || []).forEach((n) => footer.appendChild(n));
   if (!o.actions || !o.actions.length) footer.hidden = true;
 
@@ -62,7 +63,7 @@ export function openModal(o) {
     h('div', { class: 'min-w-0 flex-1' },
       h('h2', { id: titleId, class: 'truncate text-[15px] font-semibold leading-6', dir: 'auto' }, o.title),
       o.description ? h('p', { id: descId, class: 'mt-0.5 text-[13px] text-muted', dir: 'auto' }, o.description) : null),
-    dismissible ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon -me-2', 'aria-label': t('common.close'), onClick: () => close() }, icon('x')) : null),
+    dismissible ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon -me-2', 'aria-label': t('common.close'), onClick: () => dismiss() }, icon('x')) : null),
   body, footer);
 
   function close(value) {
@@ -70,8 +71,15 @@ export function openModal(o) {
     if (dialog.open) dialog.close();
   }
 
+  async function dismiss() {
+    if (!o.guard?.dirty() || await o.guard.confirm()) close();
+  }
+
   dialog.addEventListener('cancel', (e) => {
-    if (!dismissible) e.preventDefault();
+    if (e.target !== dialog) return;
+    if (dismissible && !o.guard?.dirty()) return;
+    e.preventDefault();
+    if (dismissible) dismiss();
   });
   dialog.addEventListener('close', () => {
     leave(dialog);
@@ -86,10 +94,15 @@ export function openModal(o) {
     if (e.timeStamp - openedAt < DOUBLE_CLICK_MS) return; // second half of a double click on the button that opened it
     const r = dialog.getBoundingClientRect();
     const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-    if (!inside) close();
+    if (!inside) dismiss();
   });
   // focus trap (the dialog is modal, but keep Tab cycling inside instead of leaving to browser UI)
   dialog.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !e.defaultPrevented && o.guard?.dirty()) { // browsers close at the second Esc without a `cancel` event
+      e.preventDefault();
+      dismiss();
+      return;
+    }
     if (e.key !== 'Tab') return;
     const items = focusables(dialog);
     if (!items.length) return;
@@ -124,6 +137,7 @@ function button(label, className, onClick, extra = {}) {
  * @param {boolean} [o.danger]  red confirm button
  * @param {string} [o.requireText]  user must type this exact text (e.g. a database name)
  * @param {string} [o.sql]  optional SQL preview shown in a code block
+ * @param {AbortSignal} [o.signal]  aborted: the question is void, the answer is no
  * @returns {Promise<boolean>}
  */
 export async function confirmDialog(o) {
@@ -154,6 +168,7 @@ export async function confirmDialog(o) {
     actions: [cancelBtn, confirmBtn],
     initialFocus: o.requireText ? 'input' : (o.danger ? cancelBtn : confirmBtn), // one Enter too many must not destroy data
   });
+  o.signal?.addEventListener('abort', () => m.close(false));
   return (await m.closed) === true;
 }
 
@@ -193,6 +208,40 @@ export async function promptDialog(o) {
  * @property {string} [autocomplete]
  * @property {(v: any, all: object) => string|null} [validate]
  */
+
+/**
+ * Sending of a form dialog: one request at a time, whose error is shown in the dialog. Closing the
+ * dialog does not stop the request, so its result still counts and its error becomes a toast.
+ * @param {ModalHandle} modal
+ * @param {HTMLElement} errorBox
+ * @param {HTMLButtonElement} submitBtn  disabled meanwhile
+ * @param {(e: Error) => Node|string} [describe]  content of the error box
+ * @returns {{send: (request: () => Promise<any>) => void, result: Promise<any>}}  result: null when cancelled
+ */
+export function formSubmission(modal, errorBox, submitBtn, describe = (e) => e?.message || String(e)) {
+  let running = null;
+  async function run(request) {
+    errorBox.hidden = true;
+    submitBtn.disabled = true;
+    try {
+      const res = await request();
+      modal.close(res);
+      return res;
+    } catch (e) {
+      if (!modal.dialog.open) { toastError(e); return null; }
+      errorBox.replaceChildren(describe(e));
+      errorBox.hidden = false;
+      errorBox.scrollIntoView({ block: 'nearest' });
+      return null;
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+  return {
+    send(request) { running ??= run(request).finally(() => { running = null; }); },
+    result: modal.closed.then(async (res) => res ?? (await running) ?? null),
+  };
+}
 
 /**
  * Generic form dialog. Resolves with the values object, or null when cancelled.
@@ -246,6 +295,8 @@ export async function formDialog(o) {
     actions: [button(t('common.cancel'), '', () => m.close(null)), submitBtn],
   });
 
+  const submission = formSubmission(m, errorBox, submitBtn);
+
   const read = () => {
     const values = {};
     for (const f of o.fields) {
@@ -276,19 +327,13 @@ export async function formDialog(o) {
       }
     }
     if (!o.onSubmit) { m.close(values); return; }
-    submitBtn.disabled = true;
-    try {
+    submission.send(async () => {
       const res = await o.onSubmit(values);
-      m.close(res === undefined ? values : res);
-    } catch (e) {
-      errorBox.textContent = e?.message || String(e);
-      errorBox.hidden = false;
-    } finally {
-      submitBtn.disabled = false;
-    }
+      return res === undefined ? values : res;
+    });
   }
 
-  return (await m.closed) ?? null;
+  return submission.result;
 }
 
 /**
@@ -296,23 +341,24 @@ export async function formDialog(o) {
  * @param {object} o
  * @param {string} o.title
  * @param {string} o.text
- * @param {'text'|'json'|'sql'} [o.language='text']
+ * @param {'text'|'plain'|'json'|'sql'} [o.language='text']  plain: text in columns, e.g. a query plan
  * @param {(text: string) => void} [o.onCopy]
  */
 export function viewerDialog(o) {
+  const { language = 'text' } = o;
   let text = o.text;
   let content;
-  if (o.language === 'json') {
+  if (language === 'json') {
     text = prettyJson(o.text);
     content = highlightJson(text);
-  } else if (o.language === 'sql') {
+  } else if (language === 'sql') {
     content = highlightSql(text);
   } else {
     content = document.createTextNode(text);
   }
   const pre = h('pre', {
-    class: cls('max-h-[65dvh] overflow-auto rounded-lg border border-border bg-surface-2 p-3 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words', o.language !== 'text' && 'font-mono'),
-    dir: o.language === 'text' || !o.language ? 'auto' : 'ltr',
+    class: cls('max-h-[65dvh] overflow-auto rounded-lg border border-border bg-surface-2 p-3 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words', language !== 'text' && 'font-mono'),
+    dir: language === 'text' ? 'auto' : 'ltr',
     tabindex: '0',
   }, content);
   const m = openModal({
@@ -320,7 +366,7 @@ export function viewerDialog(o) {
     size: 'lg',
     body: pre,
     actions: [
-      button([icon('copy'), t('common.copy')], 'btn-ghost', () => (o.onCopy ? o.onCopy(text) : copyText(text).then(() => toast.success(t('common.copied'))))),
+      button([icon('copy'), t('common.copy')], 'btn-ghost', () => (o.onCopy ? o.onCopy(text) : copyWithToast(text))),
       button(t('common.close'), 'btn-primary', () => m.close()),
     ],
   });

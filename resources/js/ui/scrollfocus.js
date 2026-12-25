@@ -20,8 +20,14 @@ function headingOf(el) {
   return text;
 }
 
+let timer = 0;
+const later = () => { clearTimeout(timer); timer = setTimeout(update, 200); };
+const sizes = new ResizeObserver(later); // e.g. the sidebar became wider
+const observed = new WeakSet();
+
 function update() {
   for (const el of document.querySelectorAll(BOXES)) {
+    if (!observed.has(el)) { observed.add(el); sizes.observe(el); }
     const ours = el.hasAttribute(MARK);
     if (!ours && el.hasAttribute('tabindex')) continue;
     const needed = el.clientWidth > 0 && scrolls(el) && !el.querySelector(FOCUSABLE);
@@ -41,11 +47,10 @@ function update() {
   }
 }
 
-/** Keep the tab stops up to date while views, dialogs and the window size change. */
+/** Keep the tab stops up to date while views, dialogs and sizes change. */
 export function initScrollFocus() {
-  let timer = 0;
-  const later = () => { clearTimeout(timer); timer = setTimeout(update, 200); };
   new MutationObserver(later).observe(document.body, { childList: true, subtree: true });
   window.addEventListener('resize', later);
+  document.fonts.addEventListener('loadingdone', later); // other text widths in a box of the same size
   document.addEventListener('toggle', later, true); // <details>
 }

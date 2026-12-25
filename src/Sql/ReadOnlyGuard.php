@@ -32,14 +32,15 @@ final class ReadOnlyGuard
     /** Allowed first keywords of a statement. */
     private const ALLOWED_FIRST = ['SELECT', 'WITH', 'SHOW', 'EXPLAIN', 'DESCRIBE', 'DESC', 'VALUES', 'TABLE'];
 
-    /** Keywords that are never allowed anywhere in a read-only statement (outside literals). */
+    /**
+     * Keywords that are never allowed anywhere in a read-only statement (outside literals). Statements
+     * that cannot be part of another one (COMMENT, START, REFRESH …) are missing, as columns have such
+     * names: as first keyword ALLOWED_FIRST refuses them, and only T-SQL needs no ";" in front.
+     */
     private const BLOCKED = [
         'INSERT', 'UPDATE', 'DELETE', 'MERGE', 'REPLACE', 'UPSERT', 'CREATE', 'ALTER', 'DROP', 'TRUNCATE',
-        'GRANT', 'REVOKE', 'CALL', 'EXEC', 'EXECUTE', 'DO', 'LOCK', 'UNLOCK', 'COPY', 'LOAD', 'HANDLER',
-        'OUTFILE', 'DUMPFILE', 'INTO', 'SET', 'RENAME', 'ATTACH', 'DETACH', 'VACUUM', 'REINDEX', 'CLUSTER',
-        'REFRESH', 'NOTIFY', 'LISTEN', 'UNLISTEN', 'PREPARE', 'DEALLOCATE', 'PRAGMA', 'KILL', 'FLUSH',
-        'PURGE', 'RESET', 'SHUTDOWN', 'INSTALL', 'UNINSTALL', 'IMPORT', 'COMMENT', 'SECURITY', 'DISCARD',
-        'CHECKPOINT', 'BEGIN', 'START', 'COMMIT', 'ROLLBACK', 'SAVEPOINT', 'RELEASE', 'XA',
+        'GRANT', 'REVOKE', 'CALL', 'EXEC', 'EXECUTE', 'DO', 'LOCK', 'UNLOCK', 'LOAD', 'OUTFILE', 'DUMPFILE', 'INTO',
+        'SET', 'PRAGMA', 'KILL', 'BEGIN', 'COMMIT', 'ROLLBACK', 'SAVEPOINT', 'XA',
         // SQL Server locking hints / dynamic SQL
         'UPDLOCK', 'XLOCK', 'TABLOCKX', 'HOLDLOCK', 'WAITFOR', 'BACKUP', 'RESTORE', 'DBCC', 'BULK', 'DENY',
         'SETUSER', 'REVERT',
@@ -212,6 +213,9 @@ final class ReadOnlyGuard
             if ($word === 'FOR' && $next !== null && $next[0] === 'w'
                 && in_array($next[1], ['UPDATE', 'SHARE', 'NO', 'KEY'], true)) {
                 return 'locking reads (FOR UPDATE / FOR SHARE) are not allowed';
+            }
+            if ($word === 'END' && $next === ['w', 'CONVERSATION'] && $this->dialect === 'sqlsrv') {
+                return 'END CONVERSATION is not allowed'; // needs no ";" in front either
             }
             if ($word === 'NEXT' && $next !== null && $next === ['w', 'VALUE'] && ($tokens[$k + 2] ?? null) === ['w', 'FOR']) {
                 return 'NEXT VALUE FOR changes the sequence';

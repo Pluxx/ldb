@@ -1,6 +1,6 @@
 /**
  * Table operations: rename, copy (structure / structure + data, optional target database or
- * schema), move (copy + drop), maintenance (optimize / analyze / check / repair / vacuum per
+ * schema), move, maintenance (optimize / analyze / check / repair / vacuum per
  * driver, results in a grid), comment / engine / collation (table.alter options with SQL
  * review) and the danger zone (empty / truncate / drop with typed confirmation).
  */
@@ -98,8 +98,14 @@ function copySection(ctx, targets) {
     const target = tgt ? tgt.value : targets.current;
     if (!nn || (nn === table && target === targets.current)) { inp.focus(); toast.warning(t('ops.copy.sameName')); return; }
     const withData = modes.querySelector('input:checked')?.value === 'data';
+    const params = { ...addressOf(ctx), new_name: nn, with_data: withData, target_db: tgt && target !== targets.current ? target : undefined };
     try {
-      await api('table.copy', { ...addressOf(ctx), new_name: nn, with_data: withData, target_db: tgt && target !== targets.current ? target : undefined });
+      const { skipped } = await api('table.copy', { ...params, preview: true });
+      if (skipped.length) {
+        const list = skipped.map((s) => `${s.type} ${s.name}`).join(', ');
+        if (!await confirmDialog({ title: t('ops.copy.title'), message: t('dbOps.copy.willSkip', { list }), confirmLabel: t('ops.copy.submit') })) return;
+      }
+      await api('table.copy', params);
       invalidate(conn);
       toast.success(t('ops.copy.done', { name: nn }), { action: { label: t('ops.open'), onClick: () => navigate(targets.href(target, nn)) } });
     } catch (e) { toastError(e); }
@@ -109,9 +115,8 @@ function copySection(ctx, targets) {
     modes, h('div', { class: 'flex justify-end' }, b));
 }
 
-/** Move = copy with data, then drop. */
 function moveSection(ctx, targets) {
-  const { conn, db, schema, table } = ctx;
+  const { conn, table } = ctx;
   const tgt = targets.select('ops-move-target');
   const b = actionButton('arrow-right', t('ops.move.submit'), async () => {
     const target = tgt.value;
@@ -119,8 +124,7 @@ function moveSection(ctx, targets) {
     const ok = await confirmDialog({ title: t('ops.move.confirmTitle', { name: table, target }), message: t('ops.move.confirmMessage'), confirmLabel: t('ops.move.submit'), danger: true });
     if (!ok) return;
     try {
-      await api('table.copy', { ...addressOf(ctx), new_name: table, with_data: true, target_db: target });
-      await api('table.drop', { conn, db, schema, tables: [table] });
+      await api('table.move', { ...addressOf(ctx), target_db: target });
       invalidate(conn);
       toast.success(t('ops.move.done', { name: table, target }));
       navigate(targets.href(target, table));

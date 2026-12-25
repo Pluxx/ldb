@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ldb\Db;
 
 use Ldb\Http\ApiException;
+use Ldb\Sql\SelectSource;
 use PDO;
 use PDOStatement;
 
@@ -440,12 +441,13 @@ abstract class AbstractPdoDriver implements DriverInterface
     public function isTextType(string $type): bool
     {
         return (bool) preg_match('/char|text|clob|string|enum|\bset\b|uuid|json|xml|citext|name|inet/i', $type)
-            && !preg_match('/binary|blob|bytea/i', $type);
+            && !preg_match('/binary|blob|bytea|linestring/i', $type);
     }
 
     public function isNumericType(string $type): bool
     {
-        return (bool) preg_match('/int|dec|numeric|float|double|real|money|serial|bit/i', $type);
+        return (bool) preg_match('/int|dec|numeric|float|double|real|money|serial|bit/i', $type)
+            && !preg_match('/point/i', $type);
     }
 
     /** Whether comparing the column with $number (is_numeric) is possible; false: the engine reports an error and no row can match. */
@@ -540,7 +542,7 @@ abstract class AbstractPdoDriver implements DriverInterface
         $pk = self::primaryKeyOf($info);
         $orderBy = $this->browseOrderBy((array) ($opts['order'] ?? []), $columns, $pk, $large !== null, $where !== '');
         $sql = $this->buildPagedSelect($this->quoteTable($table), $where, $orderBy, $perPage, ($page - 1) * $perPage, $info);
-        $rows = $this->browseRows($sql, $params, array_column($info['columns'], 'type'));
+        $rows = $this->browseRows($sql, $params, $info['columns']);
         // Stopped by sql.cancel while the page query ran (it may still have "succeeded"):
         // do not start the COUNT(*).
         self::assertNotCancelled($opts);
@@ -617,12 +619,20 @@ abstract class AbstractPdoDriver implements DriverInterface
         return false;
     }
 
-    /** @param string[] $types column types in SELECT * order */
-    private function browseRows(string $sql, array $params, array $types): array
+    /** Hook for a row as fetched, before its values are normalised. */
+    protected function browseRow(array $row, int $columns): array
     {
+        return $row;
+    }
+
+    /** @param array<int,array> $columns of TableInfo, in SELECT * order */
+    protected function browseRows(string $sql, array $params, array $columns): array
+    {
+        $types = array_column($columns, 'type');
         $stmt = $this->run($sql, $params);
         $rows = [];
         while (($r = $stmt->fetch(PDO::FETCH_NUM)) !== false) {
+            $r = $this->browseRow($r, count($columns));
             foreach ($r as $i => $v) {
                 $r[$i] = $this->normalizeValue($v, isset($types[$i]) ? (string) $types[$i] : null);
             }
@@ -794,11 +804,17 @@ abstract class AbstractPdoDriver implements DriverInterface
             if ($val === null) {
                 $c[] = $qc . ' IS NULL';
             } else {
-                $c[] = $qc . ' = ?';
+                $c[] = $qc . ' = ' . $this->keyPlaceholder($val);
                 $params[] = $val;
             }
         }
         return ' WHERE ' . implode(' AND ', $c);
+    }
+
+    /** @param scalar $value */
+    protected function keyPlaceholder($value): string
+    {
+        return '?';
     }
 
     public function updateRow(string $table, array $key, array $values): int
@@ -980,22 +996,28 @@ abstract class AbstractPdoDriver implements DriverInterface
     public function executeRaw(string $sql): PDOStatement
     {
         if ($this->pendingParams !== null) {
-            $params = $this->pendingParams;
-            $this->pendingParams = null; // only the statement itself, not follow-up lookups
-            return $this->run($sql, $params);
+            $stmt = $this->run($sql, $this->pendingParams);
+            $this->pendingParams = null; // only the statement itself (also when it is tried again), not follow-up lookups
+            return $stmt;
         }
-        $stmt = $this->pdo()->query($sql);
+        $stmt = $this->pdo()->query($this->withoutPlaceholders($sql));
         if ($stmt === false) {
             throw new \PDOException('Query failed');
         }
         return $stmt;
     }
 
+    /** SQL without values to bind, written so that PDO leaves its "?" alone (see PgSqlDriver). */
+    protected function withoutPlaceholders(string $sql): string
+    {
+        return $sql;
+    }
+
     protected function beforeQuery(): void {}
 
     protected function afterQuery(): void {}
 
-    /** Max result sets collected from one statement/batch (guards against endless nextRowset loops). */
+    /** Max result sets kept from one statement/batch (memory guard); the others are read, but dropped. */
     protected const MAX_ROWSETS = 100;
 
     /** Total rows kept across all result sets of one statement = limit * this factor (memory guard). */
@@ -1028,15 +1050,15 @@ abstract class AbstractPdoDriver implements DriverInterface
      * [{is_result_set,columns,rows,affected,truncated}]. Row-count-only sets are dropped when the batch also
      * produced a result set (SET NOCOUNT OFF noise); otherwise their counts are summed into 'affected'.
      * Every set is limited to $limit rows and all sets together to $limit * TOTAL_ROWS_FACTOR rows
-     * (the set that hits the cap gets truncated=true, later sets are skipped). At most MAX_ROWSETS sets are read.
+     * (the set that hits the cap gets truncated=true, later sets are skipped). At most MAX_ROWSETS sets are kept;
+     * 'dropped_results' is the number of others. All are read, because an error in one must not go unnoticed.
      * A PDOException raised while advancing (error in a later statement of the batch) propagates as the error.
      */
     public function query(string $sql, int $limit): array
     {
         $this->beforeQuery();
         try {
-            $sets = $this->readRowsets($this->executeRaw($sql), max(0, $limit), $this->mustDrainRowset($sql));
-            $result = self::combineRowsets($sets);
+            $result = self::combineRowsets(...$this->readRowsets($this->executeRaw($sql), max(0, $limit), $this->mustDrainRowset($sql)));
             if (!$result['is_result_set'] && preg_match('/^\s*(INSERT|REPLACE)\b/i', $sql)) {
                 $result['insert_id'] = $this->lastInsertIdFor('');
             }
@@ -1044,7 +1066,7 @@ abstract class AbstractPdoDriver implements DriverInterface
             $this->afterQuery();
         }
         if ($result['is_result_set']) {
-            $result['editable'] = $this->detectEditable($result['columns']);
+            $result['editable'] = $this->detectEditable($result['columns'], $sql);
         } else {
             // the statement may have changed the schema
             $this->forgetTableInfo();
@@ -1052,58 +1074,61 @@ abstract class AbstractPdoDriver implements DriverInterface
         return $result;
     }
 
-    /** All result sets of the statement (see readRowset()), which is closed afterwards. */
+    /**
+     * The result sets of the statement (see readRowset()), which is closed afterwards.
+     * @return array{0:list<array<string,mixed>>,1:?int,2:int} result sets, changed rows, number of dropped result sets
+     */
     private function readRowsets(PDOStatement $stmt, int $limit, bool $drain): array
     {
         $budget = $limit * self::TOTAL_ROWS_FACTOR;
         $sets = [];
+        $affected = null;
+        $dropped = 0;
         try {
             do {
-                $set = $this->readRowset($stmt, $limit, $budget);
-                $sets[] = $set;
+                $isKept = count($sets) < self::MAX_ROWSETS;
+                $set = $this->readRowset($stmt, $isKept ? $limit : 0, $budget);
                 while ($drain && $set['truncated'] && $stmt->fetch(PDO::FETCH_NUM) !== false) {
                     // skip the rows over the limit
                 }
-            } while (count($sets) < self::MAX_ROWSETS && $this->advanceRowset($stmt));
+                if (!$set['is_result_set']) {
+                    if ($set['affected'] >= 0) { // -1: a statement that has no count, such as DDL on SQL Server
+                        $affected += $set['affected'];
+                    }
+                } elseif ($isKept) {
+                    $sets[] = $set;
+                } else {
+                    $dropped++;
+                }
+            } while ($this->advanceRowset($stmt));
         } finally {
             try {
                 $stmt->closeCursor();
             } catch (\Throwable $e) {
             }
         }
-        return $sets;
+        return [$sets, $affected, $dropped];
     }
 
-    /** QueryResult from the sets of readRowsets(): the first real result set, or the summed row counts. */
-    private static function combineRowsets(array $sets): array
+    /** QueryResult from readRowsets(): the first result set, or the summed row counts. */
+    private static function combineRowsets(array $sets, ?int $affected, int $dropped): array
     {
+        $first = array_shift($sets);
         $result = [
-            'is_result_set' => false,
-            'columns' => [],
-            'rows' => [],
-            'affected' => null,
+            'is_result_set' => $first !== null,
+            'columns' => $first['columns'] ?? [],
+            'rows' => $first['rows'] ?? [],
+            'affected' => $first === null ? $affected : null,
             'insert_id' => null,
-            'truncated' => false,
+            'truncated' => $first['truncated'] ?? false,
             'error' => null,
             'editable' => null,
         ];
-        $resultSets = array_values(array_filter($sets, static function (array $set): bool {
-            return $set['is_result_set'];
-        }));
-        if ($resultSets === []) {
-            $counts = array_filter(array_column($sets, 'affected'), static function (?int $n): bool {
-                return $n !== null && $n >= 0;
-            });
-            $result['affected'] = $counts ? array_sum($counts) : $sets[0]['affected'];
-            return $result;
+        if ($sets) {
+            $result['more_results'] = $sets;
         }
-        $first = array_shift($resultSets);
-        $result['is_result_set'] = true;
-        $result['columns'] = $first['columns'];
-        $result['rows'] = $first['rows'];
-        $result['truncated'] = $first['truncated'];
-        if ($resultSets) {
-            $result['more_results'] = $resultSets;
+        if ($dropped > 0) {
+            $result['dropped_results'] = $dropped;
         }
         return $result;
     }
@@ -1182,8 +1207,9 @@ abstract class AbstractPdoDriver implements DriverInterface
     /**
      * Result set is editable when every column comes from the same table of the current
      * database, the names are unique and existing, and the table's primary key is included.
+     * PDO reports an alias like a name, so the statement must not use any (see SelectSource).
      */
-    protected function detectEditable(array $columns): ?array
+    protected function detectEditable(array $columns, string $sql): ?array
     {
         $table = null;
         $names = [];
@@ -1201,7 +1227,7 @@ abstract class AbstractPdoDriver implements DriverInterface
             }
             $names[$c['name']] = true;
         }
-        if ($table === null) {
+        if ($table === null || !SelectSource::isUnaliased($sql, static::id(), $table, [$this->currentDatabase(), $this->currentSchema()])) {
             return null;
         }
         try {
@@ -1238,9 +1264,33 @@ abstract class AbstractPdoDriver implements DriverInterface
         return ['table' => $table, 'primary_key' => $pk];
     }
 
+    /**
+     * Whether the bare name of a table reads the table of the current database and schema right now, not a
+     * temporary one or one elsewhere: statements of the SQL editor can change that (USE, search_path, CREATE TEMP).
+     * @throws \PDOException
+     */
+    abstract public function readsCurrentTable(string $table): bool;
+
     public function explain(string $sql): array
     {
         return $this->query('EXPLAIN ' . $sql, 10000);
+    }
+
+    /** Runs $sql in a transaction of its own (opened with $begin) that is always rolled back. */
+    protected function queryAndUndo(string $sql, string $begin): array
+    {
+        if ($this->pdo()->inTransaction()) {
+            throw new \LogicException('Needs a connection without an open transaction');
+        }
+        $this->exec($begin);
+        try {
+            return $this->query($sql, 10000);
+        } finally {
+            try {
+                $this->exec('ROLLBACK');
+            } catch (PDOException $e) { // connection lost, and the transaction with it
+            }
+        }
     }
 
     // ------------------------------------------------------------------ values
@@ -1291,6 +1341,13 @@ abstract class AbstractPdoDriver implements DriverInterface
     public function truncateTable(string $table): void
     {
         $this->exec('TRUNCATE TABLE ' . $this->quoteTable($table));
+    }
+
+    public function truncateTables(array $tables): void
+    {
+        foreach ($tables as $table) {
+            $this->truncateTable($table);
+        }
     }
 
     public function renameTable(string $table, string $newName): void
@@ -1360,6 +1417,16 @@ abstract class AbstractPdoDriver implements DriverInterface
     public function copyTable(string $table, string $newName, bool $withData, ?string $targetDb = null): void
     {
         throw $this->unsupported('Copying tables');
+    }
+
+    public function copyOmissions(string $table): array
+    {
+        return array_map(static fn(array $t): array => ['type' => 'trigger', 'name' => (string) $t['name']], $this->tableInfo($table)['triggers'] ?? []);
+    }
+
+    public function moveTable(string $table, string $target): void
+    {
+        throw $this->unsupported('Moving tables');
     }
 
     public function maintenance(array $tables, string $op): array

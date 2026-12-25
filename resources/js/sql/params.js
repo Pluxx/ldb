@@ -4,16 +4,19 @@
  * array slices.
  * @module sql/params
  */
+import { skipBlockComment } from './tsql.js';
+
 const PLAIN = "'[^']*(?:'|$)"; // a doubled quote reads as two strings in a row
 const escaped = (q) => `${q}[^${q}\\\\]*(?:\\\\[\\s\\S][^${q}\\\\]*)*(?:${q}|$)`;
 const COMMENT = '/\\*[\\s\\S]*?(?:\\*/|$)';
-const NESTED = '/\\*(?:/\\*[\\s\\S]*?\\*/|[\\s\\S])*?(?:\\*/|$)'; // PostgreSQL and SQL Server nest comments
+const NESTED = '/\\*'; // PostgreSQL and SQL Server nest comments: replaceParams() finds the end
+const E_STRING = "[eE]'[^'\\\\]*(?:(?:\\\\[\\s\\S]|'')[^'\\\\]*)*(?:'|$)";
 const IDENT = '"[^"]*(?:"|$)';
 
 /** What to skip per dialect. */
 const SKIP = {
   mysql: [escaped("'"), escaped('"'), '`[^`]*(?:`|$)', '--(?=\\s|$)[^\\n]*', '#[^\\n]*', COMMENT],
-  pgsql: [`[eE]${escaped("'")}`, PLAIN, IDENT, '(?<tag>\\$(?:[A-Za-z_]\\w*)?\\$)[\\s\\S]*?(?:\\k<tag>|$)', '--[^\\n]*', NESTED],
+  pgsql: [E_STRING, PLAIN, IDENT, '(?<tag>\\$(?:[A-Za-z_]\\w*)?\\$)[\\s\\S]*?(?:\\k<tag>|$)', '--[^\\n]*', NESTED],
   sqlite: [PLAIN, IDENT, '`[^`]*(?:`|$)', '\\[[^\\]]*(?:\\]|$)', '--[^\\n]*', COMMENT],
   sqlsrv: [PLAIN, IDENT, '\\[[^\\]]*(?:\\]|$)', '--[^\\n]*', NESTED],
 };
@@ -28,11 +31,16 @@ const isNumberOnly = (sql, offset) => NUMBER_ONLY.test(sql.slice(Math.max(0, off
 /** Call `fn(name, offset)` for every variable and put in what it returns. */
 function replaceParams(sql, dialect, fn) {
   const re = new RegExp(`${(SKIP[dialect] || SKIP.mysql).join('|')}|:(?<param>[A-Za-z_]\\w*)`, 'g');
-  return sql.replace(re, (match, ...args) => {
-    const { param } = args[args.length - 1];
-    const offset = args[args.length - 3];
-    return param === undefined || isOtherColon(sql.slice(Math.max(0, offset - 80), offset)) ? match : fn(param, offset);
-  });
+  let out = '';
+  let done = 0;
+  for (let m = re.exec(sql); m; m = re.exec(sql)) {
+    const { param } = m.groups;
+    if (m[0] === '/*') re.lastIndex = skipBlockComment(sql, m.index, true);
+    if (param === undefined || isOtherColon(sql.slice(Math.max(0, m.index - 80), m.index))) continue;
+    out += sql.slice(done, m.index) + fn(param, m.index);
+    done = re.lastIndex;
+  }
+  return out + sql.slice(done);
 }
 
 /**

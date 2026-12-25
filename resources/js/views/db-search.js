@@ -19,6 +19,7 @@ import { href, navigate } from '../router.js';
 import { getObjects, getOverview } from '../data.js';
 
 let abort = null;
+let gen = 0; // see table-browse.js
 
 /**
  * Button and panel to choose the tables to search in.
@@ -115,8 +116,10 @@ export default {
   title: (ctx) => `${t('nav.dbSearch')} · ${ctx.db}`,
 
   async render(el, ctx) {
+    const myGen = ++gen;
     const { conn, db, schema, params } = ctx;
     const [objects, overview] = await Promise.all([getObjects(conn, db, schema), getOverview(conn).catch(() => null)]);
+    if (myGen !== gen) return; // left while waiting: do not search or change the address
     const driver = overview?.info?.driver || '';
     const regexOk = driver === 'mysql' || driver === 'pgsql';
     const allTables = (objects.tables || []).filter((x) => x.type !== 'view').map((x) => x.name);
@@ -180,6 +183,7 @@ export default {
   },
 
   destroy() {
+    gen++;
     abort?.abort();
     abort = null;
   },

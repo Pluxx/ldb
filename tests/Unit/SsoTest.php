@@ -228,6 +228,12 @@ final class SsoTest extends TestCase
         );
     }
 
+    public function testPresetIdZero(): void
+    {
+        $token = Sso::createToken(['preset' => '0', 'user' => 'root'], self::SECRET);
+        $this->assertSame('0', $this->verify($token)['preset']);
+    }
+
     // ------------------------------------------------------------------ redirect
 
     /** @return array<string,array{0:string}> */

@@ -9,6 +9,13 @@ use Ldb\Http\ApiException;
 /** Reads tables, indexes, foreign keys and stored objects of the current schema from pg_catalog. */
 final class PgSqlCatalog
 {
+    /**
+     * Condition on pg_constraint "c": not one of the extra rows a foreign key to a partitioned table has
+     * for each partition. Created as well, they would allow only values that are in every partition.
+     */
+    public const IS_OWN_CONSTRAINT = 'NOT EXISTS (SELECT 1 FROM pg_depend pd JOIN pg_constraint pc ON pc.oid = pd.refobjid
+        WHERE pd.classid = \'pg_constraint\'::regclass AND pd.refclassid = pd.classid AND pd.objid = c.oid AND pc.conrelid = c.conrelid)';
+
     private PgSqlDriver $db;
 
     public function __construct(PgSqlDriver $db)
@@ -67,14 +74,25 @@ final class PgSqlCatalog
         $cols = "CASE WHEN ix.indkey[s.i - 1] <> 0
                       THEN (SELECT attname FROM pg_attribute WHERE attrelid = ix.indrelid AND attnum = ix.indkey[s.i - 1])
                       ELSE pg_get_indexdef(ix.indexrelid, s.i, true) END";
+        // collation and operator class where they are not the default: they decide which queries the index serves
+        $operators = "concat_ws(' ',
+                (SELECT 'COLLATE ' || quote_ident(co.collname) FROM pg_collation co WHERE co.oid = ix.indcollation[s.i - 1]
+                  AND co.oid <> COALESCE((SELECT attcollation FROM pg_attribute WHERE attrelid = ix.indrelid AND attnum = ix.indkey[s.i - 1]), 100)),
+                (SELECT oc.opcname FROM pg_opclass oc WHERE oc.oid = ix.indclass[s.i - 1] AND NOT oc.opcdefault))";
+        $keyCount = $this->db->pgVersion() >= 110000 ? 'ix.indnkeyatts' : 'ix.indnatts';
+        $nullsNotDistinct = $this->db->pgVersion() >= 150000 ? 'ix.indnullsnotdistinct' : 'false';
         foreach ($this->db->fetchAll(
             "SELECT t.relname AS tbl, i.relname AS name, ix.indisunique AS uniq, ix.indisprimary AS prim, am.amname AS method,
                     pg_get_expr(ix.indpred, ix.indrelid, true) AS predicate,
                     EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = ix.indexrelid AND k.conrelid = ix.indrelid
                                                           AND k.contype IN ('p','u','x')) AS is_constraint,
-                    (SELECT json_agg($cols ORDER BY s.i) FROM generate_series(1, ix.indnkeyatts) AS s(i)) AS cols,
-                    (SELECT json_agg((ix.indoption[s.i - 1] & 1) = 1 ORDER BY s.i) FROM generate_series(1, ix.indnkeyatts) AS s(i)) AS descs,
-                    (SELECT json_agg($cols ORDER BY s.i) FROM generate_series(ix.indnkeyatts + 1, ix.indnatts) AS s(i)) AS incl
+                    ix.indisvalid AS is_valid, $nullsNotDistinct AS nulls_not_distinct,
+                    (SELECT json_agg($cols ORDER BY s.i) FROM generate_series(1, $keyCount) AS s(i)) AS cols,
+                    (SELECT json_agg($operators ORDER BY s.i) FROM generate_series(1, $keyCount) AS s(i)) AS operators,
+                    (SELECT json_agg((ix.indoption[s.i - 1] & 1) = 1 ORDER BY s.i) FROM generate_series(1, $keyCount) AS s(i)) AS descs,
+                    (SELECT json_agg(CASE ix.indoption[s.i - 1] & 3 WHEN 1 THEN 'NULLS LAST' WHEN 2 THEN 'NULLS FIRST' ELSE '' END ORDER BY s.i)
+                     FROM generate_series(1, $keyCount) AS s(i)) AS nulls,
+                    (SELECT json_agg($cols ORDER BY s.i) FROM generate_series($keyCount + 1, ix.indnatts) AS s(i)) AS incl
              FROM pg_index ix
              JOIN pg_class t ON t.oid = ix.indrelid
              JOIN pg_namespace n ON n.oid = t.relnamespace
@@ -91,13 +109,17 @@ final class PgSqlCatalog
             $tables[$t]['indexes'][] = [
                 'name' => (string) $r['name'],
                 'columns' => array_map('strval', self::jsonList($r['cols'])),
+                'operators' => array_map('strval', self::jsonList($r['operators'])),
                 'desc' => array_map('boolval', self::jsonList($r['descs'])),
+                'nulls' => array_map('strval', self::jsonList($r['nulls'])),
+                'nulls_not_distinct' => (bool) $r['nulls_not_distinct'],
                 'include' => array_map('strval', self::jsonList($r['incl'])),
                 'unique' => (bool) $r['uniq'],
                 'primary' => (bool) $r['prim'],
                 'constraint' => (bool) $r['is_constraint'],
                 'type' => (string) $r['method'],
                 'predicate' => $r['predicate'] === null ? null : (string) $r['predicate'],
+                'opaque' => !$r['is_valid'], // left by a failed CREATE INDEX CONCURRENTLY: serves no query
             ];
         }
         foreach ($this->db->fetchAll(
@@ -108,7 +130,7 @@ final class PgSqlCatalog
              JOIN pg_class t ON t.oid = c.conrelid
              JOIN pg_namespace n ON n.oid = t.relnamespace
              JOIN pg_class rt ON rt.oid = c.confrelid
-             WHERE c.contype = 'f' AND n.nspname = ? AND NOT t.relispartition
+             WHERE c.contype = 'f' AND n.nspname = ? AND NOT t.relispartition AND " . self::IS_OWN_CONSTRAINT . "
              ORDER BY t.relname, c.conname",
             [$schema],
         ) as $r) {
@@ -287,7 +309,8 @@ final class PgSqlCatalog
             $identity = (string) $r['identity'];
             $gen = (string) $r['generated'];
             $expr = $r['default_expr'];
-            $isSerial = self::isSerialDefault($expr);
+            // a nullable column, or one that shares a sequence, is not what "serial" or an identity would create
+            $isSerial = self::isSerialDefault($expr) && $r['notnull'] && $r['owns_sequence'];
             $extra = null;
             $generated = null;
             if ($identity === 'a') {
@@ -331,18 +354,18 @@ final class PgSqlCatalog
     {
         $fks = [];
         foreach ($this->db->fetchAll(
-            "SELECT con.conname AS name, con.confupdtype, con.confdeltype, con.condeferrable, con.condeferred,
+            "SELECT c.conname AS name, c.confupdtype, c.confdeltype, c.condeferrable, c.condeferred,
                     rn.nspname AS ref_schema, rc.relname AS ref_table,
                     sn.nspname AS src_schema, sc.relname AS src_table,
-                    (SELECT json_agg(a.attname ORDER BY k.ord) FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
-                     JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum) AS cols,
-                    (SELECT json_agg(a.attname ORDER BY k.ord) FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
-                     JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum) AS ref_cols
-             FROM pg_constraint con
-             JOIN pg_class rc ON rc.oid = con.confrelid JOIN pg_namespace rn ON rn.oid = rc.relnamespace
-             JOIN pg_class sc ON sc.oid = con.conrelid JOIN pg_namespace sn ON sn.oid = sc.relnamespace
-             WHERE con.contype = 'f' AND con." . ($incoming ? 'confrelid' : 'conrelid') . " = ?
-             ORDER BY con.conname",
+                    (SELECT json_agg(a.attname ORDER BY k.ord) FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
+                     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS cols,
+                    (SELECT json_agg(a.attname ORDER BY k.ord) FROM unnest(c.confkey) WITH ORDINALITY AS k(attnum, ord)
+                     JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum) AS ref_cols
+             FROM pg_constraint c
+             JOIN pg_class rc ON rc.oid = c.confrelid JOIN pg_namespace rn ON rn.oid = rc.relnamespace
+             JOIN pg_class sc ON sc.oid = c.conrelid JOIN pg_namespace sn ON sn.oid = sc.relnamespace
+             WHERE c.contype = 'f' AND c." . ($incoming ? 'confrelid' : 'conrelid') . " = ?" . ($incoming ? '' : ' AND ' . self::IS_OWN_CONSTRAINT) . "
+             ORDER BY c.conname",
             [$oid],
         ) as $r) {
             $fk = [
@@ -429,7 +452,9 @@ final class PgSqlCatalog
                     t.typname, t.typtype, a.attnotnull AS notnull, pg_get_expr(d.adbin, d.adrelid) AS default_expr,
                     a.attidentity AS identity, $generated AS generated,
                     col_description(a.attrelid, a.attnum) AS comment,
-                    CASE WHEN a.attcollation <> t.typcollation THEN co.collname END AS collation
+                    CASE WHEN a.attcollation <> t.typcollation THEN co.collname END AS collation,
+                    EXISTS (SELECT 1 FROM pg_depend dep WHERE dep.classid = 'pg_class'::regclass AND dep.refclassid = 'pg_class'::regclass
+                            AND dep.refobjid = a.attrelid AND dep.refobjsubid = a.attnum AND dep.deptype = 'a') AS owns_sequence
              FROM pg_attribute a
              JOIN pg_type t ON t.oid = a.atttypid
              LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
@@ -453,7 +478,7 @@ final class PgSqlCatalog
                     s.seqmin AS min, s.seqmax AS max, s.seqcache AS cache, s.seqcycle AS cycle,
                     s.seqmin = 1 AND s.seqmax = CASE s.seqtypid WHEN 'int2'::regtype THEN 32767 WHEN 'int4'::regtype THEN 2147483647
                                                 ELSE 9223372036854775807 END AS default_range,
-                    t.relname AS table, a.attname AS column, COALESCE(d.deptype = 'i', false) AS identity,
+                    t.relname AS table, a.attname AS column, COALESCE(a.attnotnull, false) AS notnull, COALESCE(d.deptype = 'i', false) AS identity,
                     (SELECT json_agg(DISTINCT u.relname) FROM pg_depend ud
                      JOIN pg_attrdef ad ON ad.oid = ud.objid JOIN pg_class u ON u.oid = ad.adrelid
                      WHERE ud.classid = 'pg_attrdef'::regclass AND ud.refclassid = 'pg_class'::regclass AND ud.refobjid = c.oid) AS used_by

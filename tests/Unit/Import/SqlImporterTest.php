@@ -25,8 +25,9 @@ final class SqlImporterTest extends TestCase
         $f = $this->tmp(self::SQL);
         $r = (new SqlImporter($db, []))->importFile($f);
         unlink($f);
-        $this->assertSame(6, $r['statements']);
+        $this->assertSame([5, 6], [$r['statements'], $r['position']]);
         $this->assertCount(1, $r['errors']);
+        $this->assertSame(4, $r['errors'][0]['number']);
         $this->assertSame('BROKEN STATEMENT', $r['errors'][0]['statement']);
         $this->assertSame(['a;b', '日本語', "it's"], $db->pdo()->query('SELECT name FROM t ORDER BY id')->fetchAll(\PDO::FETCH_COLUMN));
     }
@@ -37,7 +38,7 @@ final class SqlImporterTest extends TestCase
         $f = $this->tmp(self::SQL);
         $r = (new SqlImporter($db, ['stop_on_error' => true]))->importFile($f);
         unlink($f);
-        $this->assertSame(4, $r['statements']);
+        $this->assertSame([3, 4], [$r['statements'], $r['position']]);
         $this->assertTrue($r['aborted']);
         $this->assertSame(2, (int) $db->pdo()->query('SELECT COUNT(*) FROM t')->fetchColumn());
     }
@@ -49,7 +50,7 @@ final class SqlImporterTest extends TestCase
         $f = $this->tmp(self::SQL);
         $r = (new SqlImporter($db, ['skip_statements' => 2]))->importFile($f);
         unlink($f);
-        $this->assertSame(2, $r['skipped']);
+        $this->assertSame([2, 3, 6], [$r['skipped'], $r['statements'], $r['position']]);
         $this->assertSame(['日本語', "it's"], $db->pdo()->query('SELECT name FROM t ORDER BY id')->fetchAll(\PDO::FETCH_COLUMN));
     }
 
@@ -59,7 +60,7 @@ final class SqlImporterTest extends TestCase
         $f = $this->tmp(gzencode(self::SQL));
         $r = (new SqlImporter($db, []))->importFile($f);
         unlink($f);
-        $this->assertSame(6, $r['statements']);
+        $this->assertSame(5, $r['statements']);
         $this->assertSame(3, (int) $db->pdo()->query('SELECT COUNT(*) FROM t')->fetchColumn());
     }
 

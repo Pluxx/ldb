@@ -193,6 +193,21 @@ export function areaPath(points, y0, y1, sx, sy) {
   return d;
 }
 
+/** Latest value of a key among the last `count` points, not from before a reset; null without one. */
+export function latest(points, key, count = points.length) {
+  for (let i = points.length - 1; i >= Math.max(0, points.length - count); i--) {
+    if (Number.isFinite(points[i][key])) return points[i][key];
+    if (points[i].reset) return null;
+  }
+  return null;
+}
+
+/** Widen a domain of values ≥ 0 to at least `span`: downwards, below 0 there is nothing. */
+export function withMinSpan([lo, hi], span) {
+  const from = Math.max(0, Math.min(lo, hi - span));
+  return [from, Math.max(hi, from + span)];
+}
+
 /** min / max / last of a key over points (null when no values). */
 export function summary(points, key) {
   let min = Infinity;

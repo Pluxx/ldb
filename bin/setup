@@ -92,6 +92,11 @@ function ensureDir(string $dir): void
     }
 }
 
+if (($opts['2fa'] ?? null) === '') {
+    fwrite(STDERR, "--2fa= needs a directory (or use --2fa for $root/data).\n");
+    exit(2);
+}
+
 $force = isset($opts['force']);
 if (is_file($target) && !$force) {
     fwrite(STDERR, "$target already exists. Use --force to overwrite it, or --check to validate it.\n");
@@ -102,6 +107,16 @@ $values = [];
 $interactive = !isset($opts['defaults']);
 
 if ($interactive) {
+    $askValid = static function (string $q, string $default, callable $problem) use (&$ask): string {
+        while (true) {
+            $value = $ask($q, $default);
+            $message = $problem($value);
+            if ($message === null) {
+                return $value;
+            }
+            echo $message . "\n";
+        }
+    };
     $stdin = fopen('php://stdin', 'r');
     $ask = static function (string $q, string $default = '') use ($stdin): string {
         echo $q . ($default !== '' ? " [$default]" : '') . ': ';
@@ -136,11 +151,25 @@ if ($interactive) {
             echo "Unknown driver.\n";
             continue;
         }
-        $id = $ask('Short id (letters, digits, dashes)', 'db' . (count($servers) + 1));
+        $ids = array_column($servers, 'id');
+        $id = $askValid(
+            'Short id (letters, digits, dashes)',
+            'db' . (count($servers) + 1),
+            static fn(string $v): ?string => preg_match('/^[\w-]+$/D', $v) !== 1 ? 'Use only letters, digits, dashes and underscores.'
+                : (in_array($v, $ids, true) ? 'This id is already taken.' : null),
+        );
         $entry = ['id' => $id, 'label' => $ask('Label shown on the login page', $id), 'driver' => $driver];
-        $entry['host'] = $ask('Host', '127.0.0.1');
-        $port = $ask('Port (empty = default)');
-        if ($port !== '' && ctype_digit($port)) {
+        $entry['host'] = $askValid(
+            'Host',
+            '127.0.0.1',
+            static fn(string $v): ?string => preg_match('/[\x00-\x20\x7F;=]/', $v) === 1 ? 'Enter a host name or an IP address.' : null,
+        );
+        $port = $askValid(
+            'Port (empty = default)',
+            '',
+            static fn(string $v): ?string => $v === '' || (ctype_digit($v) && (int) $v >= 1 && (int) $v <= 65535) ? null : 'Enter a number from 1 to 65535.',
+        );
+        if ($port !== '') {
             $entry['port'] = (int) $port;
         }
         if ($yes('Force this server read-only?', false)) {
@@ -151,7 +180,10 @@ if ($interactive) {
     if ($yes('Open SQLite database files?', false)) {
         $dir = $ask('Folder with the SQLite files (outside the web root)');
         $password = $ask('Password for SQLite logins (visible while you type, at least 8 characters)');
-        if (is_dir($dir) && strlen($password) >= 8) {
+        $real = (string) realpath($dir) . '/';
+        if (is_dir($dir) && (strpos($real, "$root/") === 0 || strpos("$root/", $real) === 0)) {
+            echo "Skipped: this folder contains LDB or is part of it, so the web server might offer the databases for download.\n";
+        } elseif (is_dir($dir) && strlen($password) >= 8) {
             $values += ConfigFile::sqliteOptions((string) realpath($dir), $password);
         } else {
             echo "Skipped: the folder does not exist or the password is too short.\n";

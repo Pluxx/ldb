@@ -87,6 +87,7 @@ export function createGridHeader(model, on) {
   const fit = (ci) => setWidth(ci, fitWidth(ci));
 
   function startResize(e, ci, handle) {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     const start = model.widths[ci];

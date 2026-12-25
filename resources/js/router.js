@@ -26,7 +26,8 @@ const enc = (s) => encodeURIComponent(String(s)).replace(/@/g, '%40');
 const qs = (params) => {
   if (!params) return '';
   const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') p.set(k, String(v));
+  // an empty `sig` is the overload without parameters, not a missing one
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && (v !== '' || k === 'sig')) p.set(k, String(v));
   const s = p.toString();
   return s ? `?${s}` : '';
 };
@@ -113,19 +114,48 @@ let hooks = null;
 let seq = 0;
 let currentView = null;
 let current = null;
-let leaveGuard = null;
 let lastHash = null;
-let guarding = false;
+let position = 0; // of the shown page among the history entries, each keeps its own in history.state.pos
+
+/** @type {Array<{el: HTMLElement, dirty: () => boolean, confirm: () => Promise<boolean>}>} the view's, then those of forms over it */
+let leaveGuards = [];
+let guarding = false; // the question is open
 
 /**
- * Register an in-app navigation guard for the current view (e.g. unsaved changes). It is asked
- * before the route changes and resolves true to leave, false to stay; the URL is restored while
- * it decides. Cleared automatically when the route changes. Pass null to remove it.
- * Pair it with a `beforeunload` listener for reloads / closing the tab.
- * @param {(() => Promise<boolean>|boolean)|null} fn
+ * Protect the unsaved input of the current view or of a form over it: leaving asks first, reloading or
+ * closing the window shows the browser's own warning. Cleared when the route changes.
+ * @param {HTMLElement} el  of the view or form; once it is gone (rendered too late) nothing is guarded
+ * @param {{dirty: () => boolean, confirm: () => Promise<boolean>}} guard  confirm: true to leave
+ * @returns {() => void} remove the guard
  */
-export function setLeaveGuard(fn) {
-  leaveGuard = fn || null;
+export function setLeaveGuard(el, guard) {
+  const entry = { el, ...guard };
+  if (el.isConnected) leaveGuards.push(entry);
+  return () => { leaveGuards = leaveGuards.filter((x) => x !== entry); };
+}
+
+const isDirty = (guard) => guard.el.isConnected && guard.dirty();
+
+/** The current page has input that leaving it would lose. */
+export const hasUnsavedChanges = () => leaveGuards.some(isDirty);
+
+/**
+ * Ask about unsaved input, if there is any: for actions that end in leaving the page.
+ * @returns {Promise<boolean>} true: go on
+ */
+export async function confirmLeave() {
+  if (guarding) return false;
+  if (!hasUnsavedChanges()) return true;
+  guarding = true;
+  try {
+    for (const guard of [...leaveGuards].reverse()) if (isDirty(guard) && !(await guard.confirm())) return false;
+    return true;
+  } catch (e) {
+    console.error(e);
+    return false;
+  } finally {
+    guarding = false;
+  }
 }
 
 /**
@@ -140,7 +170,13 @@ export function setLeaveGuard(fn) {
  */
 export function startRouter(h) {
   hooks = h;
-  window.addEventListener('hashchange', () => handle());
+  position = entryPosition(0);
+  window.addEventListener('hashchange', onHashChange);
+  window.addEventListener('beforeunload', (e) => {
+    if (!hasUnsavedChanges()) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
   // Load a view's code when a link is about to be used (hover, focus, touch), so the click shows it at once.
   let hovered = null;
   const prefetch = (e) => {
@@ -154,23 +190,50 @@ export function startRouter(h) {
   handle();
 }
 
+/** Position of the current history entry; an entry without one was just added behind the shown page. */
+function entryPosition(added) {
+  const pos = history.state?.pos;
+  if (Number.isInteger(pos)) return pos;
+  history.replaceState({ ...history.state, pos: added }, '');
+  return added;
+}
+
+/**
+ * A link, Back or Forward. With unsaved input the browser first returns to the page, and moves on
+ * once the user agrees: going there and back keeps the history as it is.
+ */
+async function onHashChange() {
+  const target = entryPosition(position + 1);
+  if (target === position) return; // returned to the guarded page
+  if (guarding || hasUnsavedChanges()) {
+    history.go(position - target);
+    if (guarding || !(await confirmLeave())) return;
+    leaveGuards = [];
+    history.go(target - position);
+    return;
+  }
+  position = target;
+  closeDialogs();
+  handle();
+}
+
 /**
  * Navigate to a hash.
  * @param {string} hash
- * @param {{replace?: boolean}} [opts]
+ * @param {{replace?: boolean, force?: boolean}} [opts]  force: the user has been asked already (confirmLeave)
  */
-export function navigate(hash, opts = {}) {
-  if (opts.replace) {
-    history.replaceState(history.state, '', hash);
-    handle();
-  } else if (location.hash === hash) {
-    handle();
-  } else {
+export async function navigate(hash, opts = {}) {
+  if (opts.force) leaveGuards = [];
+  if (!opts.replace && location.hash !== hash) {
     location.hash = hash;
+    return;
   }
+  if (hasUnsavedChanges() && !(await confirmLeave())) return;
+  if (opts.replace) history.replaceState(history.state, '', hash);
+  handle();
 }
 
-/** Re-render the current route (e.g. after a locale change). */
+/** Render the current route again (e.g. after a locale change); unsaved input: confirmLeave() first. */
 export const refresh = () => handle();
 
 /** Current route descriptor. */
@@ -182,19 +245,7 @@ function closeDialogs() {
 }
 
 async function handle() {
-  if (leaveGuard) {
-    const target = location.hash;
-    const moved = lastHash !== null && target !== lastHash;
-    if (moved) history.replaceState(history.state, '', lastHash || '#'); // stay put while the guard decides
-    if (guarding) return;
-    guarding = true;
-    let ok = false;
-    try { ok = await leaveGuard(); } catch (e) { console.error(e); ok = false; } finally { guarding = false; }
-    if (!ok) return;
-    leaveGuard = null;
-    if (moved) history.pushState(history.state, '', target);
-  }
-  leaveGuard = null;
+  leaveGuards = [];
   const pathChanged = (hash) => hash !== null && hash.split('?')[0] !== location.hash.split('?')[0];
   if (pathChanged(lastHash)) closeDialogs();
   lastHash = location.hash;

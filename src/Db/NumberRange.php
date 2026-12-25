@@ -10,7 +10,7 @@ namespace Ldb\Db;
  */
 final class NumberRange
 {
-    /** Type => [smallest, largest integer part, decimals]. */
+    /** Type => [smallest, largest, decimals]. */
     private const FIXED = [
         'bit' => ['0', '1', 0],
         'tinyint' => ['0', '255', 0],
@@ -18,9 +18,9 @@ final class NumberRange
         'int' => ['-2147483648', '2147483647', 0],
         'integer' => ['-2147483648', '2147483647', 0],
         'bigint' => ['-9223372036854775808', '9223372036854775807', 0],
-        // one less than the limit, which has decimals of its own
-        'smallmoney' => ['-214747', '214747', 4],
-        'money' => ['-922337203685476', '922337203685476', 4],
+        // the limits without the decimal point
+        'smallmoney' => ['-2147483648', '2147483647', 4],
+        'money' => ['-9223372036854775808', '9223372036854775807', 4],
     ];
 
     /** @param ?string $length "10,2" of a decimal type */
@@ -37,9 +37,10 @@ final class NumberRange
         $decimals = strlen($m[3] ?? '');
         if (isset(self::FIXED[$type])) {
             [$min, $max, $scale] = self::FIXED[$type];
+            $digits = ltrim($integer . str_pad($m[3] ?? '', $scale, '0'), '0');
             // PostgreSQL and SQL Server read "5.0" as no integer
             return ($scale > 0 ? $decimals <= $scale : strpos($number, '.') === false)
-                && self::isAtMost($integer, $m[1] === '-' ? ltrim($min, '-') : $max);
+                && self::isAtMost($digits, $m[1] === '-' ? ltrim($min, '-') : $max);
         }
         if ($length !== null && preg_match('/^(\d+)(?:,\s*(\d+))?$/', $length, $size)) {
             $scale = (int) ($size[2] ?? 0);

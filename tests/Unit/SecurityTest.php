@@ -129,10 +129,11 @@ final class SecurityTest extends TestCase
         touch($dir . '/allowed/a.db');
         touch($dir . '/outside/b.db');
         symlink($dir . '/outside/b.db', $dir . '/allowed/link.db');
+        symlink($dir . '/outside/new.db', $dir . '/allowed/dangling.db'); // a login would create the target
         $f = new DriverFactory(new Config(['sqlite_paths' => [$dir . '/allowed']]));
 
         $this->assertSame(realpath($dir . '/allowed/a.db'), $f->checkSqlitePath($dir . '/allowed/a.db'));
-        foreach (['/allowed/../outside/b.db', '/allowed/link.db', '/outside/b.db', '/allowed'] as $bad) {
+        foreach (['/allowed/../outside/b.db', '/allowed/link.db', '/allowed/dangling.db', '/outside/b.db', '/allowed'] as $bad) {
             try {
                 $f->checkSqlitePath($dir . $bad);
                 $this->fail('accepted ' . $bad);
@@ -280,5 +281,11 @@ final class SecurityTest extends TestCase
         $this->assertSame(403, $r->status());
         $r = $kernel->handle(new Request('POST', ['action' => 'auth.login'], ['user' => 'root'], ['Content-Type' => 'application/x-www-form-urlencoded']));
         $this->assertSame(415, $r->status());
+    }
+
+    public function testHttpsServerValues(): void
+    {
+        $isHttps = static fn(string $value): bool => (new Request('GET', [], [], [], [], ['HTTPS' => $value]))->isHttps();
+        $this->assertSame([true, true, false, false, false], array_map($isHttps, ['on', '1', 'off', '0', '']));
     }
 }

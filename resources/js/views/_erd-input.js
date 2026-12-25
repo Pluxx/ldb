@@ -7,8 +7,11 @@ import { h, s } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { announce } from '../ui/toast.js';
 import { t } from '../i18n/index.js';
-import { HEAD } from './_erd-diagram.js';
+import { HEAD, ROW } from './_erd-diagram.js';
 import { clampZoom } from './_erd-viewport.js';
+
+/** Rows drawn smaller than this (px) are hard to hit with a finger (WCAG 2.5.8). */
+const MIN_TOUCH_ROW = 24;
 
 /**
  * Link mode, the touch / click / keyboard alternative to dragging a handle: pick the source column,
@@ -104,6 +107,7 @@ export function bindPointer({ svg, layer, diagram, viewport, link, highlight, la
   const pointers = new Map();
   let gesture = null;
   const itemAt = (target) => diagram.nodeAt(target) || diagram.edgeAt(target) || null;
+  const rowsTooSmall = (point) => point.touch && ROW * view.k < MIN_TOUCH_ROW - 0.5;
   const local = (e) => { const r = svg.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 
   /** Card / column under a viewport point (pointer capture retargets events to the svg). */
@@ -157,7 +161,15 @@ export function bindPointer({ svg, layer, diagram, viewport, link, highlight, la
         diagram.moved(n);
       },
       interrupt() { if (this.moved) keepPosition(); },
-      tap(point) { if (link.active) link.tap(n, col); else tableMenu(n, point); },
+      tap(point) {
+        if (!link.active) { tableMenu(n, point); return; }
+        if (rowsTooSmall(point)) { // the next tap picks the column
+          const r = svg.getBoundingClientRect();
+          viewport.zoomAt(point.x - r.left, point.y - r.top, MIN_TOUCH_ROW / ROW);
+          return;
+        }
+        link.tap(n, col);
+      },
       drop: keepPosition,
     };
   }
@@ -268,7 +280,7 @@ export function bindPointer({ svg, layer, diagram, viewport, link, highlight, la
     gesture = null;
     g.cleanup?.();
     if (e.type === 'pointercancel') { g.interrupt?.(); return; }
-    if (g.moved) g.drop(e); else g.tap({ x: e.clientX, y: e.clientY });
+    if (g.moved) g.drop(e); else g.tap({ x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch' });
   };
   svg.addEventListener('pointerup', endPointer);
   svg.addEventListener('pointercancel', endPointer);
@@ -301,7 +313,7 @@ export function bindKeyboard({ svg, diagram, viewport, link, highlight, layout, 
     const origin = n || relOrigin;
     const list = origin?.edges || [];
     if (!list.length) { announce(t('a11y.erdNoRelations', { name: origin?.tb.name || '' })); return; }
-    const cur = edge ? list.indexOf(edge) : -1;
+    const cur = edge ? list.indexOf(edge) : back ? 0 : -1; // from the table: the last or the first one
     const next = list[(cur + (back ? -1 : 1) + list.length) % list.length];
     relOrigin = origin;
     next.g.focus({ preventScroll: true });

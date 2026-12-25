@@ -35,6 +35,7 @@ function kindOfType(col) {
   if (/^(bool|boolean|bit)$/.test(type) || /^tinyint\(1\)/i.test(full)) return { kind: 'bool' };
   if (INT.test(type)) return { kind: 'number' };
   if (DEC.test(type)) return { kind: 'decimal' };
+  if (HAS_ZONE.test(type)) return { kind: 'text' };
   if (type === 'date') return { kind: 'date' };
   if (/^(datetime|timestamp)/.test(type)) return { kind: 'datetime' };
   if (/^time/.test(type)) return { kind: 'time' };
@@ -42,6 +43,10 @@ function kindOfType(col) {
   if (TEXT.test(type)) return { kind: 'textarea' };
   return { kind: 'text' };
 }
+
+/** The pickers know no time zone: what they return would silently be another moment. */
+const HAS_ZONE = /datetimeoffset|with time zone|tz$/;
+const TEMPORAL = /^(small)?date|^time|^interval/i;
 
 /**
  * Input descriptor of a column that starts with `text`.
@@ -77,8 +82,9 @@ export const emptyMeansDefault = (col, mode) => !['edit', 'bulk'].includes(mode)
 export function valueToWrite({ col, mode, kind, original, entered, isChanged }) {
   // The original, not the field: inputs drop fractions of a second, reformat JSON and can't show every value.
   if (!isChanged && mode !== 'insert') return mode === 'edit' ? undefined : original;
-  if (entered !== '' || mode === 'edit') return entered;
-  const allowsEmpty = ['text', 'textarea'].includes(kind);
+  if (entered !== '') return entered;
+  const allowsEmpty = ['text', 'textarea'].includes(kind) && !TEMPORAL.test(col.type);
+  if (mode === 'edit') return allowsEmpty || kind === 'set' || !col.nullable ? '' : null;
   if (mode === 'bulk') return allowsEmpty || kind === 'set' ? '' : undefined;
   if (emptyMeansDefault(col, mode) || (hasDefault(col) && !allowsEmpty)) return undefined;
   // empty non-text field without default: NULL when allowed, otherwise let the DB complain

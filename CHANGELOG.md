@@ -43,6 +43,15 @@ This release closes several security holes, see **Security**. Please upgrade, ab
 - **F1** shows the most important keyboard shortcuts.
 
 ### Changed
+- **After the update everyone has to log in once more**, because sessions only accept the encryption key LDB created for them.
+- **Moving a table** uses the server's own command and keeps indexes, constraints and foreign keys. MySQL and MariaDB refuse to move tables with triggers. **Copying a table** keeps its foreign keys, on SQL Server also indexes, checks and computed columns, and lists beforehand what cannot be copied.
+- **CSV import** with "Empty the table first" asks first and replaces all rows or none (except MySQL and MariaDB tables without transactions).
+- SQL exports of a whole database include routines, triggers and events by default, and the page says so. Export file names use the local time.
+- **Dropping a user** removes the account's privileges or database users in all databases (PostgreSQL, SQL Server) and is refused while it owns objects or passed privileges on. Previews of revoked privileges name every other account that loses them, and changes are refused if the privileges changed after the preview.
+- SQL editor: the Run button says whether it runs everything or the selection. Tabs are kept per server, and a closed tab can be brought back. The question before risky statements covers `GO` batches, `WITH`, `EXPLAIN ANALYZE` and comments that MySQL runs. Query results with renamed columns can no longer be edited.
+- Schema comparison names what it cannot compare instead of reporting no differences, and destructive changes are not ticked at first.
+- Logging in with a new SQLite file name creates the file, as documented (`.sqlite`, `.sqlite3`, `.db`, `.db3`). A port that is not valid is refused instead of replaced by the default port.
+- MySQL before 8.0.13 gives a clear message when a default value is an expression. `bin/setup` checks its input.
 - PostgreSQL and SQLite dumps contain triggers only with "Include routines, triggers and events", as on the other servers.
 - CSV exports mark binary cells with `base64:`. The CSV import removes the apostrophe that protects cells starting with `=`, `+`, `-` or `@` from being run as formulas.
 - **Login:** the first server of the configuration is chosen on the first visit. When a login fails, the page says in plain words whether the server does not answer or the user name or password is wrong.
@@ -68,6 +77,10 @@ This release closes several security holes, see **Security**. Please upgrade, ab
 - Toasts no longer cover the pager or the pending-changes bar.
 
 ### Security
+- **Exporting an SQL query or a filtered table** ran whatever it was given: a `DELETE` changed data, and on read-only SQL Server connections the filter could be used to change the database. Exports now take one reading statement, in a read-only session on every connection.
+- **"Explain" could change data:** PostgreSQL really ran a statement that starts with `ANALYZE`, and on MariaDB functions called for the plan could write. Explain now takes one statement and never keeps a change.
+- **Two-factor authentication** could be skipped with a dot after the host name where hosts can be typed freely. `twofa_required` also works for SQLite presets, and an abandoned code step no longer comes back after another login.
+- **Privileges:** "New user" on PostgreSQL gave the rights in the connected database instead of the chosen one, and `_` or `%` in a database name matched other databases on MySQL and MariaDB. Revoking reported success on PostgreSQL and SQL Server although a privilege granted by another account stayed.
 - **Read-only SQL Server connections:** a second statement could follow the first without a semicolon in ways the check did not see, for example `SELECT 1DELETE FROM t` or after a no-break space, and change data. The check now reads T-SQL as SQL Server does. SQL Server has no read-only mode of its own, so this check is the only protection there; a database account with read rights only remains the safe choice.
 - **Read-only connections:** `NEXT VALUE FOR`, PostgreSQL replication slots, statistics resets, notifications and similar functions for administrators are refused, too.
 - **SQLite:** a statement that starts with a byte order mark could bypass the block on `ATTACH` and `VACUUM INTO`. Anyone who could log in to SQLite could so write files outside `sqlite_paths`, for example a PHP file in the web root.
@@ -82,6 +95,49 @@ This release closes several security holes, see **Security**. Please upgrade, ab
 - The configuration error page shows no details to visitors; they go to the error log and `bin/setup --check`.
 
 ### Fixed
+- **Editing a query result** wrote to the database selected at that moment instead of the one the query ran in.
+- **SQL editor, all or nothing:** errors after the 100th result of a statement were lost and the changes kept; they are now reported and rolled back. "Stop on error" works inside SQL Server batches. Dry runs refuse MySQL and MariaDB statements that cannot be undone, such as `EXECUTE` and changes to the structure inside `IF` or loops, and warn again about tables without transactions.
+- **SQL editor:** tabs no longer overwrite each other after a reload or in two windows. "Format" keeps the meaning of the SQL and of text typed meanwhile. PostgreSQL `?` operators, `GO 5`, nested comments and `/*M! … */` work; a script with only comments no longer hangs. Texts computed from long MySQL and MariaDB columns are no longer shown as binary.
+- **Nothing typed is lost without a question:** leaving with changes to the structure, a new table or privileges asks first. After an expired session you return to the same page; with unsaved input you log in again in a dialog.
+- Back and Forward work again on Browse pages. Long pages no longer scroll the whole application away.
+- Logging in in one tab no longer breaks or logs out the others. Passwords and file names that are not UTF-8 work. SSO opens SQLite files correctly and accepts the preset id "0".
+- **MySQL and MariaDB copies and dumps:** rows with id 0 keep it, zero dates are accepted, and routines, triggers and events keep their `sql_mode`. Dumped triggers and views belong to the database they are imported into.
+- **Dumps:** referenced tables come first; "Add IF NOT EXISTS" works on SQL Server and allows a second import on PostgreSQL and SQLite. SQL Server dumps create the schema, keep disabled triggers and constraints, `SPARSE` columns and columnstore indexes, and name what is missing. PostgreSQL dumps keep index comments and disabled triggers.
+- **Import:** a corrected file can be chosen again, the encoding is guessed from the language, the delimiter is found in `.gz` files, and failed statements are not counted as run. A failed compressed export shows the error. Another CSV file selects the table named like it, and the preview follows the NULL marker. Export uses the query as it is in the field.
+- **SQLite:** changing a table keeps its constraints, indexes, triggers, comments and `AUTOINCREMENT` counter as written; truncating no longer deletes rows of other tables. On PHP before 8.1 tables show, edit and export decimal numbers with all digits.
+- **Structure:** changing a column keeps display width, precision and other type details. A failed change is undone completely; on MySQL and MariaDB LDB shows what stayed. Several related tables can be dropped, emptied or truncated together. In a new table on phones the primary key can be chosen. Staged indexes, foreign keys and positions follow a renamed column, a new foreign key can no longer get the columns of the table chosen before, and links to other schemas or databases open the right table.
+- **Routines and triggers:** saving keeps the properties the form does not show, the order of MySQL and MariaDB triggers, PostgreSQL settings such as `work_mem=4MB`, and spaces in `ENUM` values. Defaults are checked by the rules of the server. Binary arguments (SQL Server) and variadic functions (PostgreSQL) can be run, and errors name the line of the body. "Copy as SQL" gives a script that replaces the existing object, and Ctrl+S no longer opens a review behind another dialog.
+- **Schema comparison:** an object whose source cannot be read is no longer dropped. Scripts have the right order for linked tables, functions and views, recreate PostgreSQL routines whose result or arguments change, and leave text that looks like the database name alone. Selecting other changes removes the generated script, so an outdated one can no longer be applied.
+- **Privileges:** changing table privileges keeps column privileges and SQL Server `DENY` on columns; granting lifts an existing `DENY`; copies keep wildcard databases and list what is not copied; MariaDB roles show only their own privileges; no account stays behind when a grant fails. PostgreSQL sequences can be granted to accounts without any right on them, and anonymous MySQL and MariaDB accounts can be viewed, changed and dropped.
+- **PostgreSQL:** searching text arrays, dropping foreign tables, ICU collations for new databases, virtual generated columns, and decimal numbers on PostgreSQL 11 work. Index health no longer takes different indexes for duplicates.
+- **SQL Server:** column changes are applied completely or not at all; the grants list shows the target of every permission; with `pdo_dblib`, dates and times and the messages of failed inserts are right. "Hide sleeping" and the mark for long queries work in the process list.
+- **Statistics and monitor:** small PostgreSQL tables no longer show 0 rows, rates start anew after a pause, and a growth history belongs to one schema only. Index health no longer suggests dropping a UNIQUE constraint in favour of a clustered index.
+- **Row form:** Esc, Back or a link asks before it drops what was typed. Clearing a number or date writes NULL if the column allows it, and types with a time zone accept an offset.
+- **Browse:** pending changes cannot be applied twice, and edits made while the preview loads are included. New rows can be removed in tables without a key. A new filter, sort or search starts at the first row. A page you left no longer interrupts the next one.
+- **Sidebar:** switching the server removes the rows of the other one at once, and PostgreSQL functions without parameters are opened and dropped correctly next to others of the same name.
+- Copying new rows as INSERT leaves out columns with a default, and downloaded TSV files are protected against spreadsheet formulas.
+- Database page: "Empty" and "Optimize" leave out selected views; on PostgreSQL, emptying a view could delete the rows of its table. The settings of SQL Server system databases offer no changes.
+- Login page: when another tab has logged in meanwhile, reloading opens the page that was asked for, not the server overview.
+- SQL Server: structure changes that include a computed column are undone completely when one of them fails.
+- **Editing query results:** results are only editable when their rows come from the table the grid writes to. Temporary tables, `USE`, `search_path`, a schema named like the database and, on SQL Server, a selected schema other than the login's default are recognised.
+- SQL editor: MariaDB `FOR` loops no longer crash atomic mode and dry run, and on SQL Server "stop on error" also works for a batch that starts with a procedure call.
+- SQLite: if a new index fails, the other structure changes made with it are undone too.
+- **SQLite:** a login can no longer create a file outside the allowed folders through a dangling symbolic link.
+- Two-factor login: records of hosts once entered with a final dot can be reset with `bin/twofa` and are shown and disabled correctly.
+- Routine editor: a PostgreSQL trigger with transition tables can be changed to another timing or event (the review warns when they are removed), and SQL Server types with quotes in their name are written correctly.
+- Schema compare: functions and views on PostgreSQL that need each other are dropped and created in the right order, and signs such as `#` in quoted names no longer leave the source database in the script.
+- SQL dumps made with foreign key checks on replace existing tables on MySQL, MariaDB and SQLite.
+- A query result exported as SQL keeps backslashes when the MySQL or MariaDB server uses `NO_BACKSLASH_ESCAPES`.
+- MySQL/MariaDB: when renaming a database keeps the old one, its events are disabled in the new one instead of running twice.
+- SQLite: renaming a column and dropping its foreign key in one step drops the right key, a column with a default can become a generated column, and an INTEGER PRIMARY KEY changed to another type stays NOT NULL.
+- PostgreSQL: the SQL export keeps serial columns that allow NULL. SQL Server: dropping a login that the server refuses no longer removes its database users.
+- SQL Server: Ctrl/Cmd+Enter in a script with `GO` runs only the batch at the cursor, also when batches use variables of the same name.
+- **Logging in again on the same page:** comparing and applying a schema diff works again, and if two-factor login has to be set up, unsaved input stays. For SQLite the dialog asks for the file and refuses a different one of the same name.
+- SQLite: files of the same name in different folders have their own editor tabs.
+- CSV import with "Empty the table first" starts only once, empties only the table it asked about, and does not start after the page was left.
+- SQL Server: the warning before risky statements also notices a DROP after ALTER TABLE without a semicolon. Clearing a `smalldatetime`, `interval` or SQLite `DATETIME` field writes NULL.
+- ER diagram: auto-arrange can be undone, forms survive an error, and tables no longer overlap after an edit with "Keys only" on.
+- **Dialogs:** pressing Enter twice saves once; menus and messages appear above an open dialog; the result or error of a change is shown even when its dialog was closed meanwhile.
 - **SQL export:** dumps can be imported again completely. Generated columns are left out, binary data is written by column type, views come after the tables and views they use, and triggers come after the data. On PostgreSQL, partitions, enum types, sequences and their values are included; a dump of all tables names in comments what it leaves out.
 - **CSV:** binary data, cells starting with `=`, `+`, `-` or `@` and empty text survive export and import. Queries with repeated column names export all columns.
 - **Row form:** tables with generated columns can be filled. Duplicating a row keeps fractions of a second, offsets and unusual times.

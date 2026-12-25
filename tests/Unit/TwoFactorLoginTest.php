@@ -122,6 +122,39 @@ final class TwoFactorLoginTest extends TestCase
         $this->assertTrue($body['data']['authenticated']);
     }
 
+    public function testConnectionsTellFilesOfTheSameNameApartWithoutThePath(): void
+    {
+        $config = $this->config();
+        mkdir($this->dir . '/db/other');
+        copy($this->db, $this->dir . '/db/other/app.sqlite');
+        $this->login($config);
+        $this->db = $this->dir . '/db/other/app.sqlite';
+        [, $body] = $this->login($config);
+        [$first, $second] = $body['data']['connections'];
+        $this->assertSame($first['server'], $second['server']);
+        $this->assertNotSame($first['file_id'], $second['file_id']);
+        $this->assertStringNotContainsString($this->dir, (string) json_encode($body, JSON_UNESCAPED_SLASHES));
+    }
+
+    public function testLoginCreatesNewSqliteFileOnlyWhenAsked(): void
+    {
+        $new = $this->dir . '/db/new.sqlite';
+        $login = fn(array $extra, string $file): array => $this->call($this->config($extra), 'auth.login', ['driver' => 'sqlite', 'file' => $file]);
+        $this->call($this->config(), 'auth.status');
+        foreach ([[['read_only' => true], $new], [[], $this->dir . '/db/shell.php'], [[], $this->dir . '/other/new.sqlite']] as [$extra, $file]) {
+            $this->assertNotSame(200, $login($extra, $file)[0], $file);
+            $this->assertFileDoesNotExist($file);
+        }
+
+        [$status, $body] = $login([], $new);
+        $this->assertSame(200, $status, json_encode($body));
+        $this->assertFileExists($new);
+
+        unlink($new);
+        $this->assertNotSame(200, $this->call($this->config(), 'db.tables', ['conn' => $body['data']['conn']])[0]);
+        $this->assertFileDoesNotExist($new, 'a request of an open connection must not bring a deleted file back');
+    }
+
     public function testCodeStepWrongThenRightCode(): void
     {
         $config = $this->config();
@@ -210,6 +243,19 @@ final class TwoFactorLoginTest extends TestCase
         $this->assertSame('twofa_expired', $body['error']['code']);
     }
 
+    public function testAnotherLoginEndsTheAbandonedCodeStep(): void
+    {
+        $config = $this->config();
+        $this->enroll($config);
+        $this->login($config);
+        $other = $this->dir . '/db/other.sqlite';
+        touch($other);
+        [, $body] = $this->call($config, 'auth.login', ['driver' => 'sqlite', 'file' => $other]);
+        $this->assertArrayHasKey('conn', $body['data'], json_encode($body));
+        [, $body] = $this->call($config, 'auth.status');
+        $this->assertFalse($body['data']['twofa_pending']);
+    }
+
     public function testPerIdentityLockoutAndIpLimiter(): void
     {
         $config = $this->config(['twofa_max_failures' => 3]);
@@ -276,6 +322,11 @@ final class TwoFactorLoginTest extends TestCase
         $this->assertSame('twofa_policy', $body['error']['code']);
     }
 
+    public function testNotOfferedWithoutADataDirectory(): void
+    {
+        $this->assertFalse($this->call($this->config(['data_dir' => null]), 'auth.status')[1]['data']['settings']['twofa_available']);
+    }
+
     public function testPolicyWithoutSecretKeyRefusesLogin(): void
     {
         $config = $this->config(['twofa_required' => true, 'secret_key' => '']);
@@ -335,5 +386,15 @@ final class TwoFactorLoginTest extends TestCase
     {
         $this->assertSame($this->dir . '/data/twofa', TwoFactorStore::recordDir($this->config()));
         $this->assertStringContainsString('ldb_data_', TwoFactorStore::recordDir(new Config()));
+    }
+
+    /** @runInSeparateProcess */
+    public function testStoredCredentialsNeedNotBeUtf8(): void
+    {
+        $session = new SessionManager($this->config(), new Request('GET'));
+        $params = ['driver' => 'mysql', 'password' => "gr\xFC\xDFe"];
+        $this->assertSame($params, $session->connectionParams($session->addConnection($params, [])));
+        $session->putTransient('pending', $params, 60);
+        $this->assertSame($params, $session->transient('pending')['data']);
     }
 }

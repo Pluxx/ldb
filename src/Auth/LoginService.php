@@ -85,7 +85,7 @@ final class LoginService
         }
         try {
             $params = $this->factory->resolveLogin($input, $allowArbitrary);
-            $db = $this->factory->connect($params);
+            $db = $this->factory->connect(['create' => true] + $params);
             $info = $db->serverInfo();
             $state = $this->bypassesTwoFactor($via) ? TwoFactor::OFF : $this->twoFactor->loginState($params);
             if ($via === self::VIA_SSO && $state === TwoFactor::ENABLED) {
@@ -112,6 +112,7 @@ final class LoginService
             return ['twofa_required' => true];
         }
         $this->limiter->forgive($rateKey, $rateTag);
+        $this->session->forgetTransient(self::PENDING); // an abandoned code step of another login
         if ($state === TwoFactor::ENROLL) {
             $meta['twofa_enroll'] = true;
         }
@@ -239,6 +240,8 @@ final class LoginService
             'host' => $params['driver'] === 'sqlite' ? null : $params['host'],
             'user' => $params['driver'] === 'sqlite' ? null : $params['user'],
             'server' => $params['server'],
+            // Tells files of the same name apart; the browser is not told the path.
+            'file_id' => $params['driver'] === 'sqlite' ? substr(hash('sha256', $params['file']), 0, 16) : null,
             'label' => $label !== null ? self::preview($label, 80)
                 : ($params['driver'] === 'sqlite' ? $params['server'] : $params['user'] . '@' . $params['server']),
             'version' => isset($info['version']) ? (string) $info['version'] : null,

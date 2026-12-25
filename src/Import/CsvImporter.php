@@ -103,7 +103,9 @@ class CsvImporter
     }
 
     /**
-     * @return array{rows:int,errors:array,aborted:bool,time_ms:float}
+     * With `truncate_first` the file replaces the rows of the table, all or nothing: old_rows tells
+     * whether they are "deleted" or, after any error, "kept".
+     * @return array{rows:int,errors:array,aborted:bool,time_ms:float,old_rows?:string}
      */
     public function importFile(string $path, string $table): array
     {
@@ -142,23 +144,39 @@ class CsvImporter
                 throw new \RuntimeException('No CSV column maps to a table column');
             }
 
-            if ($this->bool('truncate_first', false)) {
-                $this->db->truncateTable($table);
-            }
-
             $inserter = new BatchInserter($this->db, $table, array_values($mapped), $batchSize, $maxErrors);
-            $inserter->start();
-            try {
-                $this->insertRecords($csv, $inserter, count($mapping), array_map(
-                    fn(array $c): bool => ColumnKind::of($this->db::id(), $c) === ColumnKind::BINARY,
-                    $mapped,
-                ));
-            } finally {
-                $inserter->finish();
+            $isBinary = array_map(fn(array $c): bool => ColumnKind::of($this->db::id(), $c) === ColumnKind::BINARY, $mapped);
+            $insert = function (?callable $restart = null) use ($csv, $inserter, $mapping, $isBinary): void {
+                $inserter->start($restart);
+                try {
+                    $this->insertRecords($csv, $inserter, count($mapping), $isBinary);
+                } finally {
+                    $inserter->finish();
+                }
+            };
+            if (!$this->bool('truncate_first', false)) {
+                $insert();
+                return $this->result($inserter->rows(), $inserter->errors(), $inserter->aborted(), $start);
             }
-            return $this->result($inserter->rows(), $inserter->errors(), $inserter->aborted(), $start);
+            $oldRows = $this->replaceRows($table, $insert, static fn(): bool => $inserter->rows() > 0 && $inserter->errors() === []);
+            $rows = $oldRows === TableReplacement::KEPT ? 0 : $inserter->rows();
+            return $this->result($rows, $inserter->errors(), $inserter->aborted(), $start) + ['old_rows' => $oldRows];
         } finally {
             $csv->close();
+        }
+    }
+
+    /** @return string TableReplacement::KEPT or DELETED */
+    private function replaceRows(string $table, callable $insert, callable $isComplete): string
+    {
+        $replacement = new TableReplacement($this->db, $table);
+        $replacement->start();
+        try {
+            $insert($this->db::id() === 'sqlsrv' ? [$replacement, 'emptyAgain'] : null);
+            return $replacement->finish($isComplete());
+        } catch (\Throwable $e) {
+            $replacement->undo();
+            throw $e;
         }
     }
 

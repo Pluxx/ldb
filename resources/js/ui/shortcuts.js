@@ -14,7 +14,8 @@ const groups = () => [
     ['Shift+F10', t('common.more')],
   ]],
   [t('editor.label'), t('a11y.editorHint'), [
-    ['Mod+Enter', t('sql.run')],
+    ['Mod+Enter', t('sql.runStatement')],
+    ['Mod+Shift+Enter', t('sql.runAll')],
     ['Esc', t('sql.stop')],
     ['Ctrl+Space', t('a11y.suggestions')],
     ['Mod+Shift+F', t('sql.format')],

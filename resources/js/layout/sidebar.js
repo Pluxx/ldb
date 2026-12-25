@@ -15,7 +15,7 @@ import { invalidate } from '../data.js';
 import { isReadOnly, withoutWrites } from '../session.js';
 import { pinnedTables } from '../nav/live.js';
 import { createSidebarResizer } from './_sidebar-resizer.js';
-import { TreeData, isLoaded } from './_tree-data.js';
+import { TreeData, treeKey, isLoaded } from './_tree-data.js';
 import { treeMenu } from './_tree-menu.js';
 import { bindTreeKeys, noObjectsRow, rowId, rowsOf, statusRow, treeRow } from './_tree-rows.js';
 
@@ -151,6 +151,7 @@ export function createSidebar() {
     else if (o.kind === 'trigger') params = { table: it.table };
     return treeRow({
       ...o,
+      key: overloaded ? it.arguments : undefined,
       label: overloaded ? `${it.name}(${it.arguments})` : it.name,
       title: o.kind === 'trigger' ? `${it.timing || ''} ${it.event || ''} · ${it.table}` : (it.comment || it.name),
       current: inRoute(o.db, o.schema) && route.name === 'dbObject' && route.kind === o.kind && route.object === it.name && (!overloaded || route.params?.sig === it.arguments),
@@ -167,7 +168,7 @@ export function createSidebar() {
       const items = distinctItems(g).filter((x) => match(x.name) || match(db));
       if (!items.length && (filter || g.id !== 'tables')) continue;
       out.push(groupRow({
-        db, schema, level, key: `g|${db}|${schema ?? ''}|${g.id}`, icon: g.id === 'tables' ? 'layers' : g.icon,
+        db, schema, level, key: treeKey('g', db, schema, g.id), icon: g.id === 'tables' ? 'layers' : g.icon,
         label: g.label || t(`sidebar.group.${g.id}`), count: items.length,
         children: items.map((it) => {
           const o = { kind: g.kind, db, schema, name: it.name, level: level + 1, icon: g.icon };
@@ -178,6 +179,13 @@ export function createSidebar() {
       }));
     }
     return out.length ? out : [noObjectsRow(level)];
+  }
+
+  /** A pin is only a name: 'relation' until the objects are loaded, its menu then offers nothing that differs. */
+  function kindOf({ db, schema, name }) {
+    const objects = data.objectsOf(db, schema);
+    const found = isLoaded(objects) && objectGroups(objects).find((g) => ['table', 'view'].includes(g.kind) && g.items.some((x) => x.name === name));
+    return found ? found.kind : 'relation';
   }
 
   /** "Pinned" section for the database of the current route (current server only). */
@@ -193,13 +201,14 @@ export function createSidebar() {
       db: r.db, schema: r.schema, level: 1, key: 'pinned', icon: 'pin', label: t('sidebar.pinned'), count: list.length,
       children: list.map((x) => {
         const qualified = x.schema ? `${x.schema}.${x.name}` : x.name;
-        return tableRow({ kind: 'table', db: x.db, schema: x.schema, name: x.name, level: 2, icon: 'table', label: allSchemas ? qualified : x.name, title: qualified });
+        const kind = kindOf(x);
+        return tableRow({ kind, db: x.db, schema: x.schema, name: x.name, level: 2, icon: kind === 'view' ? 'eye' : 'table', label: allSchemas ? qualified : x.name, title: qualified });
       }),
     });
   }
 
   function schemaRow(db, schema) {
-    const key = `sc|${db}|${schema}`;
+    const key = treeKey('sc', db, schema);
     const open = data.isExpanded(key);
     return expandableRow({
       kind: 'schema', db, schema, name: schema, level: 2, key, icon: 'layers', label: schema, open,
@@ -228,11 +237,11 @@ export function createSidebar() {
   function databaseRow(d) {
     const childMatch = objectMatches(d.name);
     if (!match(d.name) && !childMatch) return null;
-    const key = `db|${d.name}`;
+    const key = treeKey('db', d.name);
     const open = data.isExpanded(key) || childMatch;
     return expandableRow({
       kind: 'db', db: d.name, name: d.name, level: 1, key, icon: 'database', label: d.name, count: d.tables, open,
-      current: route?.db === d.name && !route.table && route.name === 'db',
+      current: route?.db === d.name && !route.schema && !route.table && route.name === 'db',
       href: href.db(data.conn, d.name),
       onToggle: () => toggle(key, () => data.ensureDb(d.name)),
       children: open ? databaseChildren(d.name) : null,
@@ -301,7 +310,9 @@ export function createSidebar() {
     async update(r) {
       route = r;
       if (r.conn !== data.conn) {
-        await data.connect(r.conn);
+        const connected = data.connect(r.conn);
+        render(); // the rows of the other connection must not stay: their menus would act on this one
+        await connected;
         if (r.conn !== data.conn) return; // switched again meanwhile: that update draws
         renderFooter();
         await data.loadDatabases(false);

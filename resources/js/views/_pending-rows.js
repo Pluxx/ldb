@@ -94,12 +94,14 @@ export function createPendingRows(o) {
       if (isNew(di)) {
         const a = addedAt(di);
         if (!a || !a.set.has(ci)) return false;
+        if (failed === di) failed = null;
         a.set.delete(ci);
         a.row[ci] = undefined; // back to the column DEFAULT
         return true;
       }
       const e = edits.get(di);
       if (!e || !e.cols.has(ci)) return false;
+      if (failed === di) failed = null;
       base[di][ci] = e.orig[ci];
       e.cols.delete(ci);
       if (!e.cols.size) edits.delete(di);

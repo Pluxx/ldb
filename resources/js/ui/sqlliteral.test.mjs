@@ -115,3 +115,18 @@ test('UPDATE and WHERE address rows by their primary key', () => {
   assert.equal(whereSql({ columns: two, rows: [[1, 'x'], [2, 'y']], dialect: 'sqlite' }), `WHERE ("a" = 1 AND "b" = 'x')\n   OR ("a" = 2 AND "b" = 'y')`);
   assert.equal(updateSql({ table: 't', columns: two, rows: [[1, 'x']], dialect: 'sqlite' }), '');
 });
+
+test('INSERT: computed columns are left out, identity values are kept', () => {
+  const columns = [{ name: 'id', numeric: true, generated: true }, { name: 'sum', generated: true, readOnly: true }, { name: 'a' }];
+  const sql = (dialect) => insertSql({ table: 't', columns, rows: [[7, 'x', 'b']], dialect });
+  assert.equal(sql('mysql'), "INSERT INTO `t` (`id`, `a`) VALUES\n  (7, 'b');");
+  assert.equal(sql('pgsql'), 'INSERT INTO "t" ("id", "a") OVERRIDING SYSTEM VALUE VALUES\n  (7, \'b\');');
+  assert.equal(sql('sqlsrv'), 'SET IDENTITY_INSERT "t" ON;\nINSERT INTO "t" ("id", "a") VALUES\n  (7, \'b\');\nSET IDENTITY_INSERT "t" OFF;');
+});
+
+test('INSERT of staged rows leaves columns at their DEFAULT out', () => {
+  const columns = [{ name: 'a', numeric: true }, { name: 'b' }];
+  const sql = (dialect) => insertSql({ table: 't', columns, rows: [[1, undefined], [2, 'x'], [3, undefined], [undefined, undefined]], dialect });
+  assert.equal(sql('sqlite'), `INSERT INTO "t" ("a") VALUES\n  (1),\n  (3);\nINSERT INTO "t" ("a", "b") VALUES\n  (2, 'x');\nINSERT INTO "t" DEFAULT VALUES;`);
+  assert.match(sql('mysql'), /INSERT INTO `t` \(\) VALUES \(\);$/);
+});

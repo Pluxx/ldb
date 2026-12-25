@@ -177,7 +177,7 @@ export function createTablesTab(editor, content) {
     const routines = (state.routines || []).filter((r) => !r.db || r.db === db);
     if (routines.length) {
       parts.push(section(t('privs.tables.routines'), h('ul', { class: 'space-y-1 text-[12.5px]' },
-        routines.map((r) => h('li', { class: 'font-mono', dir: 'ltr' }, `${r.kind} ${qualified(r.schema, r.name)}: ${r.privileges.join(', ')}`)))));
+        routines.map((r) => h('li', { class: 'font-mono', dir: 'ltr' }, [`${r.kind} ${qualified(r.schema, r.name)}: ${r.privileges.join(', ')}`, r.denied?.length ? `DENY ${r.denied.join(', ')}` : ''].filter(Boolean).join(' · '))))));
     }
     return h('div', { class: 'space-y-4' }, ...parts);
   };

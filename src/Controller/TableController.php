@@ -7,6 +7,7 @@ namespace Ldb\Controller;
 use Ldb\Db\AbstractPdoDriver;
 use Ldb\Db\DriverInterface;
 use Ldb\Db\ForeignKeyValues;
+use Ldb\Db\TableBatch;
 use Ldb\Http\ApiException;
 use Ldb\Sql\CancellableRun;
 
@@ -142,48 +143,23 @@ final class TableController extends AbstractController
     /** @return array{affected:int} */
     public function drop(): array
     {
-        $db = $this->dbWithDatabase();
-        $types = [];
-        foreach ($db->listTables() as $t) {
-            $types[(string) $t['name']] = $t['type'] ?? 'table';
-        }
-        $n = 0;
-        foreach ($this->tablesParam() as $table) {
-            if (!isset($types[$table])) {
-                throw ApiException::notFound('Table not found: ' . $table);
-            }
-            $db->dropTable($table, $types[$table] === 'view');
-            $n++;
-        }
-        return ['affected' => $n];
+        $tables = $this->tablesParam();
+        (new TableBatch($this->dbWithDatabase()))->drop($tables);
+        return ['affected' => count($tables)];
     }
 
     /** @return array{affected:int} */
     public function truncate(): array
     {
-        $db = $this->dbWithDatabase();
-        $n = 0;
-        foreach ($this->tablesParam() as $table) {
-            $db->truncateTable($table);
-            $n++;
-        }
-        return ['affected' => $n];
+        $tables = $this->tablesParam();
+        (new TableBatch($this->dbWithDatabase()))->truncate($tables);
+        return ['affected' => count($tables)];
     }
 
     /** DELETE all rows (keeps auto-increment counters, fires triggers). @return array{affected:int} */
     public function empty(): array
     {
-        $db = $this->dbWithDatabase();
-        $affected = 0;
-        foreach ($this->tablesParam() as $table) {
-            $sql = 'DELETE FROM ' . $db->quoteTable($table);
-            try {
-                $affected += (int) $db->pdo()->exec($sql);
-            } catch (\PDOException $e) {
-                throw ApiException::dbError($e->getMessage(), $sql, $e);
-            }
-        }
-        return ['affected' => $affected];
+        return ['affected' => (new TableBatch($this->dbWithDatabase()))->empty($this->tablesParam())];
     }
 
     public function rename(): bool
@@ -194,16 +170,30 @@ final class TableController extends AbstractController
         return true;
     }
 
-    public function copy(): bool
+    /** preview=true only tells what the copy would lack. @return array{skipped:array<int,array{type:string,name:string}>,executed:bool} */
+    public function copy(): array
     {
         $db = $this->dbWithDatabase();
         $this->requireCapability($db, 'copy_table');
-        $db->copyTable(
-            $this->table(),
-            $this->request->string('new_name'),
-            $this->request->bool('with_data', true),
-            $this->request->optString('target_db'),
-        );
+        $skipped = $db->copyOmissions($this->table());
+        $preview = $this->request->bool('preview');
+        if (!$preview) {
+            @set_time_limit(0);
+            $db->copyTable(
+                $this->table(),
+                $this->request->string('new_name'),
+                $this->request->bool('with_data', true),
+                $this->request->optString('target_db'),
+            );
+        }
+        return ['skipped' => $skipped, 'executed' => !$preview];
+    }
+
+    public function move(): bool
+    {
+        $db = $this->dbWithDatabase();
+        $this->requireCapability($db, 'rename_table');
+        $db->moveTable($this->table(), $this->request->string('target_db'));
         return true;
     }
 

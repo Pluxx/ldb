@@ -21,11 +21,12 @@ import { bindMenu } from '../ui/menu.js';
 import { toast, toastError } from '../ui/toast.js';
 import { t, fmtNumber } from '../i18n/index.js';
 import { api } from '../api.js';
-import { bus, storage } from '../store.js';
+import { appStore, bus, storage } from '../store.js';
 import { connections } from '../session.js';
 import { encodeSqlParam, serverHint, absoluteUrl, MAX_LINK_SQL_BYTES } from '../share.js';
 import { makeEntry } from '../sql/history.js';
-import { href } from '../router.js';
+import { migrateSharedTabs, tabsKey } from '../sql/tabs.js';
+import { href, navigate } from '../router.js';
 import { getDatabases, getCompletions, getOverview, invalidate } from '../data.js';
 import { splitStatements } from '../sql/split.js';
 import { dialectOf, firstRowsSql } from '../ui/sqlliteral.js';
@@ -123,6 +124,7 @@ async function copySqlLink(conn, { sql, db, schema }) {
 }
 
 let cleanup = [];
+let visit = 0;
 
 export default {
   title: (ctx) => (ctx.embedded ? `${ctx.table} · ${t('table.tab.sql')}` : t('nav.sql')),
@@ -131,15 +133,19 @@ export default {
     cleanup = [clearTitleNote];
     const { conn } = ctx;
     const embedded = !!ctx.embedded;
+    const thisVisit = ++visit;
     const overview = await getOverview(conn).catch(() => null);
+    if (thisVisit !== visit) return; // left meanwhile
     const driver = overview?.info?.driver;
     const quote = driver && driver !== 'mysql' ? '"' : '`';
     // Stop needs DriverInterface::cancelBackend (not SQLite: in-process engine).
     const canCancel = !!overview?.capabilities?.cancel;
     const mod = isMac() ? '⌘' : 'Ctrl';
 
+    if (!embedded) migrateSharedTabs(storage, connections().map(tabsKey));
     const tabs = createTabStore({
-      key: embedded ? `sql.table.${conn}.${ctx.db}.${ctx.schema ? `${ctx.schema}.` : ''}${ctx.table}` : 'sql.tabs',
+      key: embedded ? `sql.table.${conn}.${ctx.db}.${ctx.schema ? `${ctx.schema}.` : ''}${ctx.table}` : tabsKey(connections().find((c) => String(c.id) === String(conn))),
+      onlyTabId: embedded ? 'q' : undefined,
       initialSql: embedded ? firstRowsSql(ctx.table, dialectOf(driver)) : '',
       db: ctx.db,
       schema: ctx.schema,
@@ -160,16 +166,19 @@ export default {
       className: 'min-h-0 flex-1',
       onChange: (v) => { const tb = tabs.active(); if (tb) { tb.sql = v; saveDebounced(); } },
       onRun: (sql) => run(sql),
-      onFormat: async (sql) => (await api('sql.format', { sql })).sql,
+      onFormat: async (sql) => (await api('sql.format', { sql, driver })).sql,
     });
     let saveTimer = null;
     const saveDebounced = () => { clearTimeout(saveTimer); saveTimer = setTimeout(tabs.save, 400); };
     cleanup.push(() => { clearTimeout(saveTimer); tabs.save(); editor.destroy(); });
+    cleanup.push(on(window, 'pagehide', tabs.save)); // reloaded right after typing
+    cleanup.push(tabs.follow(showExternalChange));
 
     // ----- results, running, side panel
     const results = createResultsPane({ conn, readOnly: ctx.readOnly, quote, dialect: driver, canCancel, activeTab: tabs.active, onStop: () => runControl.stop() });
     cleanup.push(() => results.dispose());
-    const runControl = createRunControl({ conn, canCancel, results, onRun: runSelectionOrAll });
+    const runControl = createRunControl({ conn, canCancel, results, onRun: runSelectionOrAll, hasSelection });
+    cleanup.push(on(document, 'selectionchange', runControl.showScope));
     // Esc in the editor stops the running query (autocomplete handles Esc first when open).
     editor.textarea.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && runControl.isRunning() && !e.defaultPrevented) { e.preventDefault(); runControl.stop(); }
@@ -257,7 +266,7 @@ export default {
         onDblClick: async (id) => {
           const tb = tabs.find(id);
           const name = await promptDialog({ title: t('sql.renameTab'), label: t('sql.tabName'), value: tb.title });
-          if (name) { tb.title = name; tabs.save(); refreshTabs(); }
+          if (name?.trim()) { tb.title = name.trim(); tabs.save(); refreshTabs(); }
         },
       });
     }
@@ -293,10 +302,33 @@ export default {
       return tb;
     }
     function closeTab(id) {
-      if (!tabs.remove(id)) return;
+      const { title, sql } = tabs.find(id);
+      const restore = tabs.remove(id);
+      if (!restore) return;
+      const result = results.get(id);
       results.forget(id);
-      refreshTabs();
       switchTab(tabs.activeId(), true);
+      if (!sql.trim()) return;
+      const { close } = toast.info(t('sql.tabClosed', { name: title }), {
+        action: {
+          label: t('structure.undo'),
+          onClick: () => {
+            restore();
+            if (result && !result.running) results.set(id, result);
+            switchTab(id, true);
+          },
+        },
+      });
+      cleanup.push(close);
+    }
+
+    /** Another window opened, changed or closed tabs. */
+    function showExternalChange() {
+      const { id, sql, db } = tabs.active();
+      if (id !== shownTabId) { switchTab(id, true); return; }
+      if (editor.getValue() !== sql) editor.setValue(sql);
+      if (dbSel.value !== (db || '')) { selectDatabase(db); loadCompletions(); }
+      refreshTabs();
     }
 
     /** Put a statement into the active tab when it is empty, else into a new one. @returns {object} the tab */
@@ -315,8 +347,15 @@ export default {
       return cur;
     }
 
+    /** The table's SQL tab has one editor for one table: other statements open in the SQL editor. */
+    function openInSqlEditor({ sql, db = ctx.db, saved: entry }) {
+      appStore.set({ pendingSql: { sql, db, schema: db === ctx.db ? ctx.schema : null, saved: entry } });
+      navigate(href.sql(conn));
+    }
+
     /** Open a history entry. */
     function openSql(sql, db) {
+      if (embedded) { openInSqlEditor({ sql, db }); return; }
       openStatement(sql, db);
       panel.closeDialog();
       editor.focus();
@@ -324,6 +363,7 @@ export default {
 
     /** Open a saved query; the tab stays linked to it. */
     function openSaved(e) {
+      if (embedded) { openInSqlEditor({ sql: e.sql, db: e.db, saved: e }); return; }
       const tb = openStatement(e.sql, e.db);
       tb.title = e.name;
       tb.savedId = e.id;
@@ -339,9 +379,13 @@ export default {
     }
 
     // ----- running
+    function hasSelection() {
+      const { selectionStart, selectionEnd } = editor.textarea;
+      return selectionStart !== selectionEnd;
+    }
     function runSelectionOrAll() {
       const ta = editor.textarea;
-      const sql = ta.selectionStart !== ta.selectionEnd ? ta.value.slice(ta.selectionStart, ta.selectionEnd) : ta.value;
+      const sql = hasSelection() ? ta.value.slice(ta.selectionStart, ta.selectionEnd) : ta.value;
       run(sql);
     }
 
@@ -357,7 +401,7 @@ export default {
       const risks = risksForTx(analyzeRisk(sql, driver || 'mysql'), tx);
       if (!risks.length) return true;
       guarding = true;
-      try { return await confirmRisks(risks); } finally { guarding = false; }
+      try { return await confirmRisks(risks, driver); } finally { guarding = false; }
     }
 
     async function run(text) {
@@ -369,29 +413,30 @@ export default {
       const tx = txPicker.mode();
       if (!(await confirmGuard(sql, tx))) { editor.focus(); return; }
       const tb = tabs.active();
+      const { db, schema } = tb; // the user may select another database while it runs
       const current = runControl.begin(tb.id);
       let ok = true;
       try {
         const res = await api('sql.execute', {
-          conn, db: tb.db || undefined, schema: tb.schema || undefined, sql, limit: Number(limitSel.value) || 1000,
+          conn, db: db || undefined, schema: schema || undefined, sql, limit: Number(limitSel.value) || 1000,
           tx: tx === 'none' ? undefined : tx, run_id: canCancel ? current.runId : undefined,
         });
         const items = res.results || [];
         ok = !items.some((x) => x.error) && !res.cancelled;
         const firstErr = items.findIndex((x) => x.error);
         results.set(tb.id, {
-          items, active: firstErr >= 0 ? firstErr : Math.max(0, items.findIndex((x) => x.is_result_set)),
+          items, db, schema, active: firstErr >= 0 ? firstErr : Math.max(0, items.findIndex((x) => x.is_result_set)),
           tx: res.tx || tx, rolledBack: !!res.rolled_back, cancelled: !!res.cancelled, warnings: res.warnings || [],
           elapsed: performance.now() - current.started,
         });
-        if (!res.rolled_back && splitStatements(sql, { dialect: driver }).some((s) => MUTATING.test(s.text)) && tb.db) invalidate(conn, tb.db);
+        if (!res.rolled_back && splitStatements(sql, { dialect: driver }).some((s) => MUTATING.test(s.text)) && db) invalidate(conn, db);
       } catch (e) {
         ok = false;
         results.set(tb.id, { items: [failedItem(e, sql, current)], active: 0 });
       } finally {
         runControl.end();
       }
-      panel.addHistory(makeEntry({ sql: written, db: tb.db, ok, ms: performance.now() - current.started, items: results.get(tb.id)?.items }));
+      panel.addHistory(makeEntry({ sql: written, db, ok, ms: performance.now() - current.started, items: results.get(tb.id)?.items }));
       showFinished(tb.id);
     }
 
@@ -402,10 +447,11 @@ export default {
       const sql = await withValues(written);
       if (sql === null) { editor.focus(); return; }
       const tb = tabs.active();
+      const { db, schema } = tb;
       const current = runControl.begin(tb.id);
       try {
-        const q = await api('sql.explain', { conn, db: tb.db || undefined, schema: tb.schema || undefined, sql, run_id: canCancel ? current.runId : undefined });
-        results.set(tb.id, { items: [{ ...q, label: t('sql.explain') }], active: 0 });
+        const q = await api('sql.explain', { conn, db: db || undefined, schema: schema || undefined, sql, run_id: canCancel ? current.runId : undefined });
+        results.set(tb.id, { items: [{ ...q, label: t('sql.explain') }], db, schema, active: 0 });
       } catch (e) {
         const cancelled = e.code === 'cancelled';
         results.set(tb.id, {
@@ -430,6 +476,7 @@ export default {
   },
 
   destroy() {
+    visit++;
     cleanup.forEach((fn) => { try { fn(); } catch { /* ignore */ } });
     cleanup = [];
   },

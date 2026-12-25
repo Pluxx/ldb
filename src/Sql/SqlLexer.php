@@ -87,6 +87,7 @@ final class SqlLexer
     /**
      * Minimal lexer. Tokens: ['w', WORD] unquoted word (upper-cased), ['p', char] punctuation,
      * ['q', NAME] quoted identifier (upper-cased content), ['s', ''] string literal, ['n', ''] number,
+     * ['v', '@NAME'] MySQL or T-SQL variable (MySQL "@@name" stays punctuation and word),
      * ['u', ''] PostgreSQL U&"…" identifier (its escapes hide the real name).
      * Comments and whitespace are dropped.
      * @param array<string,bool> $o
@@ -164,6 +165,13 @@ final class SqlLexer
                     $tokens[] = ['s', ''];
                     continue;
                 }
+            }
+            // "@commit" is a variable, no keyword (in PostgreSQL "@" is an operator)
+            if ($c === '@' && preg_match($this->dialect === 'sqlsrv' ? '/\G@[\w@#$]+/' : '/\G(?<!@)@[\w$.]+/', $sql, $m, 0, $i)
+                && ($this->dialect === 'sqlsrv' || $this->dialect === 'mysql')) {
+                $tokens[] = ['v', strtoupper($m[0])];
+                $i += strlen($m[0]);
+                continue;
             }
             // Words
             if (ctype_alpha($c) || $c === '_' || ord($c) >= 0x80) {

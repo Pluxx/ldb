@@ -19,7 +19,9 @@ use Ldb\Db\DriverInterface;
  *                  that depend on tables whose columns change, recreated afterwards)
  *   drop_check, drop_table, create_table, alter_table (one AlterSpec per table; SQLite rebuilds),
  *   add_index (raw index DDL: PostgreSQL, SQLite expression/partial indexes), add_check, add_fk,
- *   create_view (dependency order), create_routine, create_trigger, create_event
+ *   create_routine, create_view (dependency order), create_trigger, create_event
+ *   PostgreSQL: routines come before the tables, checks and views that can use them (bodies unchecked), or after the
+ *   tables, columns or views they need themselves; removed ones go once nothing uses them any more.
  *
  * The driver must have the target database/schema selected. buildAlterTable() of PostgreSQL
  * (modify / drop_index) and SQLite reads the target's current structure, so each table gets one
@@ -62,11 +64,15 @@ final class MigrationPlanner
             $included[] = $c;
         }
         $script = new MigrationScript($this->driver);
+        foreach (SchemaComparer::notCompared($this->src, $this->tgt, $this->opts) as $w) {
+            $script->warn($w['code'], $w['params']);
+        }
         foreach ($included as $c) {
             $this->changeWarnings($c, $script);
         }
 
-        $selection = new ChangeSelection($included);
+        // without a readable source definition there is nothing to create, so nothing may be dropped for it
+        $selection = new ChangeSelection(array_filter($included, static fn(array $c): bool => !in_array('definition_missing', (array) ($c['warnings'] ?? []), true)));
         $definitions = new TargetDefinitions($this->db, $this->src, $this->tgt, $this->opts['ignore']);
         $constraints = new ConstraintPlanner($this->db, $this->src, $this->tgt, $selection, $definitions, $script);
         $tables = new TablePlanner($this->db, $this->src, $this->tgt, $selection, $definitions, $script);
@@ -76,22 +82,43 @@ final class MigrationPlanner
         if ($separateConstraints) {
             $constraints->dropForeignKeys();
         }
+        $isPg = $this->driver === 'pgsql';
         $objects->drop('trigger');
-        $objects->drop('routine');
+        if (!$isPg) {
+            $objects->drop('routine');
+        }
         $objects->drop('event');
         $objects->dropViews();
         if ($separateConstraints) {
             $constraints->dropChecks();
         }
+        if ($isPg) {
+            $objects->dropReplacedRoutines();
+            $objects->dropRoutines(true);
+        }
         $tables->drop();
+        if ($isPg) {
+            $objects->createRoutines(ObjectPlanner::BEFORE_TABLES);
+        }
         $tables->create();
+        if ($isPg) {
+            $objects->createRoutines(ObjectPlanner::AFTER_NEW_TABLES);
+        }
         $tables->alter();
+        if ($isPg) {
+            $objects->createRoutines(ObjectPlanner::AFTER_TABLES);
+        }
         if ($separateConstraints) {
             $constraints->addChecks();
             $constraints->addForeignKeys();
         }
+        if (!$isPg) {
+            $objects->create('routine'); // a view must find its functions
+        }
         $objects->createViews();
-        $objects->create('routine');
+        if ($isPg) {
+            $objects->dropRoutines(false);
+        }
         $objects->create('trigger');
         $objects->create('event');
 

@@ -98,9 +98,10 @@ export function createSqlBar(onOpenInEditor) {
  * @param {() => object[]} o.modeItems  menu of the edit settings button
  */
 export function createToolbar({ state, readOnly, actions, filterButton, columnButtons, autoRefresh, modeItems }) {
+  const search = debounce(() => actions.search(() => searchIn.value, () => { searchIn.value = state.search; }), 350);
   const searchIn = h('input', {
     type: 'search', class: 'input input-sm w-full', placeholder: t('browse.search'), 'aria-label': t('browse.search'), dir: 'auto', value: state.search,
-    onInput: debounce(() => actions.search(() => searchIn.value, () => { searchIn.value = state.search; }), 350),
+    onInput: search,
   });
   const searchBox = h('div', { class: 'relative min-w-[8rem] flex-1 sm:max-w-xs' }, searchIn);
 
@@ -155,11 +156,11 @@ export function createToolbar({ state, readOnly, actions, filterButton, columnBu
     /** Row buttons follow the selection. */
     update() {
       const n = state.selection.length;
-      const write = state.canWrite();
+      const write = state.canChange(state.selection);
       editBtn.disabled = !write || n !== 1;
       dupBtn.disabled = n !== 1;
-      delBtn.disabled = !write || n === 0;
-      const noPk = state.result && !write;
+      delBtn.disabled = !write;
+      const noPk = state.result && !state.canWrite() && !write;
       editBtn.title = noPk ? t('browse.noPrimaryKey') : t('browse.edit');
       delBtn.title = noPk ? t('browse.noPrimaryKey') : t('browse.delete');
       const delLabel = n > 1 ? plural('browse.deleteRows', n) : t('browse.delete');
@@ -167,6 +168,9 @@ export function createToolbar({ state, readOnly, actions, filterButton, columnBu
       delBtn.setAttribute('aria-label', delLabel);
       fit.update();
     },
-    dispose: fit.dispose,
+    dispose() {
+      search.cancel(); // else the view left behind would load, and stop the load of the next one
+      fit.dispose();
+    },
   };
 }

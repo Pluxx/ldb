@@ -6,6 +6,7 @@
  */
 import { h } from '../ui/dom.js';
 import { callout } from '../ui/feedback.js';
+import { toastError } from '../ui/toast.js';
 import { openModal, confirmDialog, promptDialog } from '../ui/modal.js';
 import { t } from '../i18n/index.js';
 import { api } from '../api.js';
@@ -27,30 +28,53 @@ const baseType = (ty) => { const v = String(ty || '').toLowerCase().replace(/\(.
 const colOf = (n, name) => n.tb.columns.find((c) => c.name === name);
 const colNames = (n) => n.tb.columns.map((c) => c.name);
 const fkNames = (x) => x.rels.map((r) => r.name).filter(Boolean);
-const alter = (x, table, spec) => previewAndAlter({ ...x.base, table }, spec);
+const alter = (x, table, spec, onPartial) => previewAndAlter({ ...x.base, table }, spec, onPartial);
 const fkDialog = async (x, from, o) => openFkDialog({ meta: await loadMeta(x.base.conn, x.caps), base: x.base, table: from.tb.name, columns: colNames(from), tables: [...x.nodes.keys()], ...o });
+
+/**
+ * Ask with a dialog and execute; after an error or Cancel in the review the dialog opens again with
+ * what was entered.
+ * @template T
+ * @param {T|undefined} value  shown first
+ * @param {(value: T) => Promise<T|null>} ask
+ * @param {(value: T) => Promise<boolean>} execute
+ * @returns {Promise<T|null>} the executed value, or null when the dialog was cancelled
+ */
+async function askUntilDone(value, ask, execute) {
+  for (;;) {
+    const entered = await ask(value);
+    if (!entered) return null;
+    try {
+      if (await execute(entered)) return entered;
+    } catch (e) { toastError(e); } // no preview
+    value = entered;
+  }
+}
 
 /** New relation from `from`(.fromCol) to `to`(.toCol; header = its primary key). */
 export async function relate(x, from, fromCol, to, toCol) {
   const src = fromCol && colOf(from, fromCol);
   const dst = to && (toCol ? colOf(to, toCol) : to.tb.columns.find((c) => c.primary));
-  const fk = await fkDialog(x, from, {
+  const fk = await askUntilDone({ name: '', columns: fromCol ? [fromCol] : [], ref_table: to ? to.tb.name : '', ref_columns: toCol ? [toCol] : null }, (value) => fkDialog(x, from, {
     names: fkNames(x),
     title: t('erd.newRelationTitle', { table: from.tb.name }),
     notice: src && dst && baseType(src.type) !== baseType(dst.type) ? callout('warning', t('erd.typeMismatch', { from: src.type, to: dst.type })) : null,
-    value: { name: '', columns: fromCol ? [fromCol] : [], ref_table: to ? to.tb.name : '', ref_columns: toCol ? [toCol] : null },
-  });
-  if (fk && await alter(x, from.tb.name, { add_fk: [fk] })) await x.done(t('erd.relationAdded'), from.tb.name);
+    value,
+  }), (entered) => alter(x, from.tb.name, { add_fk: [entered] }));
+  if (fk) await x.done(t('erd.relationAdded'), from.tb.name);
 }
 
 /** Edit = drop + add in one AlterSpec (drivers emit the DROP first; SQLite rebuilds once). */
 export async function editRel(x, { r, from }) {
-  const fk = await fkDialog(x, from, {
+  let dropped = false; // MySQL: the old one is gone even when adding the new one fails
+  const original = { name: r.name, columns: r.from_columns, ref_table: r.to_table, ref_columns: r.to_columns, on_delete: r.on_delete, on_update: r.on_update };
+  const fk = await askUntilDone(original, (value) => fkDialog(x, from, {
     names: fkNames(x).filter((n) => n !== r.name),
     title: t('erd.editRelationTitle', { name: r.name }), submitLabel: t('common.save'),
-    value: { name: r.name, columns: r.from_columns, ref_table: r.to_table, ref_columns: r.to_columns, on_delete: r.on_delete, on_update: r.on_update },
-  });
-  if (fk && await alter(x, r.from_table, { drop_fk: [r.name], add_fk: [fk] })) await x.done(t('erd.relationUpdated', { name: fk.name || r.name }), r.from_table);
+    value,
+  }), (entered) => alter(x, r.from_table, { ...(dropped ? {} : { drop_fk: [r.name] }), add_fk: [entered] }, () => { dropped = true; }));
+  if (!fk && dropped) await x.done(t('erd.relationDropped', { name: r.name }), r.from_table);
+  if (fk) await x.done(t('erd.relationUpdated', { name: fk.name || r.name }), r.from_table);
 }
 
 export async function dropRel(x, { r }) {
@@ -73,8 +97,10 @@ export function relDetails(x, { r }) {
 
 export async function addColumn(x, n) {
   const meta = await loadMeta(x.base.conn, x.caps);
-  const d = await openColumnDialog({ title: t('structure.col.newTitle'), def: blankColumn(meta.prof), meta, otherNames: colNames(n), submitLabel: t('structure.col.add') });
-  if (d && await alter(x, n.tb.name, { add: [toDefinition(d, meta.prof)] })) await x.done(t('erd.columnAdded', { name: String(d.name).trim() }), n.tb.name);
+  const d = await askUntilDone(blankColumn(meta.prof),
+    (def) => openColumnDialog({ title: t('structure.col.newTitle'), def, meta, otherNames: colNames(n), submitLabel: t('structure.col.add') }),
+    (entered) => alter(x, n.tb.name, { add: [toDefinition(entered, meta.prof)] }));
+  if (d) await x.done(t('erd.columnAdded', { name: String(d.name).trim() }), n.tb.name);
 }
 
 export async function renameTable(x, n) {

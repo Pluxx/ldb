@@ -91,6 +91,80 @@ final class SqlTransactionCancelTest extends TestCase
         $this->assertSame(0, $this->rowCount($db, $q));
     }
 
+    /** @return array<string,array{0:string}> */
+    public function manyResultsProvider(): array
+    {
+        return ['mysql' => ['LDB_TEST_MYSQL'], 'mariadb' => ['LDB_TEST_MARIADB'], 'sqlsrv' => ['LDB_TEST_SQLSRV']];
+    }
+
+    /** @dataProvider manyResultsProvider */
+    public function testAnErrorAfterTheLastKeptResultCounts(string $engine): void
+    {
+        [$db, $q] = $this->tableFixture($engine);
+        $selects = str_repeat('SELECT 1; ', 105);
+        $script = static function (string $end) use ($db, $q, $selects): array {
+            if ($db::id() === 'sqlsrv') {
+                return ["DECLARE @x int = 1; INSERT INTO $q VALUES (@x, 'a'); $selects $end"];
+            }
+            $db->pdo()->exec("DROP PROCEDURE IF EXISTS ldb_many");
+            $db->pdo()->exec("CREATE PROCEDURE ldb_many() BEGIN INSERT INTO $q VALUES (1, 'a'); $selects $end END");
+            return ['CALL ldb_many()'];
+        };
+        if ($db::id() === 'mysql') {
+            $this->cleanup[] = static function () use ($db): void {
+                $db->pdo()->exec('DROP PROCEDURE IF EXISTS ldb_many');
+            };
+        }
+        $res = (new ScriptRunner($db))->run($script("INSERT INTO $q VALUES (1, 'duplicate key');"), ['tx' => 'atomic']);
+        $this->assertNotNull($res['results'][0]['error']);
+        $this->assertTrue($res['rolled_back']);
+        $this->assertSame(0, $this->rowCount($db, $q));
+
+        $res = (new ScriptRunner($db))->run($script(''));
+        $this->assertCount(99, $res['results'][0]['more_results']);
+        $this->assertStringContainsString('5 more results', $res['warnings'][0]);
+    }
+
+    public function testACommitInsideAProcedureIsNotReportedAsRolledBack(): void
+    {
+        [$db, $q] = $this->tableFixture('LDB_TEST_MYSQL');
+        $db->pdo()->exec("CREATE PROCEDURE ldb_commits() BEGIN INSERT INTO $q VALUES (1, 'a'); COMMIT; END");
+        $this->cleanup[] = static function () use ($db): void {
+            $db->pdo()->exec('DROP PROCEDURE ldb_commits');
+        };
+        $this->assertFalse((new ScriptRunner($db))->run(['CALL ldb_commits()'], ['tx' => 'dryrun'])['rolled_back']);
+        $this->assertSame(1, $this->rowCount($db, $q));
+    }
+
+    public function testDryRunNamesTablesThatCannotRollBack(): void
+    {
+        [$db, $q] = $this->tableFixture('LDB_TEST_MYSQL');
+        $db->pdo()->exec("ALTER TABLE $q ENGINE=MyISAM");
+        $res = (new ScriptRunner($db))->run(["INSERT INTO $q VALUES (1, 'a')"], ['tx' => 'dryrun']);
+        $this->assertStringContainsString('could NOT be rolled back', implode($res['warnings']));
+        $this->assertSame(1, $this->rowCount($db, $q));
+
+        $warnings = (new ScriptRunner($db))->run(["SELECT CAST('x' AS SIGNED)", 'SHOW WARNINGS'])['results'][1]['rows'];
+        $this->assertSame(1292, (int) $warnings[0][1]);
+    }
+
+    public function testStopOnErrorInsideASqlServerBatch(): void
+    {
+        [$db, $q] = $this->tableFixture('LDB_TEST_SQLSRV');
+        $failing = "DECLARE @x int = 1; INSERT INTO $q VALUES (@x, 'a'); SELECT 1/0; INSERT INTO $q VALUES (@x + 1, 'b')";
+        $res = (new ScriptRunner($db))->run([$failing, 'SELECT 1']);
+        $this->assertCount(1, $res['results']);
+        $this->assertSame(1, $this->rowCount($db, $q));
+
+        $caught = "BEGIN TRAN; BEGIN TRY SELECT 1/0; END TRY BEGIN CATCH INSERT INTO $q VALUES (5, 'log'); END CATCH; COMMIT";
+        $this->assertNull((new ScriptRunner($db))->run([$caught])['results'][0]['error']);
+        $this->assertSame(2, $this->rowCount($db, $q));
+
+        $db->pdo()->exec("DELETE FROM $q");
+        (new ScriptRunner($db))->run([$failing], ['stop_on_error' => false]);
+        $this->assertSame(2, $this->rowCount($db, $q));
+    }
+
     /** @dataProvider engineProvider */
     public function testAtomicCommitsWhenEverythingSucceeds(string $engine): void
     {

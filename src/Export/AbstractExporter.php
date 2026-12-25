@@ -7,6 +7,9 @@ namespace Ldb\Export;
 use Ldb\Db\ColumnKind;
 use Ldb\Db\DriverInterface;
 use Ldb\Db\PdoAttr;
+use Ldb\Db\PgSqlDriver;
+use Ldb\Db\SqliteDriver;
+use Ldb\Db\SqliteNumbers;
 use PDO;
 
 /**
@@ -115,7 +118,8 @@ abstract class AbstractExporter implements ExporterInterface
 
     /**
      * @param string[] $tables
-     * @return array list of ['name'=>string,'sql'=>string,'table'=>?string,'where'=>string]
+     * @return array list of ['name'=>string,'sql'=>string,'table'=>?string,'where'=>string]; a source may name its
+     *         columns ('columns' => string[]), otherwise they are those of the table
      */
     protected function sources(array $tables): array
     {
@@ -148,6 +152,7 @@ abstract class AbstractExporter implements ExporterInterface
         $tableColumns = $this->driverId === 'mysql' && $source['table'] !== null
             ? $this->tableInfoSafe($source['table'])['columns'] ?? []
             : [];
+        [$sql, $columnCount] = $this->exactSql($source);
         $pdo = $this->db->pdo();
         $restore = null;
         $buffered = $this->driverId === 'mysql' ? PdoAttr::mysql('ATTR_USE_BUFFERED_QUERY') : null;
@@ -161,13 +166,16 @@ abstract class AbstractExporter implements ExporterInterface
             }
         }
         try {
-            $st = $pdo->query($source['sql']);
-            if ($st === false) {
-                throw new \RuntimeException('Query failed: ' . $source['sql']);
-            }
+            $st = $this->open($sql);
             $meta = $this->columnMeta($st);
+            if ($columnCount !== null) {
+                $meta = array_slice($meta, 0, SqliteNumbers::visible(count($meta), $columnCount));
+            }
             $names = array_column($meta, 'name');
             $kinds = $this->columnKinds($meta, $tableColumns);
+            $shortFloats = $this->db instanceof PgSqlDriver && $this->db->sendsLongFloats()
+                ? array_intersect(array_column($meta, 'native_type'), ['float4', 'float8'])
+                : [];
             $started = false;
             if ($names) {
                 $onColumns($names);
@@ -179,7 +187,11 @@ abstract class AbstractExporter implements ExporterInterface
                     $kinds = array_fill(0, count($row), ColumnKind::PLAIN);
                     $started = true;
                 }
+                if ($shortFloats !== []) {
+                    $row = $this->shortFloats($row, $shortFloats);
+                }
                 if ($this->driverId === 'sqlite') {
+                    $row = $columnCount === null ? $row : SqliteNumbers::decode($row, $columnCount);
                     $kinds = $this->sqliteKinds($st, $row);
                 }
                 $onRow($row, $kinds);
@@ -197,6 +209,38 @@ abstract class AbstractExporter implements ExporterInterface
                 }
             }
         }
+    }
+
+    protected function open(string $sql): \PDOStatement
+    {
+        $statement = $this->db->pdo()->query($sql);
+        if ($statement === false) {
+            throw new \RuntimeException('Query failed: ' . $sql);
+        }
+        return $statement;
+    }
+
+    /** @return array{0:string,1:?int} [query, columns of it to export; null = all] */
+    private function exactSql(array $source): array
+    {
+        if (!$this->db instanceof SqliteDriver || $source['table'] === null || PHP_VERSION_ID >= 80100) {
+            return [$source['sql'], null];
+        }
+        $columns = array_map(
+            [$this->db, 'quoteIdentifier'],
+            $source['columns'] ?? array_column($this->tableInfoSafe($source['table'])['columns'] ?? [], 'name'),
+        );
+        $selected = isset($source['columns']) ? implode(', ', $columns) : '*';
+        return $columns === [] ? [$source['sql'], null] : [SqliteNumbers::select($source['sql'], $selected, $columns), count($columns)];
+    }
+
+    /** @param array<int,string> $types position => float type */
+    private function shortFloats(array $row, array $types): array
+    {
+        foreach ($types as $i => $type) {
+            $row[$i] = is_string($row[$i]) ? PgSqlDriver::shortFloat($row[$i], $type) : $row[$i];
+        }
+        return $row;
     }
 
     /** @return array<int,array> metadata of every result column, empty when the driver cannot tell */
@@ -257,8 +301,10 @@ abstract class AbstractExporter implements ExporterInterface
             if (in_array('blob', (array) ($meta['flags'] ?? []), true)) {
                 $kinds[$i] = ColumnKind::BINARY;
                 $row[$i] = (string) $value;
-            } elseif ($isOldPhp && ($meta['native_type'] ?? null) === 'double' && stripos((string) $value, 'inf') !== false) {
-                $row[$i] = $value[0] === '-' ? -INF : INF;
+            } elseif ($isOldPhp && ($meta['native_type'] ?? null) === 'integer') {
+                $row[$i] = (int) $value;
+            } elseif ($isOldPhp && ($meta['native_type'] ?? null) === 'double') {
+                $row[$i] = stripos((string) $value, 'inf') === false ? (float) $value : ($value[0] === '-' ? -INF : INF);
             }
         }
         return $kinds;

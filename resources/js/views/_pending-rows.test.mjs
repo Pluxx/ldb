@@ -108,3 +108,11 @@ test('discardAll restores the original values', () => {
   assert.equal(p.count(), 0);
   assert.equal(p.rows().length, 3);
 });
+
+test('reverting the cell the server refused clears its mark', () => {
+  const { p, edit } = setup();
+  edit(0, 1, 'X');
+  p.setFailed(0);
+  assert.ok(p.revertCell(0, 1));
+  assert.equal(p.isFailed(0), false);
+});

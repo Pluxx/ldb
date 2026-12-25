@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Ring, computeRates, deltaRatio, derive, niceStep, niceTicks, extent, stack, scale, nearest, linePath, areaPath, summary } from './_monitor-math.js';
+import { Ring, computeRates, deltaRatio, derive, niceStep, niceTicks, extent, stack, scale, nearest, linePath, areaPath, summary, latest, withMinSpan } from './_monitor-math.js';
 
 const snap = (ts, uptime, counters, gauges = {}) => ({ ts, uptime, counters, gauges });
 
@@ -102,4 +102,19 @@ test('scale, nearest, paths and summary', () => {
   assert.equal(areaPath(pts, () => 0, (p) => p.v, id, id), 'M40.0,2.0L50.0,5.0L50.0,0.0L40.0,0.0Z');
   assert.deepEqual(summary(pts, 'v'), { min: 1, max: 5, last: 5 });
   assert.equal(summary([{ ts: 1 }], 'v'), null);
+});
+
+test('latest does not look behind a reset', () => {
+  const pts = [{ v: 1 }, { v: 2 }, { v: null }, { v: null }];
+  assert.equal(latest(pts, 'v'), 2);
+  assert.equal(latest(pts, 'v', 2), null);
+  assert.equal(latest([{ v: 2 }, { v: null, reset: true }], 'v'), null);
+  assert.equal(latest([{ v: 2 }, { v: 5, reset: true }], 'v'), 5, 'a gauge is current');
+  assert.equal(latest([], 'v'), null);
+});
+
+test('withMinSpan stays at or above 0', () => {
+  assert.deepEqual(withMinSpan([99, 100], 5), [95, 100]);
+  assert.deepEqual(withMinSpan([1, 2], 5), [0, 5]);
+  assert.deepEqual(withMinSpan([20, 80], 5), [20, 80]);
 });

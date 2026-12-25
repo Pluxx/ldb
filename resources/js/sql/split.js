@@ -8,6 +8,8 @@
  * @module sql/split
  */
 
+import { batchGroups, skipBlockComment } from './tsql.js';
+
 const IDENT = /[A-Za-z0-9_$\u0080-￿]/;
 const SPACE = /\s/;
 
@@ -158,18 +160,27 @@ class Blocks {
 /**
  * Split SQL into statements.
  * @param {string} sql
- * @param {string|{dialect?: string}} [opts]  dialect: mysql | mariadb | pgsql | sqlite | sqlsrv;
- *        omitted = unknown (tolerant union of the rules)
+ * @param {string|{dialect?: string, batches?: boolean}} [opts]  dialect: mysql | mariadb | pgsql | sqlite | sqlsrv;
+ *        omitted = unknown (tolerant union of the rules); batches: false = the single statements also with GO lines
  * @returns {{start: number, end: number, text: string}[]}  end is exclusive, excludes the delimiter.
- *          SQL Server scripts with GO lines: one entry per batch.
+ *          SQL Server scripts with GO lines: one entry per batch (also for "GO 5", which the server runs
+ *          five times). Statements sharing a T-SQL variable are separate here, but one for the server
+ *          (see statementAt).
  */
 export function splitStatements(sql, opts = {}) {
+  return split(sql, opts).entries;
+}
+
+/** @returns {{entries: {start: number, end: number, text: string}[], batches: boolean}}  batches: cut at GO lines */
+function split(sql, opts) {
   const d = normDialect(typeof opts === 'string' ? opts : opts?.dialect);
   const mysqlish = d === 'mysql' || d === '';
   const dollar = d === 'pgsql' || d === '';
   const brackets = d === 'sqlsrv' || d === 'sqlite';
   const backtick = mysqlish || d === 'sqlite';
   const goLines = d === 'sqlsrv' || d === '';
+  const nested = d === 'pgsql' || d === 'sqlsrv';
+  const goLine = /[ \t]*GO(?:[ \t]+\d+)?[ \t]*(?:--[^\n]*)?(?:\r?\n|$)/iy;
   const out = [];
   const batches = [];
   const n = sql.length;
@@ -187,7 +198,8 @@ export function splitStatements(sql, opts = {}) {
     const c2 = sql[i + 1];
     // GO line (SQL Server batch separator)
     if (goLines && (i === 0 || sql[i - 1] === '\n')) {
-      const m = /^[ \t]*GO(?:[ \t]+\d+)?[ \t]*(?:\r?\n|$)/i.exec(sql.slice(i, i + 64));
+      goLine.lastIndex = i;
+      const m = goLine.exec(sql);
       if (m) {
         push(out, start, i);
         push(batches, batchStart, i);
@@ -224,13 +236,7 @@ export function splitStatements(sql, opts = {}) {
       continue;
     }
     if (c === '/' && c2 === '*') {
-      let depth = 1;
-      i += 2;
-      while (i < n && depth > 0) {
-        if (sql[i] === '*' && sql[i + 1] === '/') { depth--; i += 2; }
-        else if (d === 'pgsql' && sql[i] === '/' && sql[i + 1] === '*') { depth++; i += 2; }
-        else i++;
-      }
+      i = skipBlockComment(sql, i, nested);
       continue;
     }
     // delimiter
@@ -282,23 +288,31 @@ export function splitStatements(sql, opts = {}) {
     i++;
   }
   push(out, start, n);
-  if (d === 'sqlsrv' && sawGo) {
+  if (d === 'sqlsrv' && sawGo && opts?.batches !== false) {
     push(batches, batchStart, n);
-    return batches;
+    return { entries: batches, batches: true };
   }
-  return out;
+  return { entries: out, batches: false };
 }
 
 /**
- * The statement containing (or immediately preceding) a cursor offset.
+ * The statement containing (or immediately preceding) a cursor offset; on SQL Server with the statements
+ * it shares variables with, as the server needs them together.
  * @param {string} sql
  * @param {number} pos  caret offset
  * @param {string|{dialect?: string}} [opts]  see splitStatements
  * @returns {{start: number, end: number, text: string}|null}
  */
 export function statementAt(sql, pos, opts) {
-  const all = splitStatements(sql, opts);
+  let { entries: all, batches } = split(sql, opts);
   if (!all.length) return null;
+  if (!batches && normDialect(typeof opts === 'string' ? opts : opts?.dialect) === 'sqlsrv') { // variables end with their batch
+    all = batchGroups(all.map((s) => s.text)).map(([first, last]) => {
+      const { start } = all[first];
+      const { end } = all[last];
+      return { start, end, text: sql.slice(start, end) };
+    });
+  }
   let best = all[0];
   for (const s of all) {
     if (pos >= s.start && pos <= s.end + 1) return s; // +1: caret right after ";"

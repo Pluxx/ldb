@@ -198,6 +198,20 @@ final class MySqlCatalog
         return $out;
     }
 
+    public function objectSqlMode(string $name, string $type): string
+    {
+        [$table, $prefix] = ['trigger' => ['TRIGGERS', 'TRIGGER'], 'event' => ['EVENTS', 'EVENT']][$type] ?? ['ROUTINES', 'ROUTINE'];
+        $params = [$this->db->requireDb(), $name];
+        if ($prefix === 'ROUTINE') {
+            $params[] = strtoupper($type);
+        }
+        return (string) $this->db->fetchValue(
+            "SELECT SQL_MODE FROM information_schema.$table WHERE {$prefix}_SCHEMA = ? AND {$prefix}_NAME = ?"
+                . ($prefix === 'ROUTINE' ? ' AND ROUTINE_TYPE = ?' : ''),
+            $params,
+        );
+    }
+
     public function tableInfo(string $table): array
     {
         $db = $this->db->requireDb();

@@ -87,6 +87,11 @@ final class Normalizer
     /** Expression text for comparison: outer parentheses, whitespace and "now()" spellings unified. */
     public static function expression(string $e): string
     {
+        return self::outsideLiterals($e, [self::class, 'plainExpression']);
+    }
+
+    private static function plainExpression(string $e): string
+    {
         $e = strtolower(trim((string) preg_replace('/\s+/', ' ', $e)));
         while (strlen($e) >= 2 && $e[0] === '(' && substr($e, -1) === ')' && self::balanced(substr($e, 1, -1))) {
             $e = trim(substr($e, 1, -1));
@@ -94,6 +99,25 @@ final class Normalizer
         $e = (string) preg_replace('/\b(current_timestamp|localtimestamp|localtime|current_date|current_time)\s*\(\s*\)/', '$1', $e);
         $e = (string) preg_replace('/\bnow\s*\(\s*\)/', 'current_timestamp', $e);
         return (string) preg_replace('/\s*([(),])\s*/', '$1', $e);
+    }
+
+    private static function collapse(string $sql): string
+    {
+        return self::outsideLiterals($sql, static fn(string $s): string => trim((string) preg_replace('/\s+/', ' ', $s)));
+    }
+
+    /** Apply $normalise to SQL whose string literals are masked, so that they stay as they are. */
+    private static function outsideLiterals(string $sql, callable $normalise): string
+    {
+        $literals = [];
+        $masked = preg_replace_callback("~--[^\n]*|/\*.*?\*/|'(?:[^'\\\\]++|\\\\.|'')*+'~s", static function (array $m) use (&$literals): string {
+            if ($m[0][0] !== "'") {
+                return $m[0]; // a comment, whose apostrophes start no literal
+            }
+            $literals[] = $m[0];
+            return "\x01" . (count($literals) - 1) . "\x01";
+        }, $sql);
+        return (string) preg_replace_callback('/\x01(\d+)\x01/', static fn(array $m): string => $literals[(int) $m[1]], $normalise($masked ?? $sql));
     }
 
     private static function balanced(string $s): bool
@@ -125,7 +149,7 @@ final class Normalizer
         return null;
     }
 
-    /** What a column has beyond the usual parts, as SQL: INVISIBLE, SRID, column CHECK, GENERATED ALWAYS AS IDENTITY. */
+    /** What a column has beyond the usual parts, as SQL: INVISIBLE, SRID, column CHECK, GENERATED ALWAYS AS IDENTITY, AUTOINCREMENT (SQLite). */
     public static function attributes(array $col): string
     {
         $attributes = (array) ($col['attributes'] ?? []);
@@ -137,10 +161,13 @@ final class Normalizer
             $parts[] = 'SRID ' . $attributes['srid'];
         }
         if (isset($attributes['check'])) {
-            $parts[] = 'CHECK (' . trim((string) preg_replace('/\s+/', ' ', $attributes['check'])) . ')';
+            $parts[] = 'CHECK (' . self::collapse((string) $attributes['check']) . ')';
         }
         if (stripos((string) ($col['extra'] ?? ''), 'GENERATED ALWAYS AS IDENTITY') !== false) {
             $parts[] = 'GENERATED ALWAYS AS IDENTITY';
+        }
+        if (preg_match('/\bAUTOINCREMENT\b/i', (string) ($col['extra'] ?? ''))) {
+            $parts[] = 'AUTOINCREMENT';
         }
         return implode(' ', $parts);
     }
@@ -166,7 +193,7 @@ final class Normalizer
         }
         $extra = (string) ($col['extra'] ?? '');
         $stored = !empty($col['stored']) || stripos($extra, 'STORED') !== false || stripos($extra, 'PERSISTENT') !== false;
-        return ($stored ? 'stored:' : 'virtual:') . trim((string) preg_replace('/\s+/', ' ', $g));
+        return ($stored ? 'stored:' : 'virtual:') . self::collapse($g);
     }
 
     /**
@@ -188,10 +215,11 @@ final class Normalizer
             $s = (string) preg_replace("/\\s+STARTS\\s+'[^']*'/i", '', $s);
             $s = (string) preg_replace('/\bALGORITHM\s*=\s*UNDEFINED\s+/i', '', $s);
         }
-        $s = trim((string) preg_replace('/\s+/', ' ', $s));
-        $s = rtrim($s, "; \t\n\r");
-        // "( x" / "x )" spacing differences from pretty printers
-        return (string) preg_replace('/\(\s+/', '(', (string) preg_replace('/\s+\)/', ')', $s));
+        return self::outsideLiterals($s, static function (string $s): string {
+            $s = rtrim(trim((string) preg_replace('/\s+/', ' ', $s)), "; \t\n\r");
+            // "( x" / "x )" spacing differences from pretty printers
+            return (string) preg_replace('/\(\s+/', '(', (string) preg_replace('/\s+\)/', ')', $s));
+        });
     }
 
     /** Remove a MySQL "DEFINER=user@host" clause. */
@@ -208,15 +236,8 @@ final class Normalizer
     /** Remove `db`. (MySQL) or "schema". / schema. (PostgreSQL) qualifiers of the snapshot's own namespace. */
     public static function unqualify(string $sql, string $driver, ?string $database, ?string $schema): string
     {
-        if ($driver === 'mysql' && $database !== null && $database !== '') {
-            $sql = str_replace('`' . str_replace('`', '``', $database) . '`.', '', $sql);
-        } elseif ($driver === 'pgsql' && $schema !== null && $schema !== '') {
-            $sql = str_replace('"' . str_replace('"', '""', $schema) . '".', '', $sql);
-            if (preg_match('/^[a-z_][a-z0-9_$]*$/', $schema)) {
-                $sql = (string) preg_replace('/(?<![\w"$.])' . preg_quote($schema, '/') . '\.(?=["a-z_])/i', '', $sql);
-            }
-        }
-        return $sql;
+        $namespace = (string) ($driver === 'mysql' ? $database : ($driver === 'pgsql' ? $schema : null));
+        return $namespace === '' ? $sql : self::replaceQualifier($sql, $driver, $namespace, '');
     }
 
     /**
@@ -225,21 +246,40 @@ final class Normalizer
      */
     public static function retarget(string $sql, string $driver, ?string $fromDb, ?string $fromSchema, ?string $toDb, ?string $toSchema): string
     {
-        if ($driver === 'mysql' && $fromDb !== null && $fromDb !== '' && $toDb !== null && $toDb !== '' && $fromDb !== $toDb) {
-            $q = static fn(string $n): string => '`' . str_replace('`', '``', $n) . '`';
-            $sql = str_replace($q($fromDb) . '.', $q($toDb) . '.', $sql);
-            if (preg_match('/^[A-Za-z0-9_$]+$/', $fromDb)) {
-                // unquoted qualifier as typed in a routine/trigger head
-                $sql = (string) preg_replace('/(?<![\w`$.])' . preg_quote($fromDb, '/') . '\.(?=[`A-Za-z_])/', $q($toDb) . '.', $sql);
-            }
-        } elseif ($driver === 'pgsql' && $fromSchema !== null && $fromSchema !== '' && $toSchema !== null && $toSchema !== '' && $fromSchema !== $toSchema) {
-            $q = static fn(string $n): string => '"' . str_replace('"', '""', $n) . '"';
-            $sql = str_replace($q($fromSchema) . '.', $q($toSchema) . '.', $sql);
-            if (preg_match('/^[a-z_][a-z0-9_$]*$/', $fromSchema)) {
-                $sql = (string) preg_replace('/(?<![\w"$.])' . preg_quote($fromSchema, '/') . '\.(?=["a-z_])/i', $q($toSchema) . '.', $sql);
-            }
+        [$from, $to] = $driver === 'mysql' ? [(string) $fromDb, (string) $toDb] : ($driver === 'pgsql' ? [(string) $fromSchema, (string) $toSchema] : ['', '']);
+        if ($from === '' || $to === '' || $from === $to) {
+            return $sql;
         }
-        return $sql;
+        $quote = $driver === 'mysql' ? '`' : '"';
+        return self::replaceQualifier($sql, $driver, $from, $quote . str_replace($quote, $quote . $quote, $to) . $quote . '.');
+    }
+
+    /**
+     * Replace the qualifier "$namespace." except in string literals (other than 'seq'::regclass) and comments. An
+     * alias or table of the same name can be a qualifier too: then only where a table or routine must be meant.
+     */
+    private static function replaceQualifier(string $sql, string $driver, string $namespace, string $replacement): string
+    {
+        $isMySql = $driver === 'mysql';
+        $quote = $isMySql ? '`' : '"';
+        $name = '(?<!\.)' . preg_quote($quote . str_replace($quote, $quote . $quote, $namespace) . $quote, '~');
+        if (preg_match($isMySql ? '/^[A-Za-z0-9_$]+$/' : '/^[a-z_][a-z0-9_$]*$/', $namespace)) {
+            $name = '(?:' . $name . '|(?<![\w"`$.@])' . ($isMySql ? '' : '(?i)') . preg_quote($namespace, '~') . '(?![\w$`"]))';
+        }
+        $skip = $isMySql
+            ? "(?:'(?:[^'\\\\]++|\\\\.|'')*+'|\"(?:[^\"\\\\]++|\\\\.|\"\")*+\"|--\s[^\n]*|\#[^\n]*|/\*.*?\*/)(*SKIP)(*F)|"
+            : "(?:\b[eE]'(?:[^'\\\\]++|\\\\.|'')*+'|'(?:[^']++|'')*+'|--[^\n]*|/\*.*?\*/)(*SKIP)(*F)|";
+        $quoted = '|' . $quote . '(?:[^' . $quote . ']|' . $quote . $quote . ')+' . $quote . '(*SKIP)(*F)'; // "--" or "'" in it start nothing
+        $identifier = '(?:`(?:[^`]|``)+`|"(?:[^"]|"")+"|[A-Za-z_][\w$]*)';
+        $qualifier = $name . '\.(?=[`"A-Za-z_])';
+        if (preg_match('~' . $skip . $name . '(?!\.)' . $quoted . '~s', $sql)) {
+            $qualifier = '(?:\b(?i:FROM|JOIN|INTO|UPDATE|TABLE|CALL|PROCEDURE|FUNCTION|TRIGGER|VIEW|EVENT|EXISTS|REFERENCES|SETOF|RETURNS|ONLY)[\s(]+\K' . $qualifier
+                . '|' . $name . '\.(?=' . $identifier . '\s*[.(])'
+                . '|\b(?i:ON)\s+\K' . $name . '\.(?=' . $identifier . '\s+(?i:FOR|FROM|REFERENCING|USING)\b))';
+        }
+        $replacement = str_replace(['\\', '$'], ['\\\\', '\\$'], $replacement);
+        $sql = preg_replace('~' . $skip . $qualifier . $quoted . '~s', $replacement, $sql) ?? $sql;
+        return $isMySql ? $sql : (preg_replace("~'\K" . $name . "\.(?=[^']+'::regclass)~", $replacement, $sql) ?? $sql);
     }
 
     /**
@@ -250,7 +290,8 @@ final class Normalizer
     public static function isAutoName(string $name, string $table, string $driver, string $kind): bool
     {
         if ($driver === 'sqlite') {
-            return $kind === 'fk' || stripos($name, 'sqlite_autoindex_') === 0;
+            // an unnamed CHECK goes by its expression, see SchemaReader
+            return $kind === 'fk' || ($kind === 'check' && strncmp($name, '(', 1) === 0) || stripos($name, 'sqlite_autoindex_') === 0;
         }
         $t = preg_quote($table, '/');
         if ($driver === 'pgsql') {
@@ -272,7 +313,7 @@ final class Normalizer
     /** CHECK constraint text for comparison. */
     public static function check(string $def): string
     {
-        $s = trim((string) preg_replace('/\s+/', ' ', $def));
+        $s = self::collapse($def);
         if (preg_match('/^CHECK\s*(.*)$/is', $s, $m)) {
             $s = trim($m[1]);
         }
@@ -288,7 +329,10 @@ final class Normalizer
         }
         $s = self::unqualify($ddl, $driver, null, $schema);
         $s = (string) preg_replace('/^\s*CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|\S+)\s+ON\s+/i', 'CREATE $1INDEX ON ', $s);
-        return trim((string) preg_replace('/\s+/', ' ', $s));
+        return self::outsideLiterals($s, static function (string $s) use ($driver): string {
+            $s = trim((string) preg_replace('/\s+/', ' ', $s));
+            return $driver === 'pgsql' ? $s : strtolower($s); // PostgreSQL writes names in one way, with quotes where case matters
+        });
     }
 
     /** Whether $sql mentions identifier $name as a word (case-insensitive), quoted or not. */

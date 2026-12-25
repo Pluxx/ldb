@@ -7,6 +7,8 @@ namespace Ldb\Db;
 /** Reads tables, indexes, foreign keys and stored objects of the current schema from the sys.* views. */
 final class SqlSrvCatalog
 {
+    public const DISABLED_CONSTRAINT = 'disabled state of constraint';
+
     private SqlSrvDriver $db;
 
     public function __construct(SqlSrvDriver $db)
@@ -26,11 +28,12 @@ final class SqlSrvCatalog
                       WHERE p.object_id = o.object_id AND p.index_id > 1) * 8192 AS index_size,
                     (SELECT SUM(a.total_pages - a.used_pages) FROM sys.partitions p JOIN sys.allocation_units a ON a.container_id = p.partition_id
                       WHERE p.object_id = o.object_id) * 8192 AS free_size,
-                    CASE WHEN OBJECTPROPERTY(o.object_id, 'TableHasIdentity') = 1
+                    CASE WHEN ic.object_id IS NOT NULL
                          THEN CAST(IDENT_CURRENT(QUOTENAME(s.name) + '.' + QUOTENAME(o.name)) AS bigint)
-                              + CAST(IDENT_INCR(QUOTENAME(s.name) + '.' + QUOTENAME(o.name)) AS bigint) END AS auto_increment
+                              + CASE WHEN ic.last_value IS NULL THEN 0 ELSE CAST(ic.increment_value AS bigint) END END AS auto_increment
              FROM sys.objects o
              JOIN sys.schemas s ON s.schema_id = o.schema_id
+             LEFT JOIN sys.identity_columns ic ON ic.object_id = o.object_id
              LEFT JOIN sys.extended_properties ep ON ep.class = 1 AND ep.major_id = o.object_id AND ep.minor_id = 0
                   AND ep.name = 'MS_Description'
              WHERE s.name = ? AND o.type IN ('U', 'V') AND o.is_ms_shipped = 0
@@ -327,7 +330,7 @@ final class SqlSrvCatalog
     {
         return $this->db->fetchAll(
             "SELECT c.column_id, c.name, TYPE_NAME(c.user_type_id) AS type, c.max_length, c.precision, c.scale,
-                    c.is_nullable, c.is_identity, c.is_computed, cc.definition AS computed_def, cc.is_persisted,
+                    c.is_nullable, c.is_identity, c.is_computed, c.is_sparse, cc.definition AS computed_def, cc.is_persisted,
                     dc.definition AS default_def, dc.name AS default_name, c.collation_name,
                     CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS nvarchar(128)) AS db_collation,
                     CAST(ep.value AS nvarchar(max)) AS comment,
@@ -368,6 +371,28 @@ final class SqlSrvCatalog
         }
         unset($i);
         return $idx;
+    }
+
+    /**
+     * Parts of a table that its CREATE TABLE statement here does not contain.
+     * @return array<int,array{type:string,name:string}>
+     */
+    public function specialFeatures(int $oid): array
+    {
+        return $this->db->fetchAll(
+            "SELECT 'index (' + LOWER(type_desc) COLLATE DATABASE_DEFAULT + ')' AS type, name FROM sys.indexes
+             WHERE object_id = $oid AND index_id > 0 AND is_hypothetical = 0
+               AND type_desc NOT IN ('CLUSTERED', 'NONCLUSTERED', 'SPATIAL', 'CLUSTERED COLUMNSTORE', 'NONCLUSTERED COLUMNSTORE')
+             UNION ALL SELECT 'partitioning', ds.name FROM sys.indexes i JOIN sys.partition_schemes ds ON ds.data_space_id = i.data_space_id
+             WHERE i.object_id = $oid AND i.index_id < 2
+             UNION ALL SELECT 'compression', MAX(LOWER(data_compression_desc)) COLLATE DATABASE_DEFAULT FROM sys.partitions
+             WHERE object_id = $oid AND index_id < 2 AND data_compression IN (1, 2) HAVING COUNT(*) > 0
+             UNION ALL SELECT 'data mask of column', name FROM sys.masked_columns WHERE object_id = $oid AND is_masked = 1
+             UNION ALL SELECT 'system versioning', name FROM sys.tables WHERE object_id = $oid AND temporal_type = 2
+             UNION ALL SELECT '" . self::DISABLED_CONSTRAINT . "', name FROM sys.check_constraints WHERE parent_object_id = $oid AND is_disabled = 1
+             UNION ALL SELECT '" . self::DISABLED_CONSTRAINT . "', name FROM sys.foreign_keys WHERE parent_object_id = $oid AND is_disabled = 1
+             ORDER BY 1, 2",
+        );
     }
 
     public function rawForeignKeys(int $oid, bool $incoming): array
@@ -454,11 +479,13 @@ final class SqlSrvCatalog
         while (strlen($expr) >= 2 && $expr[0] === '(' && substr($expr, -1) === ')') {
             $depth = 0;
             $balanced = true;
-            $len = strlen($expr);
+            // parentheses inside literals and quoted names do not count
+            $code = (string) preg_replace_callback("/'[^']*'|\[(?:[^\]]|\]\])*\]/", static fn(array $m): string => str_repeat('_', strlen($m[0])), $expr);
+            $len = strlen($code);
             for ($i = 0; $i < $len; $i++) {
-                if ($expr[$i] === '(') {
+                if ($code[$i] === '(') {
                     $depth++;
-                } elseif ($expr[$i] === ')') {
+                } elseif ($code[$i] === ')') {
                     $depth--;
                     if ($depth === 0 && $i < $len - 1) {
                         $balanced = false;

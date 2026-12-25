@@ -27,9 +27,10 @@ export function daysBetween(a, b) {
   return Math.round((t(b) - t(a)) / DAY_MS);
 }
 
-/** localStorage key (without the `ldb.` prefix) for one server + database (+ schema). */
+/** localStorage key (without the `ldb.` prefix) for one server + database (+ schema); an "@" in a name is escaped. */
 export function historyKey(server, db, schema) {
-  return `insights.growth.${server || ''}|${db}${schema ? `@${schema}` : ''}`;
+  const name = (s) => String(s).replace(/[%@]/g, encodeURIComponent);
+  return `insights.growth.${server || ''}|${name(db)}${schema ? `@${name(schema)}` : ''}`;
 }
 
 /**
@@ -142,22 +143,24 @@ export function growthLines(points) {
 
 /**
  * Record today's sizes for one database: read, add, write; on a quota error shrink and retry,
- * then give up silently. Returns the history that is now in effect (also when saving failed).
+ * then give up: the stored history stays as it is.
  * @param {{get: (k: string, fb: any) => any, set: (k: string, v: any) => boolean}} store
  * @param {string} key  historyKey()
  * @param {string} day
  * @param {{name: string, rows: number|null, bytes: number|null}[]} tables
+ * @returns {{history: object, saved: boolean}} with today's sizes, also when they could not be saved
  */
 export function record(store, key, day, tables) {
-  let h = addSnapshot(store.get(key, null), day, tables);
+  const history = addSnapshot(store.get(key, null), day, tables);
+  let h = history;
   for (let i = 0; i < 4; i++) {
     let ok = false;
     try { ok = store.set(key, h) !== false; } catch { ok = false; }
-    if (ok) return h;
+    if (ok) return { history: h, saved: true };
     h = shrink(h);
     if (!h.days.length) break;
   }
-  return h;
+  return { history, saved: false };
 }
 
 /** SVG polyline points for a sparkline of `values` inside w×h (padding p); '' for < 2 values. */

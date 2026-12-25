@@ -32,3 +32,9 @@ test('values are put in literally', () => {
   assert.equal(fill('SELECT 1-:n', { n: '-5' }), 'SELECT 1-(-5)');
   assert.equal(fill('LIMIT :n', { n: '-5' }), 'LIMIT -5');
 });
+
+test('PostgreSQL: E strings with a doubled quote, comments nested three deep', () => {
+  assert.deepEqual(names("SELECT E'it''s \\' :x', :y", 'pgsql'), ['y']);
+  assert.deepEqual(names('/* a /* b /* c */ */ :x */ :y', 'pgsql'), ['y']);
+  assert.equal(fillParams('/* /* :a */ */ :a + :b', 'sqlsrv', new Map([['a', '1'], ['b', "N'x'"]])), "/* /* :a */ */ 1 + N'x'");
+});

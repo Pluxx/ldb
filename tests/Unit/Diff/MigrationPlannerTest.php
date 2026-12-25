@@ -51,7 +51,7 @@ final class MigrationPlannerTest extends TestCase
         $plan = self::plan(self::source(), self::target());
         $this->assertSame([
             'drop_fk', 'drop_routine', 'drop_view', 'drop_table', 'create_table', 'alter_table', 'add_check', 'add_fk',
-            'create_view', 'create_routine', 'create_trigger',
+            'create_routine', 'create_view', 'create_trigger',
         ], self::phases($plan));
         $sql = implode(";\n", $plan['sql']);
         $this->assertStringContainsString('DROP FOREIGN KEY `fk_books_author`', $sql);
@@ -164,6 +164,45 @@ final class MigrationPlannerTest extends TestCase
 
         $noOrder = self::plan($s, $t, ['detect_renames' => true, 'ignore' => ['column_order' => true]]);
         $this->assertStringNotContainsString('AFTER', implode("\n", $noOrder['sql']));
+    }
+
+    public function testRenamedColumnMoves(): void
+    {
+        $columns = static fn(string ...$names): SchemaSnapshot => self::snap([self::table('t', array_map(static fn(string $n): array => self::col($n, $n === 'old' || $n === 'new' ? 'date' : 'int'), $names))]);
+        $plan = self::plan($columns('c', 'd', 'new', 'e', 'a', 'b'), $columns('a', 'b', 'old', 'c', 'd', 'e'), ['detect_renames' => true]);
+        $this->assertStringContainsString('CHANGE COLUMN `old` `new` DATE NOT NULL AFTER `d`', $plan['sql'][0]);
+    }
+
+    public function testTablesThatReferToEachOtherAreDropped(): void
+    {
+        $t = self::snap([
+            self::table('a', [self::col('id', 'int')], [self::pk(['id'])], [self::fk('fk_a', ['id'], 'b', ['id'])]),
+            self::table('b', [self::col('id', 'int')], [self::pk(['id'])], [self::fk('fk_b', ['id'], 'a', ['id'])]),
+            self::table('parent', [self::col('id', 'int')], [self::pk(['id'])]),
+            self::table('z_child', [self::col('id', 'int')], [], [self::fk('fk_z', ['id'], 'parent', ['id'])]),
+        ]);
+        $plan = self::plan(self::snap([]), $t);
+        $this->assertSame(['drop_fk', 'drop_table'], self::phases($plan));
+        $this->assertCount(5, $plan['sql'], 'one foreign key opens the circle');
+        $this->assertLessThan(self::indexOf($plan, 'DROP TABLE `parent`'), self::indexOf($plan, 'DROP TABLE `z_child`'));
+    }
+
+    public function testForeignKeyGivesWayToChangesOfTheReferencedIndex(): void
+    {
+        $snapshot = static fn(string $index): SchemaSnapshot => self::snap([
+            self::table('parent', [self::col('id', 'int')], [self::ix($index, ['id'], true)]),
+            self::table('child', [self::col('pid', 'int')], [self::ix('ix_pid', ['pid'])], [self::fk('fk_c', ['pid'], 'parent', ['id'])]),
+        ]);
+        $this->assertSame(['drop_fk', 'alter_table', 'add_fk'], self::phases(self::plan($snapshot('uq_new'), $snapshot('uq_old'))));
+    }
+
+    public function testUnreadableDefinitionsChangeNothing(): void
+    {
+        $view = static fn(?string $ddl): SchemaSnapshot => self::snap([], ['views' => ['v' => ['name' => 'v', 'ddl' => $ddl]]]);
+        $plan = self::plan($view(null), $view('CREATE VIEW `v` AS select 1'));
+        $this->assertSame([], $plan['sql']);
+        $this->assertSame(['definition_missing'], array_column($plan['warnings'], 'code'));
+        $this->assertSame(['v'], array_column(array_column(SchemaComparer::notCompared($view(null), $view(null)), 'params'), 'object'));
     }
 
     public function testIgnoredCollationKeepsTargetCollation(): void

@@ -174,8 +174,7 @@ final class DriverFactory
             }
             $host = trim((string) ($input['host'] ?? ''));
             $params['host'] = $host === '' ? 'localhost' : $host;
-            $port = $input['port'] ?? null;
-            $params['port'] = is_numeric($port) && (int) $port > 0 && (int) $port < 65536 ? (int) $port : null;
+            $params['port'] = self::port($input['port'] ?? null);
         }
         if ($params['port'] === null) {
             $class = self::DRIVERS[$params['driver']];
@@ -187,6 +186,20 @@ final class DriverFactory
         }
         $params['server'] = $params['host'] . ($params['port'] !== null ? ':' . $params['port'] : '');
         return $params;
+    }
+
+    /** @param mixed $port null or '' = default port of the driver */
+    private static function port($port): ?int
+    {
+        $port = is_string($port) ? trim($port) : $port;
+        if ($port === null || $port === '') {
+            return null;
+        }
+        $number = filter_var($port, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]);
+        if ($number === false) {
+            throw ApiException::badRequest('The port must be a number from 1 to 65535');
+        }
+        return $number;
     }
 
     /** Preset id in login input or stored connection data. @param array<string,mixed> $data */
@@ -238,7 +251,7 @@ final class DriverFactory
         }
     }
 
-    /** Instantiate and connect a driver from stored connection params. */
+    /** Instantiate and connect a driver from stored connection params; with `create` a missing SQLite file is made. */
     public function connect(array $params): DriverInterface
     {
         $driver = (string) ($params['driver'] ?? '');
@@ -251,6 +264,9 @@ final class DriverFactory
             $params['file'] = $this->checkSqlitePath((string) ($params['file'] ?? ''));
         }
         $readOnly = $this->isReadOnly($params);
+        if (!empty($params['create'])) {
+            $params['create'] = !$readOnly && self::isNewSqliteFile($params['file'] ?? '');
+        }
         $params['read_only'] = $readOnly;
         /** @var DriverInterface $db */
         $db = new $class();
@@ -259,6 +275,18 @@ final class DriverFactory
             $db->setReadOnly(true);
         }
         return $db;
+    }
+
+    /** Only names of database files can be created: a "shell.php" in a wrongly placed directory would be run by the web server. */
+    private static function isNewSqliteFile(string $file): bool
+    {
+        if ($file === '' || file_exists($file)) {
+            return false;
+        }
+        if (!preg_match('/\.(sqlite3?|db3?)$/iD', $file)) {
+            throw ApiException::badRequest('SQLite database file not found. To create a new one, use a name ending in .sqlite, .sqlite3, .db or .db3');
+        }
+        return true;
     }
 
     /**
@@ -316,7 +344,7 @@ final class DriverFactory
 
     /**
      * Resolve a SQLite path and verify it is inside one of the allowed locations.
-     * Non-existing files are allowed (they will be created) if their directory is allowed.
+     * Non-existing files are allowed (a login creates them) if their directory is allowed.
      */
     public function checkSqlitePath(string $file): string
     {
@@ -329,10 +357,10 @@ final class DriverFactory
         }
 
         $real = realpath($file);
-        if ($real === false) {
+        if ($real === false) { // a dangling symlink would create its target, wherever that is
             $dir = realpath(dirname($file));
             $base = basename($file);
-            if ($dir === false || !is_dir($dir) || $base === '' || $base === '.' || $base === '..') {
+            if (is_link($file) || $dir === false || !is_dir($dir) || $base === '' || $base === '.' || $base === '..') {
                 throw ApiException::badRequest('SQLite file path does not exist');
             }
             $real = $dir . DIRECTORY_SEPARATOR . $base;

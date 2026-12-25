@@ -12,14 +12,14 @@ const textIndent = (level) => ({ paddingInlineStart: `${0.4 + level * 0.85 + 1.2
 /**
  * One row with its (already rendered) children.
  * @param {object} o
- * @param {'db'|'schema'|'group'|'table'|'view'|'routine'|'trigger'|'event'} o.kind
+ * @param {'db'|'schema'|'group'|'table'|'view'|'relation'|'routine'|'trigger'|'event'} o.kind
  * @param {string} o.label
  * @param {string} o.icon
  * @param {number} o.level  1 = top
  * @param {string} o.db
  * @param {string} [o.schema]
  * @param {string} [o.name]  object name
- * @param {string} [o.key]   identifies expandable rows
+ * @param {string} [o.key]   identifies expandable rows and overloads
  * @param {string} [o.title]
  * @param {number} [o.count]
  * @param {string} [o.href]  a link; else the row toggles

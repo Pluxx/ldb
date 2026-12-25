@@ -199,6 +199,40 @@ final class SqliteDriverTest extends TestCase
         $this->assertContains('PRAGMA', $this->d->completionWords()['keywords']);
     }
 
+    /** Foreign key actions would delete the books as well. */
+    public function testTruncateDoesNotCascade(): void
+    {
+        $d = $this->d;
+        try {
+            $d->truncateTable('authors');
+            $this->fail('books refer to authors');
+        } catch (ApiException $e) {
+            $this->assertStringContainsString('"books"', $e->getMessage());
+        }
+        $this->assertSame([2, 12], [(int) $d->fetchValue('SELECT COUNT(*) FROM authors'), (int) $d->fetchValue('SELECT COUNT(*) FROM books')]);
+        $d->truncateTable('books');
+        $d->truncateTable('authors');
+        $this->assertSame(0, (int) $d->fetchValue('SELECT COUNT(*) FROM authors'));
+    }
+
+    public function testCopiedTableRefersToItself(): void
+    {
+        $d = $this->d;
+        $d->exec("CREATE TABLE tree (id INTEGER PRIMARY KEY, up INT REFERENCES Tree (id) ON DELETE CASCADE, note TEXT DEFAULT 'references tree (', a INT REFERENCES authors)");
+        $d->copyTable('tree', 'tree 2', false);
+        $this->assertEqualsCanonicalizing(['tree 2', 'authors'], array_column($d->tableInfo('tree 2')['foreign_keys'], 'ref_table'));
+        $this->assertSame('references tree (', array_column($d->tableInfo('tree 2')['columns'], 'default', 'name')['note']);
+    }
+
+    public function testTriggerStatementAndCheckOfMissingTable(): void
+    {
+        $d = $this->d;
+        $d->exec("CREATE TRIGGER quoted AFTER INSERT ON books WHEN NEW.title = 'begin' BEGIN DELETE FROM authors WHERE name = 'end'; END");
+        $this->assertSame("DELETE FROM authors WHERE name = 'end';", array_column($d->listTriggers(), 'statement', 'name')['quoted']);
+        $this->expectException(\PDOException::class);
+        $d->maintenance(['missing'], 'check');
+    }
+
     public function testQueryHasNoMoreResults(): void
     {
         $r = $this->d->query('SELECT 1 AS a UNION ALL SELECT 2', 1);
@@ -208,5 +242,14 @@ final class SqliteDriverTest extends TestCase
         $w = $this->d->query("UPDATE authors SET name = name", 10);
         $this->assertFalse($w['is_result_set']);
         $this->assertSame(2, $w['affected']);
+    }
+
+    public function testExplainNeverChangesData(): void
+    {
+        $before = $this->d->query('SELECT (SELECT COUNT(*) FROM books), (SELECT user_version FROM pragma_user_version)', 1)['rows'];
+        foreach (['SELECT 1; DELETE FROM books', 'DELETE FROM books', 'PRAGMA user_version = 7'] as $sql) {
+            $this->d->explain($sql);
+        }
+        $this->assertSame($before, $this->d->query('SELECT (SELECT COUNT(*) FROM books), (SELECT user_version FROM pragma_user_version)', 1)['rows']);
     }
 }

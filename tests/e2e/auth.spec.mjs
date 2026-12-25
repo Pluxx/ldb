@@ -15,6 +15,26 @@ test.describe('login form', () => {
     });
   }
 
+  test('the database of a preset does not stay with the next one', async ({ page }) => {
+    await page.route('**/api.php?action=auth.status*', async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      const preset = { driver: 'mysql', host: 'x', port: 3306, user: null, read_only: false, env: null };
+      json.data.presets = [{ ...preset, id: 'a', label: 'A', database: 'app' }, { ...preset, id: 'b', label: 'B', database: null }];
+      await route.fulfill({ response, json });
+    });
+    await page.goto('/#/login');
+    const database = page.getByRole('textbox', { name: 'Database' });
+    await page.getByLabel('Preset').selectOption('a');
+    await expect(database).toHaveValue('app');
+    await page.getByLabel('Preset').selectOption('b');
+    await expect(database).toHaveValue('');
+    await database.fill('mine');
+    await page.getByLabel('Preset').selectOption('');
+    await page.getByLabel('Preset').selectOption('b');
+    await expect(database).toHaveValue('mine');
+  });
+
   test('wrong password shows an error and keeps the form', async ({ page }) => {
     await page.goto('/#/login');
     await page.getByLabel('Preset').selectOption(PRESETS.mariadb.preset);
@@ -112,4 +132,34 @@ test('direct login (signon.php) is disabled: 404 page', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Single sign-on failed' })).toBeVisible();
   await expect(page.getByText('Direct login is not enabled on this server.')).toBeVisible();
   await expect(page.getByRole('link', { name: 'sign in manually' })).toHaveAttribute('href', /#\/login/);
+});
+
+test.describe('two-factor page (answers of the server simulated)', () => {
+  const answer = (page, action, data) => page.route(`**/api.php?action=${action}*`, async (route) => { await data.wait; await route.fulfill({ json: { ok: true, data } }); });
+
+  test('new recovery codes are shown although the dialog was closed too early', async ({ page }) => {
+    const conn = await loginApi(page, 'mariadb');
+    let release;
+    await answer(page, 'twofa.status', { enabled: true, available: true, account: 'root', recovery_remaining: 3 });
+    await answer(page, 'twofa.recoveryRegenerate', { recovery_codes: ['aaaa-bbbb'], wait: new Promise((resolve) => { release = resolve; }) });
+    await go(page, `#/c/${conn}/security`);
+    await page.getByRole('button', { name: 'New recovery codes' }).click();
+    await page.getByRole('dialog').getByRole('textbox').fill('123456');
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click();
+    await page.keyboard.press('Escape');
+    release();
+    await expect(page.getByRole('dialog')).toContainText('aaaa-bbbb');
+  });
+
+  test('a name too long for the QR code leaves the key; setup leads to the page asked for', async ({ page }) => {
+    const conn = await loginApi(page, 'mariadb');
+    await answer(page, 'twofa.status', { enabled: false, available: true, account: 'x', enroll_required: true });
+    await answer(page, 'twofa.enrollStart', { uri: `otpauth://totp/${'x'.repeat(400)}`, secret: 'ABCDEFGH', account: 'x' });
+    await answer(page, 'twofa.enrollConfirm', { recovery_codes: ['aaaa-bbbb'] });
+    await go(page, `#/c/${conn}/security?next=${encodeURIComponent('/c/old/sql?db=mysql')}`);
+    await expect(page.getByRole('main')).toContainText('ABCD EFGH');
+    await page.getByRole('main').getByRole('textbox').fill('123456');
+    await page.getByRole('dialog').getByRole('button').last().click();
+    await expect(page.getByRole('combobox', { name: 'Database' })).toHaveValue('mysql');
+  });
 });

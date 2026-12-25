@@ -198,6 +198,17 @@ final class IndexHealthTest extends TestCase
         $this->assertSame([['IX_a', 'CX_a_b']], array_map(fn(array $x): array => [$x['index'], $x['covered_by']], $r['redundant']));
     }
 
+    /** Foreign keys may refer to the constraint, then it cannot be dropped. */
+    public function testAConstraintIsNotDroppedForAClusteredIndex(): void
+    {
+        $r = self::analyze([self::table('t', [
+            self::ix('CX_a', ['a'], ['type' => 'CLUSTERED', 'unique' => true]),
+            self::ix('UQ_a', ['a'], ['type' => 'NONCLUSTERED', 'unique' => true, 'constraint' => true]),
+            self::ix('UX_a', ['a'], ['type' => 'NONCLUSTERED', 'unique' => true]),
+        ])], 'sqlsrv', null, 'dbo');
+        $this->assertSame(['UX_a'], array_column($r['duplicates'], 'index'));
+    }
+
     public function testOpaqueIndexesAreNotCompared(): void
     {
         $r = self::analyze([self::table('t', [

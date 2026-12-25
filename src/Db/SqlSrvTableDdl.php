@@ -46,7 +46,7 @@ final class SqlSrvTableDdl extends AbstractTableDdl
             $out[] = $this->createIndexSql($name, $idx);
         }
         $opts = (array) ($definition['options'] ?? []);
-        if (!empty($opts['comment'])) {
+        if ((string) ($opts['comment'] ?? '') !== '') {
             $out[] = $this->extendedPropertySql('add', (string) $opts['comment'], $name, null);
         }
         return array_merge($out, $after);
@@ -68,10 +68,9 @@ final class SqlSrvTableDdl extends AbstractTableDdl
         }
         foreach ((array) ($spec['drop'] ?? []) as $c) {
             $c = (string) $c;
-            if (isset($current[$c]['default_name'])) {
-                $out[] = $alter . 'DROP CONSTRAINT ' . $this->db->quoteIdentifier((string) $current[$c]['default_name']);
-            }
-            $out[] = $alter . 'DROP COLUMN ' . $this->db->quoteIdentifier($c);
+            $drop = isset($current[$c]['default_name']) ? [$alter . 'DROP CONSTRAINT ' . $this->db->quoteIdentifier((string) $current[$c]['default_name'])] : [];
+            $drop[] = $alter . 'DROP COLUMN ' . $this->db->quoteIdentifier($c);
+            $out = array_merge($out, self::inTransaction($drop));
         }
         foreach ((array) ($spec['modify'] ?? []) as $m) {
             $old = (string) ($m['column'] ?? '');
@@ -159,7 +158,7 @@ final class SqlSrvTableDdl extends AbstractTableDdl
             $column = $this->db->quoteTable($table) . '.' . $this->db->quoteIdentifier($old);
             $out[] = 'EXEC sp_rename ' . $this->sqlSrv->nLiteral($column) . ', ' . $this->sqlSrv->nLiteral($newName) . ", N'COLUMN'";
         }
-        return $out;
+        return self::inTransaction($out);
     }
 
     /**
@@ -191,7 +190,7 @@ final class SqlSrvTableDdl extends AbstractTableDdl
             $out[] = $alter . 'ADD CONSTRAINT ' . $this->db->quoteIdentifier($name)
                 . ' DEFAULT ' . ($defaultChanges ? $default : $currentDefault) . ' FOR ' . $column;
         }
-        return self::inTransaction($out);
+        return $out;
     }
 
     /**
@@ -248,6 +247,11 @@ final class SqlSrvTableDdl extends AbstractTableDdl
 
     private function foreignKeySql(array $fk): string
     {
+        foreach (['on_delete', 'on_update'] as $event) { // no RESTRICT here, and NO ACTION does the same
+            if (strcasecmp(trim((string) ($fk[$event] ?? '')), 'RESTRICT') === 0) {
+                $fk[$event] = 'NO ACTION';
+            }
+        }
         $fk['ref_schema'] = !empty($fk['ref_schema']) ? $fk['ref_schema'] : $this->sqlSrv->schemaName();
         return (!empty($fk['name']) ? 'CONSTRAINT ' . $this->db->quoteIdentifier((string) $fk['name']) . ' ' : '')
             . $this->renderForeignKeyBody($fk);
@@ -301,18 +305,36 @@ final class SqlSrvTableDdl extends AbstractTableDdl
             }
             return rtrim((string) $def) . "\n";
         }
-        return $this->tableDdl($name, $oid);
+        $out = $this->tableStatements($name, $oid, $this->sqlSrv->schemaName(), $name);
+        foreach ($this->catalog->triggerRows($oid) as $t) {
+            $out[] = "GO\n" . rtrim((string) $t['statement']) . "\nGO";
+        }
+        return implode("\n", $out);
     }
 
-    private function tableDdl(string $table, int $oid): string
+    /**
+     * Statements that create a copy. Its constraints get names from the server, since the names of the
+     * original may exist only once per schema; references of the table to itself point to the copy.
+     * @return string[]
+     */
+    public function copyStatements(string $table, string $schema, string $newName): array
     {
-        $qt = $this->db->quoteTable($table);
+        return $this->tableStatements($table, $this->catalog->objectId($table), $schema, $newName, true);
+    }
+
+    /**
+     * CREATE TABLE, indexes and comments, without triggers.
+     * @return string[]
+     */
+    private function tableStatements(string $source, int $oid, string $schema, string $table, bool $isCopy = false): array
+    {
+        $qt = $this->db->quoteIdentifier($schema) . '.' . $this->db->quoteIdentifier($table);
         $lines = [];
         $comments = [];
         foreach ($this->catalog->rawColumns($oid) as $c) {
-            $lines[] = '    ' . $this->existingColumnSql($c);
+            $lines[] = '    ' . $this->existingColumnSql($c, $isCopy);
             if ($c['comment'] !== null) {
-                $comments[] = $this->extendedPropertySql('add', (string) $c['comment'], $table, (string) $c['name']);
+                $comments[] = $this->extendedPropertySql('add', (string) $c['comment'], $table, (string) $c['name'], $schema);
             }
         }
         $indexSql = [];
@@ -321,9 +343,14 @@ final class SqlSrvTableDdl extends AbstractTableDdl
                 return $this->db->quoteIdentifier($k['name']) . ($k['desc'] ? ' DESC' : '');
             }, $i['keys']));
             if ($i['is_primary_key'] || $i['is_unique_constraint']) {
-                $lines[] = '    CONSTRAINT ' . $this->db->quoteIdentifier((string) $i['name'])
-                    . ($i['is_primary_key'] ? ' PRIMARY KEY ' : ' UNIQUE ') . $i['type_desc'] . ' (' . $keys . ')';
-            } elseif ($i['type_desc'] !== 'HEAP' && $keys !== '') {
+                $lines[] = '    ' . $this->constraintName((string) $i['name'], $isCopy)
+                    . ($i['is_primary_key'] ? 'PRIMARY KEY ' : 'UNIQUE ') . $i['type_desc'] . ' (' . $keys . ')';
+            } elseif (strpos((string) $i['type_desc'], 'COLUMNSTORE') !== false) {
+                $isClustered = $i['type_desc'] === 'CLUSTERED COLUMNSTORE'; // holds every column
+                $indexSql[] = 'CREATE ' . $i['type_desc'] . ' INDEX ' . $this->db->quoteIdentifier((string) $i['name']) . ' ON ' . $qt
+                    . ($isClustered ? '' : ' (' . $this->db->columnList(array_column(array_merge($i['keys'], $i['include']), 'name')) . ')')
+                    . ($i['filter_definition'] !== null ? ' WHERE ' . $i['filter_definition'] : '') . ';';
+            } elseif (in_array($i['type_desc'], ['CLUSTERED', 'NONCLUSTERED', 'SPATIAL'], true) && $keys !== '') {
                 $indexSql[] = 'CREATE ' . ($i['is_unique'] ? 'UNIQUE ' : '') . $i['type_desc'] . ' INDEX ' . $this->db->quoteIdentifier((string) $i['name'])
                     . ' ON ' . $qt . ' (' . $keys . ')'
                     . ($i['include'] ? ' INCLUDE (' . $this->db->columnList(array_column($i['include'], 'name')) . ')' : '')
@@ -331,57 +358,63 @@ final class SqlSrvTableDdl extends AbstractTableDdl
             }
         }
         foreach ($this->db->fetchAll('SELECT name, definition FROM sys.check_constraints WHERE parent_object_id = ? ORDER BY name', [$oid]) as $ck) {
-            $lines[] = '    CONSTRAINT ' . $this->db->quoteIdentifier((string) $ck['name']) . ' CHECK ' . $ck['definition'];
+            $lines[] = '    ' . $this->constraintName((string) $ck['name'], $isCopy) . 'CHECK ' . $ck['definition'];
         }
         foreach ($this->catalog->rawForeignKeys($oid, false) as $fk) {
-            $ref = $this->db->quoteIdentifier((string) $fk['ref_schema']) . '.' . $this->db->quoteIdentifier((string) $fk['ref_table']);
-            $lines[] = '    CONSTRAINT ' . $this->db->quoteIdentifier((string) $fk['name']) . ' ' . $this->renderForeignKeyBody($fk, $ref);
+            $isSelf = $fk['ref_table'] === $source && $fk['ref_schema'] === $this->sqlSrv->schemaName();
+            $ref = $isSelf ? $qt : $this->db->quoteIdentifier((string) $fk['ref_schema']) . '.' . $this->db->quoteIdentifier((string) $fk['ref_table']);
+            $lines[] = '    ' . $this->constraintName((string) $fk['name'], $isCopy) . $this->renderForeignKeyBody($fk, $ref);
         }
         $out = ['CREATE TABLE ' . $qt . " (\n" . implode(",\n", $lines) . "\n);"];
         $out = array_merge($out, $indexSql);
         $tableComment = $this->tableComment($oid);
         if ($tableComment !== null) {
-            $out[] = $this->extendedPropertySql('add', $tableComment, $table, null) . ';';
+            $out[] = $this->extendedPropertySql('add', $tableComment, $table, null, $schema) . ';';
         }
         foreach ($comments as $c) {
             $out[] = $c . ';';
         }
-        foreach ($this->catalog->triggerRows($oid) as $t) {
-            $out[] = "GO\n" . rtrim((string) $t['statement']) . "\nGO";
-        }
-        return implode("\n", $out);
+        return $out;
+    }
+
+    private function constraintName(string $name, bool $isCopy): string
+    {
+        return $isCopy ? '' : 'CONSTRAINT ' . $this->db->quoteIdentifier($name) . ' ';
     }
 
     /** Column of CREATE TABLE from a SqlSrvCatalog::rawColumns() row. */
-    private function existingColumnSql(array $c): string
+    private function existingColumnSql(array $c, bool $isCopy = false): string
     {
         $qc = $this->db->quoteIdentifier((string) $c['name']);
         if ($c['is_computed']) {
-            return $qc . ' AS ' . $c['computed_def'] . ($c['is_persisted'] ? ' PERSISTED' : '');
+            return $qc . ' AS ' . $c['computed_def'] . ($c['is_persisted'] ? ' PERSISTED' . ($c['is_nullable'] ? '' : ' NOT NULL') : '');
         }
         $len = SqlSrvCatalog::lengthOf((string) $c['type'], (int) $c['max_length'], (int) $c['precision'], (int) $c['scale']);
         $sql = $qc . ' ' . $this->db->quoteIdentifier((string) $c['type']) . ($len !== null ? '(' . $len . ')' : '');
         if ($c['collation_name'] !== null && $c['collation_name'] !== $c['db_collation']) {
             $sql .= ' COLLATE ' . $c['collation_name'];
         }
+        if ($c['is_sparse']) {
+            $sql .= ' SPARSE';
+        }
         if ($c['is_identity']) {
             $sql .= ' IDENTITY(' . $c['seed'] . ',' . $c['incr'] . ')';
         }
         $sql .= $c['is_nullable'] ? ' NULL' : ' NOT NULL';
         if ($c['default_def'] !== null) {
-            $sql .= ' CONSTRAINT ' . $this->db->quoteIdentifier((string) $c['default_name']) . ' DEFAULT ' . $c['default_def'];
+            $sql .= ' ' . $this->constraintName((string) $c['default_name'], $isCopy) . 'DEFAULT ' . $c['default_def'];
         }
         return $sql;
     }
 
     /** sp_add/update/dropextendedproperty call for MS_Description on a table or column. */
-    private function extendedPropertySql(string $verb, ?string $value, string $table, ?string $column): string
+    private function extendedPropertySql(string $verb, ?string $value, string $table, ?string $column, ?string $schema = null): string
     {
         $sql = 'EXEC sys.sp_' . $verb . "extendedproperty @name = N'MS_Description', ";
         if ($verb !== 'drop') {
             $sql .= '@value = ' . $this->sqlSrv->nLiteral((string) $value) . ', ';
         }
-        $sql .= "@level0type = N'SCHEMA', @level0name = " . $this->sqlSrv->nLiteral($this->sqlSrv->schemaName())
+        $sql .= "@level0type = N'SCHEMA', @level0name = " . $this->sqlSrv->nLiteral($schema ?? $this->sqlSrv->schemaName())
             . ", @level1type = N'TABLE', @level1name = " . $this->sqlSrv->nLiteral($table);
         if ($column !== null) {
             $sql .= ", @level2type = N'COLUMN', @level2name = " . $this->sqlSrv->nLiteral($column);

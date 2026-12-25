@@ -39,18 +39,24 @@ function describeColumns(columns, driver) {
   };
   const command = find('command');
   const state = find('state');
+  const status = find('status');
   return {
     names,
     id: find('id', 'pid'),
-    time: find('time', 'duration'),
+    time: find('time', 'duration', 'elapsed_ms'),
+    perSecond: lower.includes('elapsed_ms') ? 1000 : 1,
     query: find('info', 'query'),
-    sleeping: (r) => (driver === 'pgsql' ? r[state] === 'idle' || r[state] === null : command >= 0 && /^(sleep|daemon)$/i.test(String(r[command] ?? ''))),
+    sleeping: (r) => {
+      if (driver === 'pgsql') return r[state] === 'idle' || r[state] === null;
+      if (driver === 'sqlsrv') return /^(sleeping|dormant)$/i.test(String(r[status] ?? ''));
+      return command >= 0 && /^(sleep|daemon)$/i.test(String(r[command] ?? ''));
+    },
   };
 }
 
 /** @param {((id: unknown) => void)|null} onKill  null: no kill buttons */
 function processRow(r, col, onKill) {
-  const long = col.time >= 0 && !col.sleeping(r) && toSeconds(r[col.time]) >= LONG_QUERY_SEC && r[col.query];
+  const long = col.time >= 0 && !col.sleeping(r) && toSeconds(r[col.time]) / col.perSecond >= LONG_QUERY_SEC && r[col.query];
   return h('tr', { class: cls(long && '[&>td]:bg-warning/10'), title: long ? t('admin.proc.long') : null },
     r.map((v, i) => {
       if (i === col.query && v) {

@@ -82,8 +82,7 @@ export default {
         const objects = await getObjects(conn, db, schema, force);
         draw(objects);
         // Growth history for the insights page: at most once a day, off the rendering path.
-        const tables = objects.tables;
-        setTimeout(() => recordSizes(conn, db, schema, tables, { onlyOncePerDay: true }), 1500);
+        setTimeout(() => recordSizes({ conn, db, schema }, objects, { onlyOncePerDay: true }), 1500);
       } catch (e) {
         setChildren(content, errorState(e, { onRetry: () => load(true) }));
       }

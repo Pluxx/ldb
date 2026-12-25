@@ -37,19 +37,24 @@ fi
 
 if [ "$worktree" = 1 ]; then
     tmpidx=$(mktemp -u "${TMPDIR:-/tmp}/ldb-idx.XXXXXX")
-    trap 'rm -f "$tmpidx"' EXIT INT TERM
+    template=$(mktemp "${TMPDIR:-/tmp}/ldb-installer.XXXXXX")
+    trap 'rm -f "$tmpidx" "$template"' EXIT INT TERM
     GIT_INDEX_FILE="$tmpidx" git add -A .
     tree=$(GIT_INDEX_FILE="$tmpidx" git write-tree)
 else
+    template=$(mktemp "${TMPDIR:-/tmp}/ldb-installer.XXXXXX")
+    trap 'rm -f "$template"' EXIT INT TERM
     tree=HEAD
 fi
+# from the packaged version, not from the working tree
+git show "$tree:installer/installer.php" > "$template"
 
 name="ldb-$version"
 mkdir -p dist
 rm -f "dist/$name.zip" "dist/$name.tar.gz" dist/ldb-installer.php
 git archive --format=zip --prefix="$name/" -o "dist/$name.zip" "$tree"
 git archive --format=tar.gz --prefix="$name/" -o "dist/$name.tar.gz" "$tree"
-php bin/build-installer "dist/$name.zip" dist/ldb-installer.php
+php bin/build-installer "dist/$name.zip" dist/ldb-installer.php "$template"
 
 (
     cd dist

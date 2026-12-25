@@ -2,10 +2,10 @@
  * Routine editor: run the saved routine (parameter dialog) and show result sets and OUT values.
  * @module views/_routine-execute
  */
-import { h, uid, copyText, setChildren } from '../ui/dom.js';
+import { h, uid, setChildren } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { openModal } from '../ui/modal.js';
-import { toast, announce } from '../ui/toast.js';
+import { copyWithToast, toast, announce } from '../ui/toast.js';
 import { callout, spinner } from '../ui/feedback.js';
 import { createResultView } from '../ui/resultview.js';
 import { t, plural, fmtDuration } from '../i18n/index.js';
@@ -13,6 +13,8 @@ import { api } from '../api.js';
 import { DRIVERS } from './_routine-defs.js';
 
 const INT_RX = /^(tiny|small|medium|big)?int(eger)?\b|^int[248]\b|^(small|big)?serial/i;
+/** Types without an empty value: '' would only give a conversion error of the server. */
+const NO_EMPTY_RX = /^(date|time|year|interval|uuid|uniqueidentifier|json)/i;
 const NUM_RX = /^(decimal|numeric|float|double|real|money)/i;
 
 /**
@@ -38,15 +40,25 @@ function argControl(p, i, last, defaults) {
   sync();
   const id = uid('arg');
   valIn.id = id;
+  const error = h('p', { id: `${id}-err`, class: 'text-xs text-danger', hidden: true }, t('routines.exec.needValue'));
+  valIn.setAttribute('aria-describedby', error.id);
   const el = h('div', { class: 'space-y-1' },
     h('label', { class: 'label flex flex-wrap items-baseline gap-2', for: id },
       h('span', { class: 'font-mono', dir: 'ltr' }, p.name || `$${i + 1}`),
       h('span', { class: 'font-mono text-xs font-normal text-muted', dir: 'ltr' }, `${p.mode && p.mode !== 'IN' ? `${p.mode} ` : ''}${ty}`)),
-    valIn,
+    valIn, error,
     h('div', { class: 'flex flex-wrap gap-4' },
       h('label', { class: 'flex min-h-8 items-center gap-2 text-[13px]' }, nullCb, 'NULL'),
       defCb ? h('label', { class: 'flex min-h-8 items-center gap-2 text-[13px]' }, defCb, t('routines.exec.useDefault'), h('code', { class: 'text-xs text-muted', dir: 'ltr' }, p.default)) : null));
-  return { el, read: () => ({ value: nullCb.checked ? null : valIn.value, null: nullCb.checked, default: !!defCb?.checked }) };
+  const isText = !isBool && !INT_RX.test(ty) && !NUM_RX.test(ty) && !NO_EMPTY_RX.test(ty);
+  /** @returns {boolean} false: a value is missing (marked) */
+  const check = () => {
+    const missing = !isText && !valIn.disabled && !valIn.value.trim();
+    error.hidden = !missing;
+    valIn.setAttribute('aria-invalid', String(missing));
+    return !missing;
+  };
+  return { el, check, focus: () => valIn.focus(), read: () => ({ value: nullCb.checked ? null : valIn.value, null: nullCb.checked, default: !!defCb?.checked }) };
 }
 
 function outValues(out) {
@@ -83,6 +95,8 @@ export function createExecutor({ base, info, driver, quote, isDirty }) {
     const controls = new Map();
     params.forEach((p, i) => { if (p.mode !== 'OUT') controls.set(i, argControl(p, i, lastArgs.get(i), DRIVERS[driver].defaults)); });
     const go = () => {
+      const missing = [...controls.values()].filter((c) => !c.check());
+      if (missing.length) { missing[0].focus(); return; }
       const args = params.map((p, i) => (controls.has(i) ? controls.get(i).read() : { value: null, null: true }));
       args.forEach((a, i) => lastArgs.set(i, a));
       m.close(args);
@@ -122,7 +136,7 @@ export function createExecutor({ base, info, driver, quote, isDirty }) {
       h('h2', { class: 'font-semibold' }, t('routines.exec.results')),
       ms !== undefined ? h('span', { class: 'flex items-center gap-1 text-muted tabular-nums' }, icon('timer', 'size-3.5'), fmtDuration(ms)) : null,
       res ? h('code', { class: 'min-w-0 flex-1 truncate font-mono text-xs text-muted', dir: 'ltr', title: res.sql }, res.sql) : h('span', { class: 'flex-1' }),
-      res ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => copyText(res.sql).then(() => toast.success(t('common.copied'))) }, icon('copy'), h('span', { class: 'max-sm:sr-only' }, t('routines.exec.copyCall'))) : null,
+      res ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => copyWithToast(res.sql) }, icon('copy'), h('span', { class: 'max-sm:sr-only' }, t('routines.exec.copyCall'))) : null,
       h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('routines.exec.closeResults'), onClick: () => { box.hidden = true; clearResults(); } }, icon('x')));
   }
 

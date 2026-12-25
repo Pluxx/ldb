@@ -7,18 +7,18 @@
  * Lazily loaded by views/server-admin.js.
  * @module views/_privileges
  */
-import { h, cls, uid, copyText, setChildren } from '../ui/dom.js';
+import { h, cls, uid, setChildren } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { createTabs } from '../ui/tabs.js';
 import { openModal, confirmDialog, formDialog } from '../ui/modal.js';
-import { toast, toastError } from '../ui/toast.js';
+import { copyWithToast, toast, toastError } from '../ui/toast.js';
 import { skeleton, errorState, callout } from '../ui/feedback.js';
 import { t, plural } from '../i18n/index.js';
 import { api } from '../api.js';
 import { highlightSql } from '../sql/highlight.js';
 import { reviewSqlDialog } from './_table-editor.js';
 import { PrivilegeModel } from './_privileges-model.js';
-import { groupedChecks } from './_privileges-widgets.js';
+import { groupedChecks, databasePicker } from './_privileges-widgets.js';
 import { overviewTab } from './_privileges-overview.js';
 import { databasesTab, createTablesTab, rolesTab } from './_privileges-objects.js';
 
@@ -39,13 +39,38 @@ function showResults(res) {
   });
 }
 
-/** Raw grants tab: SHOW GRANTS or its equivalent. */
-function rawTab({ state }) {
-  const text = (state.grants || []).map((g) => (/;\s*$/.test(g) ? g : `${g};`)).join('\n');
-  return h('div', { class: 'space-y-3' },
+const joined = (list) => list.join(', ');
+
+/** A plan warning as a callout: a code, or {code, …parameters}. */
+function planNote(warning) {
+  const w = typeof warning === 'string' ? { code: warning } : warning;
+  if (w.code === 'not_copied') {
+    return callout('warning', h('div', {}, t('privs.warn.not_copied'),
+      h('ul', { class: 'mt-1 max-h-40 list-disc overflow-auto ps-5 font-mono text-xs break-words', dir: 'ltr', tabindex: '0', 'aria-label': t('privs.warn.not_copied') }, w.items.map((x) => h('li', {}, x)))));
+  }
+  if (w.code === 'cascade') return callout('danger', t('privs.warn.cascade', { privs: joined(w.privs), object: w.object, accounts: joined(w.accounts) }));
+  return callout(w.code === 'revoke_direct' ? 'info' : 'warning', t(`privs.warn.${w.code}`));
+}
+
+/** Nothing can be applied, but the user must know why (e.g. nothing of what the source has can be copied). */
+function showNotes(title, notes) {
+  const m = openModal({
+    title, size: 'lg', body: h('div', { class: 'space-y-3' }, notes),
+    actions: [h('button', { type: 'button', class: 'btn btn-primary', onClick: () => m.close() }, t('common.close'))],
+  });
+}
+
+/** Raw grants tab: SHOW GRANTS or its equivalent, which some servers have per database. */
+async function rawTab(editor) {
+  const { model } = editor;
+  const { state } = model;
+  const picker = model.features.object_db ? await databasePicker(editor) : null;
+  await model.ensureDb(model.db);
+  const text = (model.dbState.grants || []).map((g) => (/;\s*$/.test(g) ? g : `${g};`)).join('\n');
+  return h('div', { class: 'space-y-3' }, picker,
     h('div', { class: 'flex flex-wrap items-center gap-2' },
       h('p', { class: 'flex-1 text-[13px] text-muted' }, state.driver === 'mysql' ? t('privs.raw.helpMysql') : t('privs.raw.help')),
-      h('button', { type: 'button', class: 'btn btn-sm', onClick: () => copyText(text).then(() => toast.success(t('common.copied'))) }, icon('copy'), t('common.copy'))),
+      h('button', { type: 'button', class: 'btn btn-sm', onClick: () => copyWithToast(text) }, icon('copy'), t('common.copy'))),
     h('pre', { class: 'max-h-[60dvh] overflow-auto rounded-lg border border-border bg-surface-2 p-3 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap break-words', dir: 'ltr', tabindex: '0', 'aria-label': t('privs.tab.raw') }, highlightSql(text || '-- ')));
 }
 
@@ -169,7 +194,7 @@ export function mountPrivileges(el, o) {
       case 'databases': return databasesTab(editor);
       case 'tables': return tablesTab();
       case 'roles': return rolesTab(editor);
-      default: return rawTab(model);
+      default: return rawTab(editor);
     }
   }
 
@@ -208,8 +233,12 @@ export function mountPrivileges(el, o) {
     try {
       plan = await api('server.privilegesPlan', { ...model.target(), changes });
     } catch (e) { toastError(e); return null; }
-    if (!plan.statements?.length) { toast.info(t('privs.review.nothing')); if (after) after(null); return null; }
-    const notes = (plan.warnings || []).map((w) => callout('warning', t(`privs.warn.${w}`)));
+    const notes = (plan.warnings || []).map(planNote);
+    if (!plan.statements?.length) {
+      if (notes.length) showNotes(title, notes); else toast.info(t('privs.review.nothing'));
+      if (after) after(null);
+      return null;
+    }
     let confirmSelf = null;
     if (plan.self_lockout?.length) {
       const id = uid('cs');
@@ -221,11 +250,12 @@ export function mountPrivileges(el, o) {
     }
     const res = await reviewSqlDialog({
       title, sql: plan.statements.map(shownSql), notes,
-      danger: !!plan.self_lockout?.length || plan.statements.some((s) => /^(REVOKE|DENY|DROP)\b/.test(s.sql)),
+      danger: !!plan.self_lockout?.length || plan.statements.some((s) => /(^|; )(REVOKE|DENY|DROP)\b/.test(s.sql)),
       confirmLabel: t('privs.review.apply'),
       execute: () => {
         if (confirmSelf && !confirmSelf.checked) { confirmSelf.focus(); return Promise.reject(new Error(t('privs.self.confirmRequired'))); }
-        return api('server.privilegesApply', { ...model.target(), changes, confirm_self: !!confirmSelf?.checked });
+        return api('server.privilegesApply', { ...model.target(), changes, confirm_self: !!confirmSelf?.checked, fingerprint: plan.fingerprint })
+          .catch((e) => { throw e.code === 'stale' ? new Error(t('privs.review.stale')) : e; });
       },
     });
     if (!res) return null;
@@ -266,7 +296,7 @@ export function mountPrivileges(el, o) {
     if (!others.length) { toast.info(t('privs.clone.none')); return; }
     const v = await formDialog({
       title: t('privs.clone.title', { name: acctLabel(acct) }), size: 'md',
-      description: model.state.driver === 'pgsql' ? t('privs.clone.helpPg', { db: model.db || model.state.current_database }) : t('privs.clone.help'),
+      description: `${model.state.driver === 'pgsql' ? t('privs.clone.helpPg', { db: model.db || model.state.current_database }) : t('privs.clone.help')} ${t('privs.clone.limits')}`,
       fields: [{ name: 'src', type: 'select', label: t('privs.clone.source'), value: '0', options: others.map((u, i) => ({ value: String(i), label: acctLabel(u) })) }],
       submitLabel: t('privs.clone.submit'),
     });

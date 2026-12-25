@@ -125,6 +125,11 @@ final class FakeSqliteDriver implements DriverInterface
         $this->pdo->exec('DELETE FROM ' . $this->quoteTable($table));
     }
 
+    public function truncateTables(array $tables): void
+    {
+        array_map([$this, 'truncateTable'], $tables);
+    }
+
     public function select(?string $database, ?string $schema = null): void
     {
         throw new \BadMethodCallException('select not supported by FakeSqliteDriver');
@@ -228,6 +233,16 @@ final class FakeSqliteDriver implements DriverInterface
     public function copyTable(string $table, string $newName, bool $withData, ?string $targetDb = null): void
     {
         throw new \BadMethodCallException('copyTable not supported by FakeSqliteDriver');
+    }
+
+    public function copyOmissions(string $table): array
+    {
+        return [];
+    }
+
+    public function moveTable(string $table, string $target): void
+    {
+        throw new \BadMethodCallException('moveTable not supported by FakeSqliteDriver');
     }
 
     public function maintenance(array $tables, string $op): array

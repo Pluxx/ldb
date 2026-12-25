@@ -31,6 +31,10 @@ abstract class RoutineEditor
     public const WARN_GRANTS_LOST = 'grants_lost';
     public const WARN_NOT_ATOMIC = 'not_atomic';
     public const WARN_SQL_MODE = 'sql_mode_restored';
+    public const WARN_TRANSITION_TABLES = 'transition_tables';
+
+    /** Regular expression (delimiter ~) of a string or quoted identifier. A backslash is no escape; (*COMMIT) refuses what is never closed. */
+    protected const QUOTED = "'(*COMMIT)(?:[^']++|'')*+'|\"(*COMMIT)(?:[^\"]++|\"\")*+\"";
 
     /** Connected driver (null in unit tests that only render SQL). */
     protected ?DriverInterface $db;
@@ -340,6 +344,12 @@ abstract class RoutineEditor
         return $s === '' ? null : $s;
     }
 
+    /** Trimmed, with runs of whitespace as one space, except inside quotes. */
+    protected static function collapseSpaces(string $s): string
+    {
+        return trim((string) preg_replace('/(?:\'[^\']*+\'|"[^"]*+")(*SKIP)(*FAIL)|\s+/', ' ', $s));
+    }
+
     /**
      * Validated data type expression ("INT UNSIGNED", "DECIMAL(12,2)", "character varying(20)[]",
      * "ENUM('a','b')", "timestamp(3) with time zone", "public.my_type", "tbl.col%TYPE"). Rejects
@@ -347,8 +357,8 @@ abstract class RoutineEditor
      */
     protected static function type($value, string $what = 'type'): string
     {
-        $type = trim((string) preg_replace('/\s+/', ' ', self::str($value)));
-        $ok = $type !== '' && strlen($type) <= 200
+        $type = self::collapseSpaces(self::str($value));
+        $ok = $type !== '' && strlen($type) <= 4000
             && preg_match('/^[A-Za-z_"][A-Za-z0-9_ ."$]*'
                 . "(\\(\\s*(?:[0-9]+(?:\\s*,\\s*-?[0-9]+)?|max|MAX|'(?:[^'\\\\]|'')*'(?:\\s*,\\s*'(?:[^'\\\\]|'')*')*)\\s*\\))?"
                 . '[A-Za-z0-9_ ]*(\[\d*\])*(%(?:ROW)?TYPE)?$/', $type)
@@ -372,53 +382,25 @@ abstract class RoutineEditor
         return $s;
     }
 
-    /** True when $s has balanced parentheses and no ";" / "--" / "/*" / "#" outside quotes. */
+    /** True when $s has balanced parentheses and no ";" / "--" / "/*" outside of what this engine takes as quoted. */
     protected static function isSingleExpression(string $s): bool
     {
-        $len = strlen($s);
+        $token = '~\G(?:' . static::QUOTED . '|[A-Za-z_\x80-\xFF][\w$\x80-\xFF]*+|(?<other>--|/\*|.))~s';
         $depth = 0;
-        for ($i = 0; $i < $len; $i++) {
-            $c = $s[$i];
-            if ($c === "'" || $c === '"' || $c === '`') {
-                $j = $i + 1;
-                while ($j < $len) {
-                    if ($s[$j] === '\\' && $c === "'") {
-                        $j += 2;
-                        continue;
-                    }
-                    if ($s[$j] === $c) {
-                        if (($s[$j + 1] ?? '') === $c) {
-                            $j += 2;
-                            continue;
-                        }
-                        break;
-                    }
-                    $j++;
-                }
-                if ($j >= $len) {
-                    return false;
-                }
-                $i = $j;
-                continue;
-            }
-            if ($c === '[') {
-                // SQL Server [identifiers]: "]]" escapes; array subscripts elsewhere are harmless
-                $j = strpos($s, ']', $i + 1);
-                if ($j === false) {
-                    return false;
-                }
-                $i = $j;
-                continue;
-            }
-            if ($c === ';' || $c === '#' || ($c === '-' && ($s[$i + 1] ?? '') === '-') || ($c === '/' && ($s[$i + 1] ?? '') === '*')) {
+        for ($i = 0, $len = strlen($s); $i < $len; $i += strlen($m[0])) {
+            if (!preg_match($token, $s, $m, 0, $i)) {
                 return false;
             }
-            if ($c === '(') {
-                $depth++;
-            } elseif ($c === ')') {
-                if (--$depth < 0) {
-                    return false;
-                }
+            $other = $m['other'] ?? '';
+            if ($other === '') {
+                continue;
+            }
+            if (in_array($other, [';', '--', '/*'], true)) {
+                return false;
+            }
+            $depth += ['(' => 1, ')' => -1][$other] ?? 0;
+            if ($depth < 0) {
+                return false;
             }
         }
         return $depth === 0;
@@ -556,6 +538,28 @@ abstract class RoutineEditor
             $i++;
         }
         return $out;
+    }
+
+    /** SQL with every comment replaced by a space (quotes respected). */
+    public static function withoutComments(string $sql): string
+    {
+        $out = '';
+        $end = 0;
+        foreach (self::scan($sql) as $token) {
+            $gap = substr($sql, $end, $token[2] - $end);
+            $out .= ($gap === '' ? '' : (trim($gap) === '' ? $gap : ' ')) . substr($sql, $token[2], $token[3] - $token[2]);
+            $end = $token[3];
+        }
+        return $out;
+    }
+
+    /**
+     * Definition from the form plus the properties of the original it does not know.
+     * @param string[] $keys
+     */
+    protected static function withKept(array $def, ?array $original, array $keys): array
+    {
+        return $def + array_intersect_key($original ?? [], array_flip($keys));
     }
 
     /** Unquote [x] / "x" / `x` identifiers. */

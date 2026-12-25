@@ -18,10 +18,18 @@ use PDO;
  */
 final class PgSqlRoutineEditor extends RoutineEditor
 {
+    /** Also E'…' (continued on the next line with the same escapes) and $tag$…$tag$. */
+    protected const QUOTED = parent::QUOTED . '|[eE]\'(*COMMIT)(?:[^\'\\\\]++|\\\\.|\'\')*+\'(?:\s*+\'(*COMMIT)(?:[^\'\\\\]++|\\\\.|\'\')*+\')*+'
+        . '|\$(?<tag>(?:[A-Za-z_\x80-\xFF][\w\x80-\xFF]*+)?)\$(*COMMIT).*?\$\k<tag>\$';
     private const MODES = ['IN', 'OUT', 'INOUT', 'VARIADIC'];
     private const VOLATILITY = ['VOLATILE', 'STABLE', 'IMMUTABLE'];
     private const PARALLEL = ['UNSAFE', 'RESTRICTED', 'SAFE'];
     private const MAX_NAME = 63;
+    /** Settings that are lists of names; all others hold one value (GUC_LIST_QUOTE in PostgreSQL). */
+    private const LIST_SETTINGS = ['search_path', 'temp_tablespaces', 'local_preload_libraries', 'session_preload_libraries', 'shared_preload_libraries', 'unix_socket_directories'];
+    /** triggerInfo() properties the form does not show. */
+    private const KEPT_TRIGGER = ['old_table', 'new_table', 'enabled_mode', 'comment'];
+    private const ENABLE_MODES = ['D' => 'DISABLE', 'A' => 'ENABLE ALWAYS', 'R' => 'ENABLE REPLICA'];
 
     /** Reserved key words that must be quoted as parameter names. */
     private const RESERVED = ['all', 'analyse', 'analyze', 'and', 'any', 'array', 'as', 'asc', 'asymmetric', 'authorization',
@@ -266,7 +274,7 @@ final class PgSqlRoutineEditor extends RoutineEditor
     /** "SETOF integer", "TABLE(id integer, name text)", "trigger", "void", "numeric(10,2)" … */
     private static function returnsSql($value): string
     {
-        $s = trim((string) preg_replace('/\s+/', ' ', self::str($value)));
+        $s = self::collapseSpaces(self::str($value));
         if (preg_match('/^TABLE\s*\((.*)\)$/is', $s, $m)) {
             $cols = [];
             foreach (self::splitTopLevel($m[1]) as $c) {
@@ -365,21 +373,26 @@ final class PgSqlRoutineEditor extends RoutineEditor
         return $sql;
     }
 
-    /** "search_path=public, pg_temp" → search_path TO public, pg_temp (value kept, validated). */
+    /** 'search_path=public, "S x"' → search_path TO 'public', 'S x'; other values as one literal, as PostgreSQL itself writes them. */
     private static function configSql(string $cfg): string
     {
-        if (!preg_match('/^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(?:=|\bTO\b)\s*(.+?)\s*$/is', $cfg, $m)) {
+        if (!preg_match('/^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(?:=|\bTO\b)\s*(.*?)\s*$/is', $cfg, $m)) {
             throw ApiException::badRequest('Invalid configuration setting (name=value): ' . $cfg);
         }
         $value = $m[2];
-        if (!self::isSingleExpression($value) || preg_match('/[\r\n]/', $value)) {
-            throw ApiException::badRequest('Invalid configuration value: ' . $value);
+        if (strcasecmp($value, 'DEFAULT') === 0) {
+            return $m[1] . ' TO DEFAULT';
         }
-        // proconfig stores plain text: quote values that are not lists of simple words/numbers
-        if (!preg_match('/^(?:[A-Za-z0-9_$."\-]+|\'(?:[^\']|\'\')*\')(?:\s*,\s*(?:[A-Za-z0-9_$."\-]+|\'(?:[^\']|\'\')*\'))*$/', $value)) {
-            $value = self::lit($value);
+        $values = in_array(strtolower($m[1]), self::LIST_SETTINGS, true) ? self::splitTopLevel($value) : [$value];
+        return $m[1] . ' TO ' . implode(', ', array_map(static fn(string $v): string => self::lit(self::unquoteSetting($v)), $values ?: ['']));
+    }
+
+    private static function unquoteSetting(string $value): string
+    {
+        if (preg_match('/^(["\'])(.*)\1$/s', $value, $m)) {
+            return str_replace($m[1] . $m[1], $m[1], $m[2]);
         }
-        return $m[1] . ' TO ' . $value;
+        return $value;
     }
 
     private function commentSql(string $type, string $name, string $sig, ?string $comment): string
@@ -478,25 +491,29 @@ final class PgSqlRoutineEditor extends RoutineEditor
         $items = [];
         $params = [];
         $named = false;
+        // PostgreSQL finds no variadic function in named notation: there the default is written out
+        $isVariadic = in_array('VARIADIC', array_column($info['parameters'], 'mode'), true);
         foreach ($info['parameters'] as $i => $p) {
             $mode = (string) ($p['mode'] ?? 'IN');
             if ($mode === 'OUT' && !$isProc) {
                 continue; // function OUT parameters are result columns
             }
             $a = $args[$i] ?? ['value' => null, 'null' => true, 'default' => false];
+            $prefix = $mode === 'VARIADIC' ? 'VARIADIC ' : '';
             if ($mode !== 'OUT' && $a['default'] && array_key_exists('default', $p) && $p['default'] !== null) {
+                if ($isVariadic) {
+                    $items[] = ['name' => '', 'expr' => $prefix . $p['default']];
+                    continue;
+                }
                 $named = true;
                 continue;
             }
             $type = self::type($p['type'], 'parameter type');
             $expr = $mode === 'OUT' ? 'NULL::' . $type : 'CAST(? AS ' . $type . ')';
-            if ($mode === 'VARIADIC') {
-                $expr = 'VARIADIC ' . $expr;
-            }
             if ($mode !== 'OUT') {
                 $params[] = $a['null'] ? null : $a['value'];
             }
-            $items[] = ['name' => (string) ($p['name'] ?? ''), 'expr' => $expr];
+            $items[] = ['name' => (string) ($p['name'] ?? ''), 'expr' => $prefix . $expr];
         }
         if ($named) {
             foreach ($items as $it) {
@@ -520,12 +537,14 @@ final class PgSqlRoutineEditor extends RoutineEditor
     public function triggerInfo(string $name, ?string $table = null): array
     {
         $pdo = $this->requireDb()->pdo();
-        $sql = 'SELECT t.oid, t.tgname, c.relname, c.relkind, t.tgtype, t.tgenabled, t.tgconstraint <> 0 AS is_constraint,
+        $transitionTables = $this->pgv() >= 100000 ? 't.tgoldtable, t.tgnewtable' : 'NULL AS tgoldtable, NULL AS tgnewtable';
+        $sql = "SELECT t.oid, t.tgname, c.relname, c.relkind, t.tgtype, t.tgenabled, t.tgconstraint <> 0 AS is_constraint,
+                    $transitionTables, obj_description(t.oid, 'pg_trigger') AS comment,
                     pn.nspname AS fn_schema, p.proname AS fn_name, pg_get_triggerdef(t.oid, true) AS def,
                     ARRAY(SELECT a.attname FROM pg_attribute a WHERE a.attrelid = t.tgrelid AND a.attnum = ANY(t.tgattr) ORDER BY a.attnum)::text[] AS cols
                 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
                 JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_namespace pn ON pn.oid = p.pronamespace
-                WHERE n.nspname = ? AND t.tgname = ? AND NOT t.tgisinternal';
+                WHERE n.nspname = ? AND t.tgname = ? AND NOT t.tgisinternal";
         $params = [$this->schema(), $name];
         if ($table !== null && $table !== '') {
             $sql .= ' AND c.relname = ?';
@@ -571,6 +590,10 @@ final class PgSqlRoutineEditor extends RoutineEditor
             'function_schema' => (string) $r['fn_schema'],
             'arguments' => $arguments,
             'enabled' => (string) $r['tgenabled'] !== 'D',
+            'enabled_mode' => (string) $r['tgenabled'],
+            'old_table' => $r['tgoldtable'],
+            'new_table' => $r['tgnewtable'],
+            'comment' => $r['comment'],
             'constraint' => self::bool($r['is_constraint']),
             'sql' => $def . ';',
         ];
@@ -627,7 +650,7 @@ final class PgSqlRoutineEditor extends RoutineEditor
             $args[] = self::lit(self::str($a));
         }
         $sql = 'CREATE ' . ($orReplace ? 'OR REPLACE ' : '') . 'TRIGGER ' . self::q($name) . ' ' . $timing . ' ' . implode(' OR ', $parts)
-            . ' ON ' . $this->qualified($table) . "\nFOR EACH " . $level;
+            . ' ON ' . $this->qualified($table) . self::referencingSql($def) . "\nFOR EACH " . $level;
         $when = self::optStr($def['when'] ?? null);
         if ($when !== null) {
             $sql .= "\nWHEN (" . self::fragment($when, 'WHEN condition') . ')';
@@ -636,11 +659,40 @@ final class PgSqlRoutineEditor extends RoutineEditor
         return $sql . "\nEXECUTE " . $kw . ' ' . ($fnSchema !== null ? self::q($fnSchema) . '.' : '') . self::q($fn) . '(' . implode(', ', $args) . ')';
     }
 
+    /** Transition tables of the changed rows. */
+    private static function referencingSql(array $def): string
+    {
+        $sql = '';
+        foreach (['old_table' => 'OLD', 'new_table' => 'NEW'] as $key => $row) {
+            $name = self::optStr($def[$key] ?? null);
+            $sql .= $name === null ? '' : ' ' . $row . ' TABLE AS ' . self::q(self::name($name, 'transition table', self::MAX_NAME));
+        }
+        return $sql === '' ? '' : "\nREFERENCING" . $sql;
+    }
+
+    /** The transition tables that PostgreSQL does not allow with the timing and events of $def. @return string[] keys of $def */
+    private static function impossibleTransitionTables(array $def): array
+    {
+        $events = array_map('strtoupper', array_values((array) ($def['events'] ?? [])));
+        $event = count($events) === 1 ? $events[0] : '';
+        $isPossible = strcasecmp(self::str($def['timing'] ?? ''), 'AFTER') === 0 && !($event === 'UPDATE' && !empty($def['columns']));
+        $possible = !$isPossible ? [] : (['INSERT' => ['new_table'], 'UPDATE' => ['old_table', 'new_table'], 'DELETE' => ['old_table']][$event] ?? []);
+        return array_values(array_filter(array_diff(['old_table', 'new_table'], $possible), static fn(string $key): bool => self::optStr($def[$key] ?? null) !== null));
+    }
+
+    /** Disabled, ALWAYS and REPLICA are not part of CREATE TRIGGER, not even of OR REPLACE. @return string[] */
+    private function enabledSql(array $def, string $name, string $table): array
+    {
+        $mode = self::ENABLE_MODES[self::str($def['enabled_mode'] ?? '')] ?? null;
+        return $mode === null ? [] : ['ALTER TABLE ' . $this->qualified($table) . ' ' . $mode . ' TRIGGER ' . self::q($name)];
+    }
+
     public function buildTriggerSave(array $def, ?array $original): array
     {
         if ($original === null) {
             return self::plan([$this->createTriggerSql($def)]);
         }
+        $def = self::withKept($def, $original, self::KEPT_TRIGGER);
         if (!empty($original['constraint'])) {
             throw ApiException::badRequest('Constraint triggers cannot be edited here');
         }
@@ -648,14 +700,26 @@ final class PgSqlRoutineEditor extends RoutineEditor
         $otable = self::name($original['table'] ?? '', 'original table', self::MAX_NAME);
         $name = self::name($def['name'] ?? '', 'trigger name', self::MAX_NAME);
         $table = self::name($def['table'] ?? '', 'table', self::MAX_NAME);
+        $impossible = self::impossibleTransitionTables($def); // the form does not show them, so they cannot be removed there
+        $def = array_diff_key($def, array_flip($impossible));
+        $warnings = $impossible ? [self::WARN_TRANSITION_TABLES] : [];
+        $comment = self::optStr($def['comment'] ?? null);
+        $commentSql = 'COMMENT ON TRIGGER ' . self::q($name) . ' ON ' . $this->qualified($table) . ' IS ' . ($comment === null ? 'NULL' : self::lit($comment));
         if ($table === $otable && $this->pgv() >= 140000) {
             $sql = [$this->createTriggerSql($def, true, $oname)];
             if ($name !== $oname) {
                 $sql[] = 'ALTER TRIGGER ' . self::q($oname) . ' ON ' . $this->qualified($otable) . ' RENAME TO ' . self::q($name);
             }
-            return self::plan($sql, [], true);
+            if ($comment !== self::optStr($original['comment'] ?? null)) {
+                $sql[] = $commentSql;
+            }
+            return self::plan(array_merge($sql, $this->enabledSql($def, $name, $table)), $warnings, true);
         }
-        return self::plan(['DROP TRIGGER ' . self::q($oname) . ' ON ' . $this->qualified($otable), $this->createTriggerSql($def)], [], true);
+        $sql = array_merge(['DROP TRIGGER ' . self::q($oname) . ' ON ' . $this->qualified($otable), $this->createTriggerSql($def)], $this->enabledSql($def, $name, $table));
+        if ($comment !== null) {
+            $sql[] = $commentSql;
+        }
+        return self::plan($sql, $warnings, true);
     }
 
     public function buildTriggerDrop(string $name, ?string $table = null): array

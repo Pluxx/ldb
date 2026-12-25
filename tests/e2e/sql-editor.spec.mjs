@@ -1,7 +1,7 @@
 // SQL editor: run, several result sets with their own export menus, history with timings,
 // error display and the risky-SQL confirmation.
 import { readFile } from 'node:fs/promises';
-import { test, expect, testDatabase, routes, go, waitForApi, dialog, clipboardText, LdbApi, isMobile } from './fixtures.mjs';
+import { test, expect, testDatabase, routes, go, waitForApi, dialog, clipboardText, loginApi, LdbApi, isMobile } from './fixtures.mjs';
 
 const db = testDatabase(test, {
   setupSql: `
@@ -61,6 +61,90 @@ test.describe('SQL editor', () => {
     const file = await download;
     expect(file.suggestedFilename()).toBe('result.csv');
     expect(await readFile(await file.path(), 'utf8')).toBe('\uFEFFid,empty,quoted,num,formula\r\n1,,"a ""b"", c",-5,\'=1+1\r\n2,,"a ""b"", c",-5,\'=1+1');
+  });
+
+  test('formatting keeps the statement at the caret and what was typed meanwhile', async ({ page, conn }) => {
+    await openEditor(page, conn);
+    const box = editor(page);
+    const format = async () => {
+      const done = waitForApi(page, 'sql.format');
+      await box.press('ControlOrMeta+Shift+F');
+      return done;
+    };
+    await box.fill('select 1; select 2');
+    await format();
+    await expect(box).toHaveValue('SELECT 1;\nSELECT 2');
+    const executed = page.waitForRequest((r) => r.url().includes('sql.execute'));
+    await box.press('ControlOrMeta+Enter');
+    expect((await executed).postDataJSON().sql).toBe('SELECT 2');
+
+    let answer;
+    await page.route('**/api.php?action=sql.format*', async (route) => { await new Promise((resolve) => { answer = resolve; }); await route.continue(); });
+    await box.fill('select 1');
+    const done = format();
+    await expect.poll(() => typeof answer).toBe('function');
+    await box.pressSequentially('0');
+    answer();
+    await done;
+    await expect(box).toHaveValue('select 10');
+  });
+
+  test('a cell is written to the database the query ran in', async ({ page, conn }) => {
+    await openEditor(page, conn);
+    await run(page, 'SELECT id, body FROM notes ORDER BY id');
+    await page.getByRole('combobox', { name: 'Database' }).selectOption('');
+    await results(page).getByRole('grid').locator('td[data-col="body"]').first().dblclick();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type('alpha');
+    const sent = page.waitForRequest((r) => r.url().includes('table.update'));
+    await page.keyboard.type('!');
+    await page.keyboard.press('Enter');
+    const request = await sent;
+    expect(request.postDataJSON()).toMatchObject({ db: db.name, table: 'notes', values: { body: 'alpha!' } });
+    expect((await (await request.response()).json()).ok).toBe(true);
+    const api = await LdbApi.open('mariadb');
+    await api.sql("UPDATE notes SET body = 'alpha' WHERE id = 1", db.name);
+    await api.close();
+  });
+
+  test('a script without statements ends', async ({ page, conn }) => {
+    await openEditor(page, conn);
+    await run(page, '-- only a comment');
+    await expect(results(page)).toContainText('Nothing to run');
+    await expect(page.getByRole('toolbar', { name: 'Query actions' }).getByRole('button', { name: /^Run/ })).toBeEnabled();
+  });
+
+  test('a new query is opened once, also when the page is drawn again', async ({ page, conn }) => {
+    await openEditor(page, conn);
+    await editor(page).fill('SELECT 1');
+    await go(page, routes.sql(conn, { db: db.name, new: 1 }));
+    await expect(editor(page)).toHaveValue('');
+    await editor(page).fill('SELECT 2');
+    await page.reload();
+    await expect(editor(page)).toHaveValue('SELECT 2');
+    await expect(page.getByRole('combobox', { name: 'Database' })).toHaveValue(db.name);
+  });
+
+  test('history opened from a table goes to the SQL editor', { tag: '@desktop-only' }, async ({ page, conn }) => {
+    await openEditor(page, conn);
+    await run(page, 'SELECT 4711');
+    await editor(page).fill('');
+    await go(page, `#/c/${conn}/db/${db.name}/t/notes/sql`);
+    await expect(editor(page)).toHaveValue(/notes/);
+    await page.getByRole('button', { name: 'History', exact: true }).click();
+    await page.getByRole('complementary').getByRole('button', { name: /4711/ }).click();
+    await expect(page).toHaveURL(/#\/c\/[^/]+\/sql$/);
+    await expect(editor(page)).toHaveValue('SELECT 4711');
+  });
+
+  test('the side panel closes when the window gets narrow', { tag: '@desktop-only' }, async ({ page, conn }) => {
+    await openEditor(page, conn);
+    const button = page.getByRole('button', { name: 'History', exact: true });
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await page.setViewportSize({ width: 900, height: 800 });
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByPlaceholder('Search history')).toBeHidden();
   });
 
   test('the toolbar stays on one row', { tag: '@desktop-only' }, async ({ page, conn }) => {
@@ -162,5 +246,53 @@ test.describe('SQL editor', () => {
     await ed.press('ControlOrMeta+a');
     await ed.press('Backspace');
     await expect.poll(lines).toEqual(['']);
+  });
+
+  test('two windows keep each other’s tabs; a closed tab can be brought back', async ({ page, conn }) => {
+    const tabs = (p) => p.getByRole('tablist', { name: 'Query tabs' }).getByRole('tab');
+    await go(page, routes.sql(conn));
+    await editor(page).fill('SELECT 1');
+    const other = await page.context().newPage();
+    await other.goto(`/${routes.sql(conn)}`);
+    await other.getByRole('button', { name: 'New tab' }).click();
+    await editor(other).fill('SELECT 2');
+    await expect(tabs(page)).toHaveCount(2);
+    await editor(page).fill('SELECT 10');
+    await page.reload(); // at once: not saved by the timer yet
+    await expect(tabs(page)).toHaveCount(2);
+    await tabs(page).first().click();
+    await expect(editor(page)).toHaveValue('SELECT 10');
+
+    await tabs(page).first().press('Delete');
+    await expect(tabs(other)).toHaveCount(1);
+    await page.getByTestId('toast').getByRole('button', { name: 'Undo' }).click();
+    await expect(editor(page)).toHaveValue('SELECT 10');
+    await expect(tabs(other)).toHaveCount(2);
+    await other.close();
+  });
+
+  test('each server has its own tabs; the shared list of older versions is kept', async ({ page, conn }) => {
+    await page.evaluate(() => localStorage.setItem('ldb.sql.tabs', JSON.stringify({ tabs: [{ id: 'q-2', title: 'Old', sql: 'SELECT 1' }, { id: 'q-2', title: 'Old too', sql: 'SELECT 2' }], active: 'q-2' })));
+    await go(page, routes.sql(conn));
+    await page.getByRole('tab', { name: 'Old too' }).click();
+    await expect(editor(page)).toHaveValue('SELECT 2');
+    await page.getByRole('tab', { name: 'Old', exact: true }).click();
+    await expect(editor(page)).toHaveValue('SELECT 1');
+    await page.goto('about:blank');
+    const pg = await loginApi(page, 'pgsql');
+    await go(page, routes.sql(pg));
+    await expect(editor(page)).toHaveValue('');
+  });
+
+  test('the Run button names what it runs; running closes the suggestions', { tag: '@desktop-only' }, async ({ page, conn }) => {
+    await go(page, routes.sql(conn));
+    const run = page.getByRole('toolbar', { name: 'Query actions' }).getByRole('button', { name: /^Run/ });
+    await editor(page).pressSequentially('SELECT 1 lim');
+    await expect(page.getByRole('listbox')).toBeVisible();
+    await expect(run).toHaveAccessibleName('Run all');
+    await page.keyboard.press('Control+Enter');
+    await expect(page.getByRole('listbox')).toBeHidden();
+    await page.keyboard.press('Control+a');
+    await expect(run).toHaveAccessibleName('Run selection');
   });
 });

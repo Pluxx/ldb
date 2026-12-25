@@ -4,41 +4,55 @@
  * stack is lifted above them while toasts are open.
  * @module ui/toast
  */
-import { h, leave } from './dom.js';
+import { h, copyText, leave, topLayer } from './dom.js';
 import { icon } from './icons.js';
 import { glide } from './motion.js';
 import { t } from '../i18n/index.js';
 
 let region = null;
-const live = {};
 
 /**
  * Announce a message to screen readers through a persistent, visually hidden live region
  * (regions that exist before the text changes are announced reliably; freshly inserted ones are not).
+ * An open dialog has its own: the rest of the page is hidden from screen readers.
  * @param {string} message
  * @param {{assertive?: boolean}} [opts]  assertive for errors
  */
 export function announce(message, opts = {}) {
   const k = opts.assertive ? 'assertive' : 'polite';
-  let el = live[k];
-  if (!el || !el.isConnected) {
-    el = live[k] = h('div', { class: 'sr-only', 'aria-live': k, 'aria-atomic': 'true', role: opts.assertive ? 'alert' : 'status' });
-    document.body.appendChild(el);
+  const host = topLayer();
+  let el = host.querySelector(`:scope > [data-announce="${k}"]`);
+  if (!el) {
+    el = h('div', { class: 'sr-only', 'data-announce': k, 'aria-live': k, 'aria-atomic': 'true', role: opts.assertive ? 'alert' : 'status' });
+    host.appendChild(el);
   }
   el.textContent = '';
   // next frame: an identical repeated message still counts as a change
-  setTimeout(() => { el.textContent = message; }, 60);
+  setTimeout(() => {
+    if (host === topLayer()) el.textContent = message;
+    else announce(message, opts); // the dialog was closed (or opened) meanwhile
+  }, 60);
 }
 
 function ensureRegion() {
-  if (region && region.isConnected) return region;
+  if (region) {
+    moveRegion();
+    return region;
+  }
   region = h('div', {
     class: 'pointer-events-none fixed inset-x-0 bottom-0 z-[100] flex flex-col items-center gap-2 p-4 sm:items-end pb-[max(1rem,env(safe-area-inset-bottom))]',
     role: 'region',
     'aria-label': t('toast.region'),
   });
-  document.body.appendChild(region);
+  moveRegion();
+  document.addEventListener('close', moveRegion, true); // before a closed dialog is removed
   return region;
+}
+
+/** Toasts can only be seen and used in the dialog on top. */
+function moveRegion() {
+  const host = topLayer();
+  if (region.parentElement !== host) host.appendChild(region);
 }
 
 /** Lift the stack above visible bottom bars (`data-toast-avoid`) so toasts do not cover their buttons. */
@@ -129,13 +143,19 @@ toast.error = (msg, opts) => toast(msg, { ...opts, type: 'error' });
 toast.warning = (msg, opts) => toast(msg, { ...opts, type: 'warning' });
 toast.info = (msg, opts) => toast(msg, { ...opts, type: 'info' });
 
+/** Copy text to the clipboard and say whether it worked. */
+export async function copyWithToast(text) {
+  if (await copyText(text)) toast.success(t('common.copied'));
+  else toast.error(t('grid.copyFailed'));
+}
+
 /**
  * Show an error toast for any thrown value (ApiError aware: shows the failing SQL as detail).
  * @param {any} err
  * @param {string} [prefix]  translated context, e.g. t('browse.error.save')
  */
 export function toastError(err, prefix) {
-  if (err && err.code === 'aborted') return;
+  if (err && ['aborted', 'auth_required'].includes(err.code)) return; // stopped on purpose; app.js asks to log in again
   if (err && err.code === 'read_only') {
     // Server-side read-only enforcement (route flag / SQL statement filter).
     toast.error(t('readonly.error'), { detail: err.message && err.message !== 'This connection is read-only' ? err.message : undefined });

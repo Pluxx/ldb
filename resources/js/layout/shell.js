@@ -58,7 +58,8 @@ export function mountShell(root) {
   const main = h('main', { id: 'main', tabindex: '-1', class: 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden outline-none' });
   const skip = h('a', { href: '#main', class: 'sr-only focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-[200] focus:rounded-md focus:bg-accent-fill focus:px-3 focus:py-2 focus:text-accent-fg', onClick: (e) => { e.preventDefault(); main.focus(); } }, t('a11y.skipToContent'));
 
-  const shell = h('div', { class: 'app-shell flex h-dvh overflow-x-clip bg-bg' },
+  // relative + clip: screen-reader texts (absolute) far down in a scrolled list must not make the page itself scroll
+  const shell = h('div', { class: 'app-shell relative flex h-dvh overflow-clip bg-bg' },
     skip, sidebar.el,
     h('div', { class: 'flex min-w-0 flex-1 flex-col' }, header, versionBanner.el, h('div', { class: 'safe-x flex min-h-0 flex-1' }, main)));
   root.replaceChildren(shell);

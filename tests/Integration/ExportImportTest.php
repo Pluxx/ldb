@@ -5,20 +5,13 @@ declare(strict_types=1);
 namespace Ldb\Tests\Integration;
 
 use Ldb\Db\AbstractPdoDriver;
-use Ldb\Db\MySqlDriver;
 use Ldb\Db\PgSqlDriver;
-use Ldb\Db\SqliteDriver;
-use Ldb\Db\SqlSrvDriver;
 use Ldb\Export\ExporterFactory;
 use Ldb\Import\CsvImporter;
 use Ldb\Import\SqlImporter;
-use PHPUnit\Framework\TestCase;
 
-/**
- * SQL dump and CSV round trips into a second, empty database of the same engine. Server engines use
- * LDB_TEST_{MYSQL,MARIADB,PGSQL,SQLSRV}_{DSN,USER,PASS}; SQLite always runs.
- */
-final class ExportImportTest extends TestCase
+/** SQL dump and CSV round trips into a second, empty database of the same engine. */
+final class ExportImportTest extends TwoDatabasesTestCase
 {
     /** Same content on every engine: "d" depends on "z" and "tr" would fire for imported rows. */
     private const MYSQL = [
@@ -77,32 +70,6 @@ final class ExportImportTest extends TestCase
         "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO log (note) VALUES ('fired'); END",
     ];
 
-    private string $engine = '';
-    private ?AbstractPdoDriver $source = null;
-    private ?AbstractPdoDriver $target = null;
-    /** @var string[] databases, or files on SQLite */
-    private array $databases = [];
-
-    /** @return array<string,array{0:string}> */
-    public static function engines(): array
-    {
-        return ['mysql' => ['mysql'], 'mariadb' => ['mariadb'], 'pgsql' => ['pgsql'], 'sqlsrv' => ['sqlsrv'], 'sqlite' => ['sqlite']];
-    }
-
-    protected function tearDown(): void
-    {
-        $this->source = null;
-        $this->target = null;
-        gc_collect_cycles();
-        foreach ($this->databases as $database) {
-            if ($this->engine === 'sqlite') {
-                unlink($database);
-            } else {
-                $this->connect(null)->dropDatabase($database);
-            }
-        }
-    }
-
     /** @dataProvider engines */
     public function testSqlDumpRestoresEverything(string $engine): void
     {
@@ -157,6 +124,9 @@ final class ExportImportTest extends TestCase
         $this->prepare('pgsql');
         foreach ([
             "CREATE TABLE borrower (x integer DEFAULT nextval('log_id_seq'), y integer)",
+            'CREATE TABLE loose (id serial, v integer)',
+            'ALTER TABLE loose ALTER COLUMN id DROP NOT NULL',
+            'INSERT INTO loose VALUES (NULL, 1)',
             'CREATE FOREIGN DATA WRAPPER ldb_test_wrapper',
             'CREATE SERVER ldb_test_server FOREIGN DATA WRAPPER ldb_test_wrapper',
             'CREATE FOREIGN TABLE remote (i integer) SERVER ldb_test_server',
@@ -164,10 +134,241 @@ final class ExportImportTest extends TestCase
         ] as $sql) {
             $this->source->pdo()->exec($sql);
         }
-        $dump = $this->export('sql', ['borrower', 'remote'], ['drop_table' => true, 'objects' => true]);
+        $dump = $this->export('sql', ['borrower', 'loose', 'remote'], ['drop_table' => true, 'objects' => true]);
         $this->assertStringContainsString('-- Not included: foreign table remote', $dump);
         $this->assertSame([], $this->importSql($dump), $dump);
         $this->assertSame(1, $this->target->fetchValue('INSERT INTO app.borrower (y) VALUES (1) RETURNING x'));
+        $this->assertSame(1, $this->target->fetchValue('INSERT INTO app.loose (v) VALUES (2) RETURNING id'), 'beside the row without id');
+    }
+
+    /** @dataProvider mySqlEngines */
+    public function testMySqlObjectsKeepTheirSqlModeAndRowsTheirZero(string $engine): void
+    {
+        $this->prepare($engine);
+        $quotes = $engine === 'mariadb' ? 'ANSI_QUOTES,NO_AUTO_CREATE_USER' : 'ANSI_QUOTES';
+        foreach ([
+            "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'", // a dump is read without it
+            "CREATE TABLE zero (id INT AUTO_INCREMENT PRIMARY KEY, d DATE NOT NULL DEFAULT '0000-00-00', txt VARCHAR(9))",
+            "INSERT INTO zero (id, txt) VALUES (7, 'a\\b')",
+            'UPDATE zero SET id = 0',
+            "SET SESSION sql_mode = '$quotes'",
+            'CREATE PROCEDURE quoted() SELECT "id" FROM "t"',
+            'CREATE EVENT later ON SCHEDULE EVERY 1 DAY DO DELETE FROM "log"',
+            "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'",
+        ] as $sql) {
+            $this->source->pdo()->exec($sql);
+        }
+        $dump = $this->export('sql', $this->tableNames(), ['objects' => true]);
+        $this->assertSame([], $this->importSql($dump), $dump);
+        foreach ([
+            'SELECT * FROM zero',
+            'SELECT ROUTINE_NAME, SQL_MODE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() ORDER BY 1',
+            'SELECT TRIGGER_NAME, SQL_MODE FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()',
+            'SELECT EVENT_NAME, SQL_MODE FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE()',
+        ] as $sql) {
+            $this->assertSame($this->source->fetchAll($sql), $this->target->fetchAll($sql), $dump);
+        }
+        $this->assertSame('NO_BACKSLASH_ESCAPES', $this->source->fetchValue('SELECT @@SESSION.sql_mode'));
+
+        $this->target->pdo()->exec('DELETE FROM zero');
+        $csv = $this->export('csv', ['zero'], []);
+        $mode = $this->target->fetchValue('SELECT @@SESSION.sql_mode');
+        $this->importFile($csv, fn(string $file): array => (new CsvImporter($this->target))->importFile($file, 'zero'));
+        $this->assertSame(0, $this->target->fetchValue('SELECT id FROM zero'));
+        $this->assertSame($mode, $this->target->fetchValue('SELECT @@SESSION.sql_mode'));
+    }
+
+    /** @dataProvider mySqlEngines */
+    public function testRowFilterIsReadInTheModeOfTheServer(string $engine): void
+    {
+        $this->createDatabases($engine);
+        $this->source->pdo()->exec("CREATE TABLE t (a VARCHAR(9), b VARCHAR(9))");
+        $this->source->pdo()->exec("INSERT INTO t VALUES ('x', 'y'), ('b', 'c'), ('q\\\\''', 'r')");
+        $this->source->pdo()->exec("SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT'");
+        $dump = $this->export('sql', ['t'], ['structure' => false, 'where' => "a || b = 'xy' AND \"b\" = 'y' OR b = 'r'"]);
+        $this->assertStringContainsString("VALUES\n('x', 'y'),\n('q\\\\\\'', 'r');", $dump);
+    }
+
+    /** @dataProvider mySqlEngines */
+    public function testQueryResultIsQuotedForTheModeOfTheDump(string $engine): void
+    {
+        $this->createDatabases($engine);
+        $this->source->pdo()->exec("SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'");
+        $this->target->pdo()->exec('CREATE TABLE query (a VARCHAR(20))');
+        $text = "a\\b'\"\n\r\x1Aä";
+        $dump = $this->export('sql', [], ['query' => 'SELECT ' . $this->source->pdo()->quote($text) . ' AS a']);
+        $this->assertSame([], $this->importSql($dump), $dump);
+        $this->assertSame($text, $this->target->fetchValue('SELECT a FROM query'), $dump);
+    }
+
+    /** @dataProvider checkedEngines */
+    public function testDumpWithForeignKeyChecksReplacesExistingTables(string $engine): void
+    {
+        $this->createDatabases($engine);
+        foreach (['a' => 'z', 'm' => 'a'] as $child => $parent) {
+            $tables[$child] = "CREATE TABLE $child (id INT PRIMARY KEY, p INT, FOREIGN KEY (p) REFERENCES $parent (id) ON DELETE CASCADE)";
+        }
+        foreach ([$this->source, $this->target] as $db) {
+            foreach (['CREATE TABLE z (id INT PRIMARY KEY)', $tables['a'], $tables['m'], 'INSERT INTO z VALUES (1)', 'INSERT INTO a VALUES (2, 1)', 'INSERT INTO m VALUES (3, 2)'] as $sql) {
+                $db->pdo()->exec($sql);
+            }
+        }
+        $dump = $this->export('sql', ['a', 'm', 'z'], ['disable_fk_checks' => false, 'drop_table' => true]);
+        $this->assertSame([], $this->importSql($dump), $dump);
+        $this->assertSame(3, (int) $this->target->fetchValue('SELECT id FROM m'));
+    }
+
+    /** @return array<string,array{0:string}> */
+    public static function checkedEngines(): array
+    {
+        return ['sqlite' => ['sqlite']] + self::mySqlEngines();
+    }
+
+    /** @return array<string,array{0:string}> */
+    public static function mySqlEngines(): array
+    {
+        return ['mysql' => ['mysql'], 'mariadb' => ['mariadb']];
+    }
+
+    public function testPostgreSqlDumpKeepsIndexCommentsTriggerStateAndPartitionReferences(): void
+    {
+        $this->prepare('pgsql');
+        // PostgreSQL 11 has no foreign keys to partitioned tables
+        $reference = $this->source->pgVersion() < 120000 ? '' : ', FOREIGN KEY (id, k, at) REFERENCES parts';
+        foreach ([
+            "COMMENT ON INDEX t_pkey IS 'it''s the key'",
+            "COMMENT ON INDEX z_id IS 'of a materialized view'",
+            'ALTER TABLE t DISABLE TRIGGER tr',
+            'CREATE TABLE points_to_parts (id integer, k text, at date' . $reference . ')',
+            'INSERT INTO points_to_parts SELECT * FROM parts',
+        ] as $sql) {
+            $this->source->pdo()->exec($sql);
+        }
+        $dump = $this->export('sql', $this->tableNames(), ['objects' => true]);
+        $this->assertSame([], $this->importSql($dump), $dump);
+        $this->target->select($this->databases[1], 'app');
+        foreach ([
+            "SELECT obj_description('t_pkey'::regclass) AS key, obj_description('z_id'::regclass) AS z",
+            "SELECT tgenabled FROM pg_trigger WHERE tgrelid = 't'::regclass AND tgname = 'tr'",
+            "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'points_to_parts'::regclass ORDER BY 1",
+            'SELECT * FROM points_to_parts ORDER BY id',
+        ] as $sql) {
+            $this->assertSame($this->source->fetchAll($sql), $this->target->fetchAll($sql), $dump);
+        }
+    }
+
+    public function testSqlServerDumpNamesWhatItLacksAndKeepsDisabledParts(): void
+    {
+        $this->prepare('sqlsrv');
+        foreach ([
+            'CREATE SCHEMA app',
+            'CREATE SEQUENCE app.numbers',
+            'CREATE TYPE app.phone FROM varchar(20)',
+            'CREATE TABLE app.items (id int CONSTRAINT positive CHECK (id > 0), extra int SPARSE NULL, v sql_variant NULL)',
+            'CREATE TABLE app.facts (n int)',
+            'CREATE CLUSTERED COLUMNSTORE INDEX packed ON app.facts',
+            'ALTER TABLE app.items NOCHECK CONSTRAINT positive',
+            'INSERT INTO app.items (id) VALUES (-1)',
+            'CREATE TRIGGER app.quiet ON app.items AFTER DELETE AS SELECT 1',
+            'DISABLE TRIGGER app.quiet ON app.items',
+        ] as $sql) {
+            $this->source->pdo()->exec($sql);
+        }
+        $this->source->select($this->databases[0], 'app');
+        $dump = $this->export('sql', ['facts', 'items'], ['objects' => true]);
+        foreach (['sequence numbers', 'user-defined type phone', 'type of each value in sql_variant column v (table items)'] as $missing) {
+            $this->assertStringContainsString('-- Not included: ' . $missing . "\n", $dump);
+        }
+        $this->assertSame([], $this->importSql($dump), $dump);
+        foreach ([
+            'SELECT * FROM app.items',
+            "SELECT name, is_sparse FROM sys.columns WHERE object_id = OBJECT_ID('app.items') ORDER BY name",
+            "SELECT name, type_desc FROM sys.indexes WHERE object_id = OBJECT_ID('app.facts')",
+            'SELECT name, is_disabled FROM sys.triggers WHERE is_disabled = 1',
+            'SELECT name, is_disabled FROM sys.check_constraints',
+        ] as $sql) {
+            $this->assertEquals($this->source->fetchAll($sql), $this->target->fetchAll($sql), $dump);
+        }
+    }
+
+    /** @dataProvider engines */
+    public function testExistingTablesAreLeftAlone(string $engine): void
+    {
+        $this->prepare($engine);
+        $this->source->pdo()->exec('CREATE INDEX by_a ON t (a)');
+        $tables = $engine === 'pgsql' ? ['log', 't', 'parts'] : ['log', 't'];
+        $dump = $this->export('sql', $tables, ['if_not_exists' => true, 'data' => false]);
+        $this->assertSame([], $this->importSql($dump), $dump);
+        $this->assertSame([], $this->importSql($dump), 'again: ' . $dump);
+        if ($engine === 'pgsql') {
+            $this->target->select($this->databases[1], 'app');
+        }
+        $this->assertContains('by_a', array_column($this->target->tableInfo('t')['indexes'], 'name'));
+    }
+
+    public function testSqliteNumbersKeepTypeAndDigits(): void
+    {
+        $this->createDatabases('sqlite');
+        $this->source->pdo()->exec('CREATE TABLE t (v PRIMARY KEY, "a FROM b" BLOB); INSERT INTO t VALUES (0.1234567890123456, 5), (2.0, \'5\'), (9007199254740993, 0.1), (-1e300, x\'00\')');
+        $sql = 'SELECT typeof(v) AS tv, v = 0.1234567890123456 OR v IN (2.0, 9007199254740993, -1e300) AS same, typeof("a FROM b") AS ta, CAST("a FROM b" AS TEXT) AS a FROM t ORDER BY rowid';
+        $dump = $this->export('sql', ['t'], []);
+        $this->assertSame([], $this->importSql($dump), $dump);
+        $this->assertEquals($this->source->fetchAll($sql), $this->target->fetchAll($sql), $dump);
+        $this->assertStringContainsString("0.1234567890123456,5\n", $this->export('csv', ['t'], []));
+
+        $this->source->pdo()->exec("INSERT INTO t VALUES ('empty', x'')");
+        $this->assertSame('', $this->source->browse('t', [])['rows'][4][1]);
+        $key = $this->source->browse('t', [])['rows'][0][0];
+        $this->assertSame(1, $this->source->updateRow('t', ['v' => $key], ['a FROM b' => 6]));
+    }
+
+    /** @dataProvider engines */
+    public function testReferencedRowsComeFirst(string $engine): void
+    {
+        $this->createDatabases($engine);
+        foreach (['CREATE TABLE z (id INT PRIMARY KEY)', 'CREATE TABLE a (id INT PRIMARY KEY, z_id INT, FOREIGN KEY (z_id) REFERENCES z (id))', 'INSERT INTO z VALUES (1)', 'INSERT INTO a VALUES (1, 1)'] as $sql) {
+            $this->source->pdo()->exec($sql);
+        }
+        foreach ([['data' => false], ['structure' => false]] as $part) {
+            $dump = $this->export('sql', ['a', 'z'], ['disable_fk_checks' => false] + $part);
+            $this->assertSame([], $this->importSql($dump), $dump);
+        }
+        $this->assertSame(1, (int) $this->target->fetchValue('SELECT COUNT(*) FROM a'));
+    }
+
+    /** @dataProvider mySqlEngines */
+    public function testObjectsThatNameTheirDatabaseMoveToTheNewOne(string $engine): void
+    {
+        $this->prepare($engine);
+        $db = $this->databases[0];
+        foreach ([
+            'DROP TRIGGER tr',
+            "CREATE TRIGGER $db.named AFTER INSERT ON `$db`.t FOR EACH ROW INSERT INTO log (note) VALUES ('fired')",
+            "CREATE TABLE `$db` (id INT)", // named like the database
+            "CREATE VIEW `$db`.v AS SELECT `$db`.twice(`$db`.id) AS n, '`$db`.`twice`(' AS txt FROM `$db`",
+        ] as $sql) {
+            $this->source->pdo()->exec($sql);
+        }
+        $dump = $this->export('sql', $this->tableNames(), ['objects' => true]);
+        $this->source->pdo()->exec('DROP FUNCTION twice');
+        $this->assertSame([], $this->importSql($dump), $dump);
+        $this->target->pdo()->exec("INSERT INTO `$db` VALUES (4)");
+        $this->assertSame([['n' => 8, 'txt' => "`$db`.`twice`("]], $this->target->fetchAll('SELECT * FROM v'));
+        $this->assertSame(['named'], array_column($this->target->listTriggers(), 'name'));
+    }
+
+    public function testSqlServerRoutineIsReplacedInItsOwnSchema(): void
+    {
+        $this->createDatabases('sqlsrv');
+        foreach ([$this->source, $this->target] as $i => $db) {
+            foreach (['CREATE SCHEMA app', "CREATE FUNCTION app.which() RETURNS int AS BEGIN RETURN $i END", 'CREATE FUNCTION dbo.which() RETURNS int AS BEGIN RETURN 7 END', 'CREATE TABLE app.t (id int)'] as $sql) {
+                $db->pdo()->exec($sql);
+            }
+        }
+        $this->source->select($this->databases[0], 'app');
+        $dump = $this->export('sql', ['t'], ['objects' => true, 'drop_table' => true]);
+        $this->assertSame([], $this->importSql($dump), $dump);
+        $this->assertEquals(['app' => 0, 'dbo' => 7], $this->target->fetchOne('SELECT app.which() AS app, dbo.which() AS dbo'));
     }
 
     /** @dataProvider engines */
@@ -182,6 +383,44 @@ final class ExportImportTest extends TestCase
         $result = $this->importFile($csv, fn(string $file): array => (new CsvImporter($this->target))->importFile($file, 't'));
         $this->assertSame([], $result['errors'], $csv);
         $this->assertEquals($this->rows($this->source), $this->rows($this->target), $csv);
+    }
+
+    /** @dataProvider engines */
+    public function testCsvReplacesAllRowsOrNone(string $engine): void
+    {
+        $this->prepare($engine);
+        $this->assertSame([], $this->importSql([
+            'mysql' => 'CREATE TABLE r (id INT AUTO_INCREMENT PRIMARY KEY, parent INT, v INT NOT NULL, FOREIGN KEY (parent) REFERENCES r (id))',
+            'mariadb' => 'CREATE TABLE r (id INT AUTO_INCREMENT PRIMARY KEY, parent INT, v INT NOT NULL, FOREIGN KEY (parent) REFERENCES r (id))',
+            'pgsql' => 'CREATE TABLE r (id serial PRIMARY KEY, parent int REFERENCES r (id), v int NOT NULL)',
+            'sqlsrv' => 'CREATE TABLE r (id int IDENTITY PRIMARY KEY, parent int, v int NOT NULL)',
+            'sqlite' => 'CREATE TABLE r (id INTEGER PRIMARY KEY, parent INTEGER REFERENCES r (id), v INTEGER NOT NULL CHECK (typeof(v) = \'integer\'))',
+        ][$engine] . '; INSERT INTO r (parent, v) VALUES (NULL, 1), (1, 2);'));
+        $replace = fn(string $csv, array $options = []): array => $this->importFile($csv, fn(string $file): array
+            => (new CsvImporter($this->target, ['truncate_first' => true] + $options))->importFile($file, 'r'));
+        $values = fn(): array => array_map('intval', array_column($this->target->fetchAll('SELECT v FROM r ORDER BY id'), 'v'));
+
+        $failed = $replace("id,parent,v\n1,\\N,7\n2,\\N,x\n3,\\N,9\n4,\\N,\\N\n", ['batch_size' => 2]);
+        $this->assertSame([0, 'kept', [3, 5]], [$failed['rows'], $failed['old_rows'], array_column($failed['errors'], 'line')]);
+        $this->assertSame([1, 2], $values());
+
+        $done = $replace("id,parent,v\n1,\\N,7\n2,1,8\n");
+        $this->assertSame([2, 'deleted', []], [$done['rows'], $done['old_rows'], $done['errors']]);
+        $this->assertSame([7, 8], $values());
+
+        if ($engine !== 'sqlsrv') {
+            $this->assertSame([], $this->importSql('CREATE TABLE child (r_id INTEGER, FOREIGN KEY (r_id) REFERENCES r (id) ON DELETE CASCADE);'));
+            if ($engine === 'sqlite') { // no row of the child is lost
+                $this->assertSame('deleted', $replace("id,parent,v\n1,\\N,7\n2,1,8\n")['old_rows']);
+            }
+            $this->assertSame([], $this->importSql('INSERT INTO child VALUES (1);'));
+            try {
+                $replace("id,parent,v\n1,\\N,5\n");
+                $this->fail('Emptying would have deleted rows of "child"');
+            } catch (\RuntimeException $e) {
+                $this->assertSame([7, 8], $values());
+            }
+        }
     }
 
     /** @return array<int,array> rows of "t" with binary columns as strings and without the rowversion */
@@ -222,63 +461,15 @@ final class ExportImportTest extends TestCase
 
     private function prepare(string $engine): void
     {
-        $this->engine = $engine;
-        for ($i = 0; $i < 2; $i++) {
-            if ($engine === 'sqlite') {
-                $this->databases[] = (string) tempnam(sys_get_temp_dir(), 'ldb_dump_');
-                continue;
-            }
-            $name = 'dump_' . bin2hex(random_bytes(4));
-            $this->connect(null)->createDatabase($name);
-            $this->databases[] = $name;
-        }
-        [$this->source, $this->target] = array_map([$this, 'connect'], $this->databases);
+        $this->createDatabases($engine);
         $fixtures = ['mysql' => self::MYSQL, 'mariadb' => self::MYSQL, 'pgsql' => self::PGSQL, 'sqlsrv' => self::SQLSRV, 'sqlite' => self::SQLITE];
+        $isOldPgSql = $this->source instanceof PgSqlDriver && $this->source->pgVersion() < 120000;
         foreach ($fixtures[$engine] as $sql) {
-            $this->source->pdo()->exec($sql);
+            $this->source->pdo()->exec($isOldPgSql ? str_replace('GENERATED ALWAYS AS (a + 1) STORED', 'DEFAULT 6', $sql) : $sql);
         }
         if ($engine === 'pgsql') {
             $this->source->select($this->databases[0], 'app');
         }
-    }
-
-    private function connect(?string $database): AbstractPdoDriver
-    {
-        if ($this->engine === 'sqlite') {
-            $driver = new SqliteDriver();
-            $driver->connect(['driver' => 'sqlite', 'file' => $database, 'options' => []]);
-            return $driver;
-        }
-        if ($this->engine === 'sqlsrv') {
-            $params = SqlSrvServer::params($database);
-            $driver = new SqlSrvDriver();
-        } else {
-            $params = $this->serverParams('LDB_TEST_' . strtoupper($this->engine), $database);
-            $driver = $this->engine === 'pgsql' ? new PgSqlDriver() : new MySqlDriver();
-        }
-        if ($params === null) {
-            $this->markTestSkipped('Set LDB_TEST_' . strtoupper($this->engine) . '_DSN/USER/PASS to run this test');
-        }
-        $driver->connect($params);
-        return $driver;
-    }
-
-    private function serverParams(string $prefix, ?string $database): ?array
-    {
-        $dsn = (string) getenv($prefix . '_DSN');
-        if ($dsn === '') {
-            return null;
-        }
-        preg_match('/host=([^;]+)/', $dsn, $host);
-        preg_match('/port=(\d+)/', $dsn, $port);
-        return [
-            'host' => $host[1] ?? '127.0.0.1',
-            'port' => $port[1] ?? null,
-            'user' => (string) getenv($prefix . '_USER'),
-            'password' => (string) getenv($prefix . '_PASS'),
-            'database' => $database,
-            'options' => [],
-        ];
     }
 
     /** @return string[] */

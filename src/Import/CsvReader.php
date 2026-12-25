@@ -17,15 +17,27 @@ final class CsvReader
     private string $escape;
     private int $line = 0;
 
-    /** Only the first character of $delimiter, $enclosure and $escape counts; `\t` and `tab` are a tab. */
+    private const DELIMITERS = [',', ';', "\t", '|'];
+    private const SAMPLE_BYTES = 65536;
+    private const SAMPLE_LINES = 20;
+
+    /**
+     * Only the first character of $delimiter, $enclosure and $escape counts; `\t` and `tab` are a tab,
+     * `auto` detects the delimiter from the first lines.
+     */
     public function __construct(string $path, string $encoding, string $delimiter, string $enclosure, string $escape)
     {
         if ($delimiter === '\\t' || strtolower($delimiter) === 'tab') {
             $delimiter = "\t";
         }
-        $this->delimiter = $delimiter === '' ? ',' : $delimiter[0];
         $this->enclosure = $enclosure === '' ? '"' : $enclosure[0];
         $this->escape = $escape === '' ? '' : $escape[0];
+        if (strtolower($delimiter) === 'auto') {
+            $sample = self::open($path, $encoding);
+            $delimiter = self::detectDelimiter((string) stream_get_contents($sample, self::SAMPLE_BYTES), $this->enclosure);
+            fclose($sample);
+        }
+        $this->delimiter = $delimiter === '' ? ',' : $delimiter[0];
         $this->fh = self::open($path, $encoding);
     }
 
@@ -50,6 +62,29 @@ final class CsvReader
         fclose($this->fh);
     }
 
+    /** The one that splits most lines into as many fields as the first (as in views/_import-csv.js). */
+    private static function detectDelimiter(string $text, string $enclosure): string
+    {
+        $quote = preg_quote($enclosure, '/');
+        $unquoted = (string) preg_replace("/$quote(?:[^$quote]|$quote$quote)*+(?:$quote|\\z)/s", '', $text);
+        $lines = array_slice((array) preg_split('/[\r\n]+/', $unquoted, -1, PREG_SPLIT_NO_EMPTY), 0, self::SAMPLE_LINES);
+        $best = ',';
+        $bestScore = 0;
+        foreach (self::DELIMITERS as $delimiter) {
+            $counts = array_map(static fn(string $line): int => substr_count($line, $delimiter), $lines);
+            $expected = $counts[0] ?? 0;
+            if ($expected === 0) {
+                continue;
+            }
+            $score = count(array_keys($counts, $expected, true)) / count($counts) * 100 + $expected;
+            if ($score > $bestScore) {
+                $bestScore = $score;
+                $best = $delimiter;
+            }
+        }
+        return $best;
+    }
+
     /**
      * The file as an UTF-8 stream: gunzipped, byte order mark skipped, converted from $encoding.
      * @return resource
@@ -60,8 +95,11 @@ final class CsvReader
         if ($plain === false) {
             throw new \RuntimeException('Cannot open import file');
         }
-        $magic = (string) fread($plain, 2);
+        $magic = (string) fread($plain, 4);
         fclose($plain);
+        if ($magic === "PK\x03\x04" || strncmp($magic, 'BZh', 3) === 0) {
+            throw new \RuntimeException('CSV files can only be compressed with gzip (.gz)');
+        }
         $uri = strncmp($magic, "\x1f\x8b", 2) === 0 ? 'compress.zlib://' . $path : $path;
 
         $fh = fopen($uri, 'rb');

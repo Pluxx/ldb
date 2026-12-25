@@ -240,15 +240,8 @@ final class TableStatsTest extends TestCase
         $p = $stats->profile($this->t, ['threshold' => 50]);
         $this->assertTrue($p['sample']['sampled']);
         $this->assertGreaterThan(50, $p['estimate']);
-        if ($d::id() === 'pgsql') {
-            $this->assertSame('tablesample', $p['sample']['mode']);
-            $this->assertLessThanOrEqual(200, $p['rows']);
-            $again = $stats->profile($this->t, ['threshold' => 50]);
-            $this->assertSame($p['rows'], $again['rows'], 'REPEATABLE seed gives the same sample');
-        } else {
-            $this->assertSame('limit', $p['sample']['mode']);
-            $this->assertSame(50, $p['rows']);
-        }
+        $this->assertSame('limit', $p['sample']['mode']);
+        $this->assertSame(50, $p['rows']);
         $full = $stats->profile($this->t, ['threshold' => 50, 'full' => true]);
         $this->assertFalse($full['sample']['sampled']);
         $this->assertSame(200, $full['rows']);
@@ -290,6 +283,54 @@ final class TableStatsTest extends TestCase
         $sampled = $stats->columnDetail($this->v, 'n', ['threshold' => 70]);
         $this->assertTrue($sampled['sample']['sampled']);
         $this->assertSame(70, array_sum(array_column($sampled['top'], 'count')));
+    }
+
+    /** Whole pages are sampled: only large tables, also when the pages are those of partitions. */
+    public function testPgSqlSamplesLargeTablesWithTablesample(): void
+    {
+        $d = $this->d = $this->connect('PGSQL');
+        $this->t = 'zz_stats_big_' . bin2hex(random_bytes(3));
+        $this->v = $this->t . '_v';
+        $t = $d->quoteTable($this->t);
+        $part = $d->quoteTable($this->t . '_p');
+        $d->query("CREATE TABLE $t (n INT NOT NULL, pad CHAR(1000) NOT NULL) PARTITION BY LIST (n)", 0);
+        $d->query("CREATE TABLE $part PARTITION OF $t DEFAULT WITH (fillfactor = 10)", 0); // one row per page
+        $d->query("INSERT INTO $t SELECT 1, 'x' FROM generate_series(1, 1200)", 0);
+        $d->query("ANALYZE $t", 0);
+        $p = TableStats::for($d)->profile($this->t, ['threshold' => 600, 'columns' => ['n']]);
+        $this->assertSame('tablesample', $p['sample']['mode']);
+        $this->assertGreaterThan(0, $p['rows']);
+        $this->assertLessThan(1200, $p['rows']);
+        $this->assertSame($p['rows'], TableStats::for($d)->profile($this->t, ['threshold' => 600, 'columns' => ['n']])['rows'], 'REPEATABLE');
+    }
+
+    public function testPgSqlValuesBeyondDoubleHaveNoHistogram(): void
+    {
+        $d = $this->setUpTable('PGSQL');
+        $d->query('ALTER TABLE ' . $d->quoteTable($this->t) . ' ADD big NUMERIC DEFAULT 1e400', 0);
+        $detail = TableStats::for($d)->columnDetail($this->t, 'big', []);
+        $this->assertNull($detail['histogram']);
+        $this->assertSame(200, $detail['top'][0]['count']);
+    }
+
+    public function testSqlSrvCountsNullsOfLegacyLobs(): void
+    {
+        $d = $this->setUpTable('SQLSRV');
+        $d->query('ALTER TABLE ' . $d->quoteTable($this->t) . ' ADD old_text TEXT COLLATE Latin1_General_CI_AS, old_image IMAGE', 0);
+        $p = TableStats::for($d)->profile($this->t, ['columns' => ['old_text', 'old_image']]);
+        $this->assertSame([200, 200], array_column($p['columns'], 'nulls'));
+        $this->assertSame([null, null], array_column($p['columns'], 'error'));
+    }
+
+    public function testAStopBetweenTwoQueriesStartsNoOther(): void
+    {
+        $d = $this->setUpTable('SQLITE');
+        $checks = 0;
+        $isStopped = static function () use (&$checks): bool {
+            return ++$checks > 1;
+        };
+        $this->expectExceptionMessage('Query cancelled');
+        TableStats::for($d)->columnDetail($this->t, 'n', ['interrupted' => $isStopped]);
     }
 
     /**

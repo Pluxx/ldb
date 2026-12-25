@@ -74,7 +74,9 @@ final class ProfileSql
     {
         $parts = [self::count($driver, '*') . ' AS n'];
         foreach (array_values($cols) as $i => [$q, $f]) {
-            $parts[] = self::count($driver, $q) . " AS c{$i}_nn";
+            // SQL Server cannot count text, ntext and image directly
+            $value = $driver === 'sqlsrv' && empty($f['distinct']) ? "CASE WHEN $q IS NOT NULL THEN 1 END" : $q;
+            $parts[] = self::count($driver, $value) . " AS c{$i}_nn";
             if (!empty($f['distinct'])) {
                 $parts[] = self::count($driver, 'DISTINCT ' . $q) . " AS c{$i}_d";
             }

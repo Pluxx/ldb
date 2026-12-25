@@ -50,7 +50,16 @@ final class MySqlMonitor extends ServerMonitor
             return ['source' => 'none', 'sources' => [], 'hint' => 'mysql_enable', 'rows' => []];
         }
         $use = in_array($source, $sources, true) ? $source : $sources[0];
-        $rows = $use === 'slow_log' ? $this->fromSlowLog($limit) : $this->fromDigest($limit, $order);
+        try {
+            $rows = $use === 'slow_log' ? $this->fromSlowLog($limit) : $this->fromDigest($limit, $order);
+        } catch (\PDOException $e) {
+            if ($use === $source || $use === 'digest' || !in_array('digest', $sources, true)) {
+                throw $e;
+            }
+            // no SELECT privilege on mysql.slow_log, usual on managed servers
+            [$use, $sources] = ['digest', ['digest']];
+            $rows = $this->fromDigest($limit, $order);
+        }
         return ['source' => $use, 'sources' => $sources, 'hint' => null, 'rows' => array_map(static fn(array $r): array => self::stmtRow($r), $rows)];
     }
 

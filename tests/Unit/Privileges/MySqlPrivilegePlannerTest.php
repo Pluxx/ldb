@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ldb\Tests\Unit\Privileges;
 
 use Ldb\Http\ApiException;
+use Ldb\Privileges\MySqlGrantCollector;
 use Ldb\Privileges\MySqlPrivilegePlanner;
 use PHPUnit\Framework\TestCase;
 
@@ -44,6 +45,26 @@ final class MySqlPrivilegePlannerTest extends TestCase
             'REVOKE DELETE ON *.* FROM `bob`@`localhost`',
             'GRANT SELECT, INSERT ON *.* TO `bob`@`localhost`',
         ], $sql);
+    }
+
+    /** partial_revokes is a server-wide switch, so this is not tested against a server. */
+    public function testPartialRevokesAreCollected(): void
+    {
+        $collector = new MySqlGrantCollector($this->my());
+        $line = 'REVOKE INSERT, CREATE VIEW ON `mysql`.* FROM `u`@`%`';
+        $collector->add($line);
+        $this->assertSame([['privileges' => ['INSERT', 'CREATE VIEW'], 'grant' => $line]], $collector->restrictions());
+    }
+
+    /** A privilege the class does not know (newer server) can still be revoked once the server reported it. */
+    public function testLearnedPrivilegeJoinsTheCatalogOfItsLevel(): void
+    {
+        $p = $this->maria();
+        $change = ['databases' => [['db' => 'shop', 'remove' => ['BRAND NEW']]]];
+        $this->assertBadRequest(fn() => $this->sql($p, 'u', '%', $change));
+        $p->learn('database', [['privileges' => ['BRAND NEW', "BAD'NAME"]]]);
+        $this->assertSame(['REVOKE BRAND NEW ON `shop`.* FROM `u`@`%`'], $this->sql($p, 'u', '%', $change));
+        $this->assertNotContains("BAD'NAME", array_column($p->catalog()['database'], 'name'));
     }
 
     public function testNullHostDefaultsToPercent(): void

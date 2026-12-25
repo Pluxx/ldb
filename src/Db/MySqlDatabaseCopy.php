@@ -10,14 +10,15 @@ use Ldb\Http\ApiException;
  * Copies a database: CREATE DATABASE (same defaults) → every base table via SHOW CREATE TABLE
  * (keeps indexes, foreign keys, AUTO_INCREMENT) + INSERT … SELECT (generated columns left out)
  * with FOREIGN_KEY_CHECKS=0 → views (database qualifier rewritten, retried for dependencies)
- * → routines, triggers, events (events disabled in a copy so they do not run twice).
+ * → routines, triggers, events (events disabled while the source stays, so they do not run twice).
+ * Tables and data are copied under MySqlDriver::COPY_SQL_MODE, objects created under their own sql_mode.
  * Objects that fail (e.g. DEFINER of another account without SET_USER_ID / SUPER) are
  * retried without DEFINER, then reported in `skipped`. A failure while copying tables or
  * data drops the half-created target again. $dropSource drops the source afterwards
  * ("rename" = move), but only when nothing was skipped. Grants are not moved.
  *
- * Call plan(), then (unless previewing) execute(). The connection changes its current database on
- * the way; MySqlDriver::copyDatabase() sets it right again.
+ * Call plan(), then (unless previewing) execute(), both under COPY_SQL_MODE. The connection changes its
+ * current database and sql_mode on the way; MySqlDriver::copyDatabase() sets them right again.
  */
 final class MySqlDatabaseCopy
 {
@@ -31,13 +32,14 @@ final class MySqlDatabaseCopy
     private string $source;
     private string $target;
     private bool $dropSource;
+    private string $sessionSqlMode;
     private string $quotedSource;
     private string $quotedTarget;
 
     /**
-     * Statements in execution order. Kinds: session, core (a failure aborts the copy), object
-     * (best effort), drop. `type` is the counter in $copied the statement belongs to.
-     * @var array<int,array{kind:string,name:string,sql:string,type?:string}>
+     * Statements in execution order. Kinds: session, core (a failure aborts the copy), mode (sql_mode of
+     * the next object), object (best effort), drop. `group` is the counter in $copied the statement belongs to.
+     * @var array<int,array{kind:string,name:string,sql:string,group?:string,type?:string,mode?:string}>
      */
     private array $plan = [];
     /** @var array<int,array{type:string,name:string,error:string}> */
@@ -45,7 +47,7 @@ final class MySqlDatabaseCopy
     /** @var array<string,int> */
     private array $copied = ['tables' => 0, 'views' => 0, 'routines' => 0, 'triggers' => 0, 'events' => 0];
 
-    public function __construct(MySqlDriver $db, string $source, string $target, bool $dropSource)
+    public function __construct(MySqlDriver $db, string $source, string $target, bool $dropSource, string $sessionSqlMode)
     {
         if ($target === '' || $target === $source) {
             throw ApiException::badRequest('Choose a different name for the new database');
@@ -57,6 +59,7 @@ final class MySqlDatabaseCopy
         $this->source = $source;
         $this->target = $target;
         $this->dropSource = $dropSource;
+        $this->sessionSqlMode = $sessionSqlMode;
     }
 
     /** Collect the statements without changing anything; selects the source database. @return array copyDatabase() result */
@@ -73,6 +76,7 @@ final class MySqlDatabaseCopy
         $this->add('core', $this->target, 'CREATE DATABASE ' . $this->quotedTarget
             . ' CHARACTER SET ' . $this->db->assertWord($defaults['charset'], 'charset')
             . ' COLLATE ' . $this->db->assertWord($defaults['collation'], 'collation'));
+        $this->add('session', '', $this->db->setSqlModeSql(MySqlDriver::COPY_SQL_MODE));
         $this->add('session', '', self::FK_CHECKS_OFF);
         $this->add('session', '', 'USE ' . $this->quotedTarget);
         $views = $this->planTables();
@@ -81,12 +85,14 @@ final class MySqlDatabaseCopy
             $this->planObject($group, $type, $name);
         }
         $this->add('session', '', self::FK_CHECKS_ON);
-        if ($this->dropSource) {
+        $this->add('mode', '', $this->db->setSqlModeSql($this->sessionSqlMode));
+        $dropsSource = $this->dropSource && $this->skipped === [];
+        if ($dropsSource) {
             $this->add('drop', $this->source, 'DROP DATABASE ' . $this->quotedSource);
         }
 
         $warnings = ['copy_grants_not_copied'];
-        if ($this->dropSource) {
+        if ($dropsSource) {
             $warnings[] = 'move_drops_source';
         }
         if ($objects !== []) {
@@ -109,17 +115,25 @@ final class MySqlDatabaseCopy
         $this->createObjects();
         $dropped = false;
         if ($this->dropSource && $this->skipped === []) {
-            $this->db->exec('DROP DATABASE ' . $this->quotedSource);
+            try {
+                $this->db->exec('DROP DATABASE ' . $this->quotedSource);
+            } catch (\PDOException $e) {
+                $this->disableEvents();
+                throw $e;
+            }
             $dropped = true;
+        } elseif ($this->dropSource) {
+            $this->disableEvents();
         }
         return ['executed' => true, 'copied' => $this->copied, 'skipped' => $this->skipped, 'dropped' => $dropped];
     }
 
     // ------------------------------------------------------------------ planning
 
-    private function add(string $kind, string $name, string $sql, ?string $type = null): void
+    /** @param array{group?:string,type?:string,mode?:string} $extra */
+    private function add(string $kind, string $name, string $sql, array $extra = []): void
     {
-        $this->plan[] = ['kind' => $kind, 'name' => $name, 'sql' => $sql] + ($type !== null ? ['type' => $type] : []);
+        $this->plan[] = ['kind' => $kind, 'name' => $name, 'sql' => $sql] + $extra;
     }
 
     /** Structure and data of every base table. @return string[] names of the views */
@@ -138,7 +152,10 @@ final class MySqlDatabaseCopy
                 $this->skip(strtolower($type), $name, 'not supported');
                 continue;
             }
-            $this->add('core', $name, $this->definition($name, 'table'), 'tables');
+            $this->add('core', $name, $this->definition($name, 'table'), ['group' => 'tables']);
+            if ($type === 'SYSTEM VERSIONED') {
+                $this->skip('row history', $name, 'only the current rows are copied');
+            }
             if (!empty($columns[$name])) {
                 $list = implode(', ', $columns[$name]);
                 $quoted = $this->db->quoteIdentifier($name);
@@ -185,6 +202,7 @@ final class MySqlDatabaseCopy
                 $objects[] = ['events', 'event', (string) $r['name']];
             }
         } catch (\PDOException $e) {
+            $this->skip('event', '*', $e->getMessage());
         }
         return $objects;
     }
@@ -193,22 +211,31 @@ final class MySqlDatabaseCopy
     {
         try {
             $ddl = $this->definition($name, $type);
+            $mode = $this->db->setSqlModeSql($type === 'view' ? MySqlDriver::COPY_SQL_MODE : $this->db->objectSqlMode($name, $type));
         } catch (\Throwable $e) {
             $this->skip($type, $name, $e->getMessage());
             return;
         }
         if ($type === 'view') {
-            // SHOW CREATE VIEW qualifies every column/table with the source database.
-            $ddl = str_replace($this->quotedSource . '.', $this->quotedTarget . '.', $ddl);
+            $ddl = MySqlDriver::retargetView($ddl, $this->quotedSource, $this->quotedTarget);
         } else {
             // MariaDB keeps the original text ("CREATE TRIGGER `src`.t … ON `src`.books"):
             // retarget the object head only, never the body.
             $ddl = MySqlDriver::retargetHead($ddl, $type, $this->quotedSource, $this->quotedTarget);
         }
-        $this->add('object', $name, $ddl, $group);
-        if ($type === 'event' && !$this->dropSource) {
-            $this->add('object', $name, 'ALTER EVENT ' . $this->quotedTarget . '.' . $this->db->quoteIdentifier($name) . ' DISABLE');
+        if ($type === 'event' && (!$this->dropSource || $this->skipped !== [])) {
+            $ddl = self::disabledEvent($ddl);
         }
+        if ($type !== 'view') {
+            $this->add('mode', '', $mode);
+        }
+        $this->add('object', $name, $ddl, ['group' => $group, 'type' => $type, 'mode' => $mode]);
+    }
+
+    /** The first match is the clause itself: a comment or the body with the same words comes after it. */
+    private static function disabledEvent(string $ddl): string
+    {
+        return (string) preg_replace('/( ON COMPLETION (?:NOT )?PRESERVE) (?:ENABLE|DISABLE(?: ON (?:SLAVE|REPLICA))?)\b/', '$1 DISABLE', $ddl, 1);
     }
 
     private function definition(string $name, string $type): string
@@ -230,7 +257,7 @@ final class MySqlDatabaseCopy
         $fkChecksOff = false;
         try {
             foreach ($this->plan as $step) {
-                if ($step['kind'] === 'drop' || $step['kind'] === 'object') {
+                if (!in_array($step['kind'], ['session', 'core'], true)) {
                     continue;
                 }
                 try {
@@ -244,7 +271,7 @@ final class MySqlDatabaseCopy
                 } elseif ($step['sql'] === self::FK_CHECKS_ON) {
                     $fkChecksOff = false;
                 }
-                if (($step['type'] ?? '') === 'tables') {
+                if (isset($step['group'])) {
                     $this->copied['tables']++;
                 }
             }
@@ -270,11 +297,12 @@ final class MySqlDatabaseCopy
         for ($round = 0; $pending !== [] && $round < self::MAX_OBJECT_ROUNDS; $round++) {
             $failed = [];
             foreach ($pending as $step) {
+                $this->db->exec($step['mode']);
                 $error = $this->tryObjectDdl($step['sql']);
                 if ($error !== null) {
                     $failed[] = ['error' => $error] + $step; // the error of the last round is reported
-                } elseif (isset($step['type'])) {
-                    $this->copied[$step['type']]++;
+                } else {
+                    $this->copied[$step['group']]++;
                 }
             }
             $progress = count($failed) < count($pending);
@@ -284,7 +312,20 @@ final class MySqlDatabaseCopy
             }
         }
         foreach ($pending as $step) {
-            $this->skip(rtrim($step['type'] ?? 'object', 's'), $step['name'], $step['error']);
+            $this->skip($step['type'], $step['name'], $step['error']);
+        }
+    }
+
+    /** After a move that keeps the source. Created again, because ALTER EVENT would change the definer. */
+    private function disableEvents(): void
+    {
+        foreach ($this->plan as $step) {
+            $sql = self::disabledEvent($step['sql']);
+            if (($step['type'] ?? '') === 'event' && $sql !== $step['sql']) {
+                $this->db->exec($step['mode']);
+                $this->quietly('DROP EVENT IF EXISTS ' . $this->quotedTarget . '.' . $this->db->quoteIdentifier($step['name']));
+                $this->tryObjectDdl($sql);
+            }
         }
     }
 

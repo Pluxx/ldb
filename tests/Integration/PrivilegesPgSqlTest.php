@@ -302,6 +302,102 @@ final class PrivilegesPgSqlTest extends TestCase
         $this->assertTrue((bool) $this->scalar('SELECT has_table_privilege(?, ?, ?)', [$other, 'public.customers', 'SELECT']));
     }
 
+    public function testCloneToAMissingRole(): void
+    {
+        self::$d->pdo()->exec('ALTER ROLE ' . self::$d->quoteIdentifier(self::$user) . ' CREATEDB');
+        $this->expectException(ApiException::class);
+        $this->expectExceptionMessage('Account not found');
+        self::$m->plan('ldb_missing', null, ['clone_from' => ['user' => self::$user, 'db' => self::$db]]);
+    }
+
+    private function newRole(string $prefix): string
+    {
+        $role = $prefix . bin2hex(random_bytes(3));
+        self::$roles[] = $role;
+        self::$d->saveUser($role, null, 'pw', [], true);
+        return $role;
+    }
+
+    /** As the owner, PostgreSQL skips what another role granted without an error. */
+    public function testRevokeReachesOtherGrantorsAndTheirGrantees(): void
+    {
+        $giver = $this->newRole('ldb_giver_');
+        $group = $this->newRole('ldb_group_');
+        $q = self::$d->quoteIdentifier(self::$user);
+        $pdo = self::$d->pdo();
+        $pdo->exec("GRANT SELECT ON customers TO $giver WITH GRANT OPTION");
+        $pdo->exec("GRANT $group TO $giver WITH ADMIN OPTION");
+        $pdo->exec("SET ROLE $giver; GRANT SELECT ON customers TO $q; GRANT $group TO $q; RESET ROLE");
+        $changes = ['tables' => [['db' => self::$db, 'schema' => 'public', 'table' => 'customers', 'remove' => ['SELECT']]], 'roles' => ['remove' => [$group]]];
+        $this->applyOk($changes);
+        $this->assertFalse($this->hasTable('SELECT'));
+        $this->assertSame([], self::$m->read(self::$user, null, self::$db)['roles']['granted']);
+
+        $pdo = self::$d->pdo();
+        $pdo->exec("SET ROLE $giver; GRANT SELECT ON customers TO $q; RESET ROLE");
+        $plan = self::$m->plan($giver, null, ['tables' => $changes['tables']]);
+        $this->assertContains(['code' => 'cascade', 'privs' => ['SELECT'], 'object' => 'public.customers', 'accounts' => [self::$user]], $plan['warnings']);
+        self::$d->select(self::$db, 'information_schema');
+        try {
+            self::$d->dropUser($giver, null);
+            $this->fail('dropping took the privileges of another role away');
+        } catch (ApiException $e) {
+            $this->assertStringContainsString('passed privileges on to ' . self::$user, $e->getMessage());
+        }
+        $this->assertSame('information_schema', self::$d->schemaName());
+        self::$d->select(self::$db, 'public');
+        $this->applyOk(['tables' => $changes['tables']], $giver);
+        $this->assertFalse($this->hasTable('SELECT'));
+    }
+
+    public function testRevokeOnTheTableKeepsColumnPrivileges(): void
+    {
+        $table = ['db' => self::$db, 'schema' => 'public', 'table' => 'customers'];
+        $this->applyOk(['tables' => [$table + ['add' => ['SELECT']]], 'columns' => [$table + ['column' => 'id', 'add' => ['SELECT']]]]);
+        $this->applyOk(['tables' => [$table + ['remove' => ['SELECT']]]]);
+        $this->assertFalse($this->hasTable('SELECT'));
+        $this->assertTrue((bool) $this->scalar('SELECT has_column_privilege(?, ?, ?, ?)', [self::$user, 'public.customers', 'id', 'SELECT']));
+    }
+
+    public function testCloneNamesWhatItLeavesOutAndKeepsMembershipLimits(): void
+    {
+        $group = $this->newRole('ldb_group_');
+        $target = $this->newRole('ldb_target_');
+        $q = self::$d->quoteIdentifier(self::$user);
+        self::$d->pdo()->exec("CREATE OR REPLACE FUNCTION f1(int) RETURNS int LANGUAGE sql AS 'SELECT 1'; GRANT EXECUTE ON FUNCTION f1(int) TO $q;
+            GRANT SELECT ON customers TO $q WITH GRANT OPTION; ALTER ROLE $q CREATEDB");
+        $limits = self::$d->pgVersion() >= 160000 ? ' WITH INHERIT FALSE' : '';
+        self::$d->pdo()->exec("GRANT $group TO $q$limits");
+        $plan = self::$m->plan($target, null, ['clone_from' => ['user' => self::$user, 'db' => self::$db]]);
+        $this->assertSame(
+            ["GRANT \"$group\" TO \"$target\"$limits", "GRANT SELECT ON TABLE \"public\".\"customers\" TO \"$target\""],
+            array_column($plan['statements'], 'sql'),
+        );
+        $this->assertSame([['code' => 'not_copied', 'items' => ['CREATEDB', 'GRANT SELECT ON public.customers … WITH GRANT OPTION', 'function f1(integer)']]], $plan['warnings']);
+    }
+
+    public function testDropUserRemovesPrivilegesButNoObjects(): void
+    {
+        $role = $this->newRole('ldb_drop_');
+        $pdo = self::$d->pdo();
+        $pdo->exec("GRANT SELECT ON customers TO $role; ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO $role; CREATE TABLE owned (id int); ALTER TABLE owned OWNER TO $role");
+        self::$d->select('postgres', 'public'); // the privileges are in another database
+        try {
+            self::$d->dropUser($role, null);
+            $this->fail('role that owns a table dropped');
+        } catch (ApiException $e) {
+            $this->assertSame('in_use', $e->getErrorCode());
+            $this->assertStringContainsString(self::$db . ' (1)', $e->getMessage());
+        }
+        self::$d->select(self::$db, 'public');
+        $this->assertTrue((bool) $this->scalar('SELECT has_table_privilege(?, ?, ?)', [$role, 'public.customers', 'SELECT']), 'nothing revoked yet');
+        self::$d->pdo()->exec('DROP TABLE owned');
+        self::$d->select('postgres', 'public');
+        self::$d->dropUser($role, null);
+        $this->assertSame('postgres', self::$d->currentDatabase());
+        $this->assertFalse(self::$m->read($role, null)['account']['exists']);
+    }
+
     public function testInvalidChangesAreRejected(): void
     {
         foreach ([

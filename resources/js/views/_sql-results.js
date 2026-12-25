@@ -20,6 +20,8 @@ import { href, navigate } from '../router.js';
  * @typedef {object} Run  a finished run
  * @property {object[]} items  QueryResult per statement
  * @property {number} active  index of the shown item
+ * @property {string|null} [db]  where it ran
+ * @property {string|null} [schema]
  * @property {string} [tx]
  * @property {boolean} [rolledBack]
  * @property {boolean} [cancelled]
@@ -29,6 +31,9 @@ import { href, navigate } from '../router.js';
 
 /** "3.2 s" — one decimal, for the running ticker and cancel messages. */
 const secs = (ms) => fmtNumber(Math.max(0, ms) / 1000, { style: 'unit', unit: 'second', unitDisplay: 'short', minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+/** Phones and tablets: a shortcut would be of no help. */
+const noKeyboard = () => window.matchMedia('(hover: none) and (pointer: coarse)').matches;
 
 /** Screen-reader summary of a finished run: rows / affected, cancelled or the first error. */
 export function announceResult(r) {
@@ -100,7 +105,7 @@ export function createResultsPane({ conn, readOnly, quote, dialect, canCancel, a
   function renderEmpty() {
     setChildren(el, h('div', { class: 'flex flex-1 items-center justify-center overflow-auto' }, emptyState({
       icon: 'play', title: t('sql.noResults'),
-      message: t('sql.runHint', { keys: `${isMac() ? '⌘' : 'Ctrl'}+Enter` }),
+      message: noKeyboard() ? t('sql.runHintTouch') : t('sql.runHint', { keys: `${isMac() ? '⌘' : 'Ctrl'}+Enter` }),
     })));
   }
 
@@ -132,10 +137,15 @@ export function createResultsPane({ conn, readOnly, quote, dialect, canCancel, a
     }) : null;
     const q = items[r.active] || items[0];
     const notices = [];
-    if (r.cancelled) notices.push(callout('warning', t('sql.cancelledAfter', { time: secs(r.elapsed ?? q.time_ms ?? 0) })));
+    if (r.cancelled) notices.push(callout('warning', t('sql.cancelledAfter', { time: secs(r.elapsed ?? q?.time_ms ?? 0) })));
     (r.warnings || []).forEach((w) => notices.push(callout('warning', w)));
     const noticeBox = notices.length ? h('div', { class: 'space-y-1.5 border-b border-border px-3 py-2' }, notices) : null;
-    const shown = [resultHeader(q, r), resultBody(q)];
+    if (!q) { // only comments, or stopped before the first statement
+      setChildren(el, noticeBox, h('div', { class: 'flex flex-1 items-center justify-center overflow-auto' },
+        emptyState({ icon: 'play', title: r.cancelled ? t('sql.cancelled') : t('sql.nothingToRun') })));
+      return;
+    }
+    const shown = [resultHeader(q, r), resultBody(q, r)];
     setChildren(el, noticeBox, tabsEl?.el, tabsEl ? tabsEl.panel(h('div', { class: 'flex min-h-0 flex-1 flex-col' }, shown)) : shown);
   }
 
@@ -145,23 +155,22 @@ export function createResultsPane({ conn, readOnly, quote, dialect, canCancel, a
       h('span', { class: 'flex items-center gap-1 text-muted tabular-nums' }, icon('timer', 'size-3.5'), fmtDuration(q.time_ms)),
       h('code', { class: 'min-w-0 flex-1 truncate font-mono text-xs text-muted', dir: 'ltr', title: q.sql }, q.sql),
       // several result sets: each set has its own export menu (set 1's also offers the server export)
-      q.is_result_set && !q.error && !q.more_results?.length ? exportButton(q) : null);
+      q.is_result_set && !q.error && !q.more_results?.length ? exportButton(q, r) : null);
   }
 
-  function exportButton(q) {
+  function exportButton(q, r) {
     const button = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': t('browse.export') }, icon('download'), h('span', { class: 'hidden sm:inline' }, t('browse.export')));
-    bindMenu(button, () => [...resultExportItems(currentGrid, q.rows.length, 'result'), { separator: true }, serverExport(q)], { align: 'end' });
+    bindMenu(button, () => [...resultExportItems(currentGrid, q.rows.length, 'result'), { separator: true }, serverExport(q, r)], { align: 'end' });
     return button;
   }
 
   /** "Export result…" (server-side export of the statement, every format). */
-  const serverExport = (q) => ({ label: t('export.queryResult'), icon: 'download', onSelect: () => navigate(href.export(conn, { db: activeTab()?.db || undefined, schema: activeTab()?.schema || undefined, query: q.sql })) });
+  const serverExport = (q, r) => ({ label: t('export.queryResult'), icon: 'download', onSelect: () => navigate(href.export(conn, { db: r.db || undefined, schema: r.schema || undefined, query: q.sql })) });
 
-  function resultBody(q) {
+  function resultBody(q, r) {
     const editable = !readOnly && q.is_result_set && !q.error && q.editable && q.editable.primary_key?.every((k) => q.columns.some((c) => c.name === k));
-    const tb = activeTab();
     const view = createResultView(q, {
-      firstExportItems: () => [serverExport(q)],
+      firstExportItems: () => [serverExport(q, r)],
       quote,
       dialect,
       columns: q.is_result_set ? q.columns.map((c) => ({ name: c.name, type: c.type, primary: !!q.editable?.primary_key?.includes(c.name) && c.table === q.editable?.table })) : undefined,
@@ -169,7 +178,8 @@ export function createResultsPane({ conn, readOnly, quote, dialect, canCancel, a
       editable: !!editable,
       onEdit: editable ? async (di, ci, value, orig) => {
         const key = Object.fromEntries(q.editable.primary_key.map((k) => [k, orig[q.columns.findIndex((c) => c.name === k)]]));
-        await api('table.update', { conn, db: tb.db, schema: tb.schema || undefined, table: q.editable.table, key, values: { [q.columns[ci].name]: value } });
+        const { database, schema, table } = q.editable;
+        await api('table.update', { conn, db: database, schema: schema || undefined, table, key, values: { [q.columns[ci].name]: value } });
       } : undefined,
     });
     currentGrid = view.grid;

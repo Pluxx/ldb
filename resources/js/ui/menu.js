@@ -3,7 +3,7 @@
  * outside-click dismissal, viewport clamping, RTL-aware alignment, touch long-press.
  * @module ui/menu
  */
-import { h, cls, on, leave } from './dom.js';
+import { h, cls, on, leave, topLayer } from './dom.js';
 import { icon } from './icons.js';
 
 /**
@@ -78,7 +78,7 @@ export function openMenu(anchor, items, opts = {}) {
     menu.appendChild(btn);
   }
 
-  document.body.appendChild(menu);
+  topLayer().appendChild(menu);
   position(menu, anchor, opts.align || 'start');
 
   const focusAt = (i) => {

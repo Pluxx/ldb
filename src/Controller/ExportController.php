@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Ldb\Controller;
 
+use Ldb\Db\DriverInterface;
 use Ldb\Export\ExporterFactory;
 use Ldb\Export\ExporterInterface;
 use Ldb\Http\ApiException;
 use Ldb\Http\Response;
 use Ldb\Sql\ReadOnlyGuard;
+use Ldb\Sql\SqlSplitter;
 
 final class ExportController extends AbstractController
 {
@@ -33,10 +35,11 @@ final class ExportController extends AbstractController
         unset($options['compression']);
         $options += ['database' => $database, 'schema' => $this->request->optString('schema')];
 
-        $isQuery = trim((string) ($options['query'] ?? '')) !== '';
-        if ($isQuery && $this->isReadOnly()) {
-            // Exporting a query runs arbitrary SQL: apply the same guard as sql.execute.
-            (new ReadOnlyGuard($db::id()))->assertReadOnly((string) $options['query']);
+        $query = trim((string) ($options['query'] ?? ''));
+        $isQuery = $query !== '';
+        $filter = trim((string) ($options['where'] ?? ''));
+        if ($isQuery || $filter !== '') {
+            self::readOnly($db, $isQuery ? $query : 'SELECT * FROM t WHERE ' . $filter);
         }
         $tables = $this->stringList('tables', false);
         if ($tables === [] && $this->request->optString('table') !== null) {
@@ -57,12 +60,17 @@ final class ExportController extends AbstractController
             throw ApiException::badRequest($e->getMessage());
         }
 
-        if ($this->request->string('format') === 'csv' && !$isQuery && count($tables) > 1 && empty($options['multi'])) {
+        $isMulti = !in_array(strtolower(trim((string) ($options['multi'] ?? ''))), ['', '0', 'false', 'no', 'off'], true); // as AbstractExporter::flag()
+        if (strtolower($this->request->string('format')) === 'csv' && !$isQuery && count($tables) > 1 && !$isMulti) {
             // Fail as a proper 400 here: once streaming started the exporter's exception becomes a broken 500 download.
             throw ApiException::badRequest('CSV export supports a single table (enable "multi" for several).');
         }
 
-        $name = self::fileBase($database ?? 'export', count($tables) === 1 ? $tables[0] : ($isQuery ? 'query' : null));
+        $name = self::fileBase(
+            $database ?? 'export',
+            count($tables) === 1 ? $tables[0] : ($isQuery ? 'query' : null),
+            $this->request->optString('stamp') ?? '',
+        );
         $ext = $exporter->extension();
         $limit = $this->config->int('export_time_limit', 0);
         @set_time_limit($limit);
@@ -91,6 +99,43 @@ final class ExportController extends AbstractController
                     $exporter->mimeType(),
                 );
         }
+    }
+
+    /**
+     * Whether a query can be exported, asked before the download: once that runs, an error could only
+     * end up in the file.
+     * @return array{ok:true}
+     */
+    public function check(): array
+    {
+        $db = $this->db();
+        $query = trim($this->request->string('query'));
+        self::readOnly($db, $query);
+        if (!empty($db->capabilities()['explain']) && preg_match('/^[\s(]*(SELECT|WITH)\b/i', $query) === 1) {
+            try {
+                $db->explain($query);
+            } catch (\PDOException $e) {
+                throw ApiException::dbError($e->getMessage(), $query, $e);
+            }
+        }
+        return ['ok' => true];
+    }
+
+    /**
+     * An export must never change data, whatever the connection may do: it asks nothing beforehand and
+     * the file would not show it. The guard reads the SQL, the read-only session also stops functions
+     * that write (SQL Server has no such session, but its functions cannot write).
+     */
+    private static function readOnly(DriverInterface $db, string $sql): void
+    {
+        $reason = (new ReadOnlyGuard($db::id()))->violation($sql);
+        if ($reason !== null) {
+            throw new ApiException('Only queries that read data can be exported: ' . $reason, 'read_only', 403);
+        }
+        if (count((new SqlSplitter($db::id(), ['wholeBatches' => false]))->split($sql)) !== 1) {
+            throw ApiException::badRequest('Only a single statement can be exported');
+        }
+        $db->setReadOnly(true);
     }
 
     /** @return string[] */
@@ -144,9 +189,13 @@ final class ExportController extends AbstractController
         if (is_resource($filter)) {
             try {
                 self::runExport($exporter, $tables, $out);
-            } finally {
-                stream_filter_remove($filter); // flushes the gzip trailer
+            } catch (\Throwable $e) {
+                ob_start(); // drop the empty archive the filter leaves behind: the error follows as JSON
+                stream_filter_remove($filter);
+                ob_end_clean();
+                throw $e;
             }
+            stream_filter_remove($filter); // flushes the gzip trailer
             return;
         }
         $tmp = fopen('php://temp/maxmemory:8388608', 'w+b');
@@ -218,14 +267,17 @@ final class ExportController extends AbstractController
         )->withHeader('Content-Length', (string) filesize($zipPath));
     }
 
-    /** {db}[_{table}]_{Ymd_His}; Unicode kept, filesystem-hostile characters replaced. */
-    private static function fileBase(string $database, ?string $table): string
+    /**
+     * {db}[_{table}]_{Ymd_His}; Unicode kept, filesystem-hostile characters replaced.
+     * @param string $stamp Ymd_His of the user's clock, which the server does not know
+     */
+    private static function fileBase(string $database, ?string $table, string $stamp): string
     {
         $parts = [$database];
         if ($table !== null) {
             $parts[] = $table;
         }
-        $parts[] = date('Ymd_His');
+        $parts[] = preg_match('/^\d{8}_\d{6}$/D', $stamp) === 1 ? $stamp : date('Ymd_His');
         $name = implode('_', $parts);
         $name = (string) preg_replace('/[\x00-\x1F\x7F\/\\\\:*?"<>|]+/u', '_', $name);
         if (mb_strlen($name, 'UTF-8') > 150) {

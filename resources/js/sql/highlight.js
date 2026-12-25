@@ -4,6 +4,8 @@
  * @module sql/highlight
  */
 
+import { skipBlockComment } from './tsql.js';
+
 /** Common SQL keywords across MySQL, PostgreSQL, SQLite and SQL Server (upper-case). */
 export const KEYWORDS = new Set(`ADD ALL ALTER ANALYZE AND ANY AS ASC AUTO_INCREMENT BEGIN BETWEEN BIGINT BINARY BLOB BOOLEAN BOTH BY
 CALL CASCADE CASE CAST CHANGE CHAR CHARACTER CHARSET CHECK COLLATE COLUMN COLUMNS COMMENT COMMIT CONSTRAINT CREATE CROSS CURRENT_DATE
@@ -17,14 +19,26 @@ TIME TIMESTAMP TINYINT TINYTEXT TO TOP TRAILING TRANSACTION TRIGGER TRUE TRUNCAT
 UUID VACUUM VALUES VARCHAR VARIABLES VIEW WHEN WHERE WHILE WINDOW WITH ZEROFILL`.split(/\s+/));
 
 const WORD_RE = /[A-Za-z_\u0080-\uffff][\w$\u0080-\uffff]*/y;
+const TSQL_WORD_RE = /[A-Za-z_#\u0080-\uffff][\w$#\u0080-\uffff]*/y;
+
+/** Is a backslash an escape in the quoted text that starts at `i`? MySQL strings, and E'…' of PostgreSQL. */
+export function hasEscapes(sql, i, dialect) {
+  if (sql[i] !== "'" && sql[i] !== '"') return false;
+  if (dialect === 'pgsql') return sql[i] === "'" && /(?:^|[^\w$\u0080-\uffff])[eE]$/.test(sql.slice(Math.max(0, i - 2), i));
+  return dialect !== 'sqlite' && dialect !== 'sqlsrv';
+}
 
 /**
  * Tokenize SQL. Token types: ws, cmt, str, ident (quoted identifier), num, var
  * (@user / :named / ? / $1), kw, fn (word followed by "("), word, op, punct.
  * @param {string} sql
+ * @param {string} [dialect]  driver id; omitted = unknown, read like MySQL
  * @returns {{type: string, text: string}[]}
  */
-export function tokenize(sql) {
+export function tokenize(sql, dialect) {
+  const mysql = !['pgsql', 'sqlite', 'sqlsrv'].includes(dialect);
+  const nested = dialect === 'pgsql' || dialect === 'sqlsrv';
+  const wordRe = dialect === 'sqlsrv' ? TSQL_WORD_RE : WORD_RE; // #temp
   const out = [];
   const n = sql.length;
   let i = 0;
@@ -36,17 +50,17 @@ export function tokenize(sql) {
       let j = i + 1;
       while (j < n && /\s/.test(sql[j])) j++;
       push('ws', j);
-    } else if ((c === '-' && c2 === '-') || c === '#') {
+    } else if ((c === '-' && c2 === '-') || (c === '#' && mysql)) {
       const j = sql.indexOf('\n', i);
       push('cmt', j < 0 ? n : j);
     } else if (c === '/' && c2 === '*') {
-      const j = sql.indexOf('*/', i + 2);
-      push('cmt', j < 0 ? n : j + 2);
-    } else if (c === "'" || c === '"' || c === '`' || (c === '[' && /[A-Za-z_\u0080-\uffff]/.test(c2 || '') && sql.indexOf(']', i) > i)) {
+      push('cmt', skipBlockComment(sql, i, nested));
+    } else if (c === "'" || c === '"' || c === '`' || (c === '[' && dialect !== 'pgsql' && /[A-Za-z_\u0080-\uffff]/.test(c2 || '') && sql.indexOf(']', i) > i)) {
       const close = c === '[' ? ']' : c;
+      const escapes = hasEscapes(sql, i, dialect);
       let j = i + 1;
       while (j < n) {
-        if (sql[j] === '\\' && c !== '`' && c !== '[') { j += 2; continue; }
+        if (sql[j] === '\\' && escapes) { j += 2; continue; }
         if (sql[j] === close) {
           if (sql[j + 1] === close && c !== '[') { j += 2; continue; } // doubled quote escape
           j++;
@@ -68,8 +82,8 @@ export function tokenize(sql) {
     } else if (c === '?') {
       push('var', i + 1);
     } else {
-      WORD_RE.lastIndex = i;
-      const r = WORD_RE.exec(sql);
+      wordRe.lastIndex = i;
+      const r = wordRe.exec(sql);
       if (r) {
         const word = r[0];
         const end = i + word.length;
@@ -94,13 +108,14 @@ const CLASS = { kw: 'tok-kw', fn: 'tok-fn', str: 'tok-str', num: 'tok-num', cmt:
 /**
  * Highlight SQL into a DocumentFragment of text nodes and spans.
  * @param {string} sql
+ * @param {string} [dialect]  see tokenize
  * @returns {DocumentFragment}
  */
-export function highlightSql(sql) {
+export function highlightSql(sql, dialect) {
   const frag = document.createDocumentFragment();
   let plain = '';
   const flush = () => { if (plain) { frag.appendChild(document.createTextNode(plain)); plain = ''; } };
-  for (const tok of tokenize(sql)) {
+  for (const tok of tokenize(sql, dialect)) {
     const c = CLASS[tok.type];
     if (!c) { plain += tok.text; continue; }
     flush();
@@ -117,9 +132,10 @@ export function highlightSql(sql) {
  * Highlighted lines for the SQL editor: per line a key (equal key = same look) and its pieces, so
  * the editor can replace only the lines that changed.
  * @param {string} sql
+ * @param {string} [dialect]  see tokenize
  * @returns {{key: string, parts: [string, string][]}[]}  parts: [class ('' = plain), text]
  */
-export function highlightedLines(sql) {
+export function highlightedLines(sql, dialect) {
   const lines = [];
   let cur = { key: '', parts: [] };
   const put = (c, text) => {
@@ -128,7 +144,7 @@ export function highlightedLines(sql) {
     if (prev && prev[0] === c) prev[1] += text; else cur.parts.push([c, text]);
     cur.key += `${c}\u0001${text}\u0002`;
   };
-  for (const tok of tokenize(sql)) {
+  for (const tok of tokenize(sql, dialect)) {
     const c = CLASS[tok.type] || '';
     tok.text.split('\n').forEach((piece, i) => {
       if (i) { lines.push(cur); cur = { key: '', parts: [] }; }

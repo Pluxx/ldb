@@ -197,4 +197,40 @@ abstract class MySqlSchemaDiffTestCase extends TestCase
         }
         $this->roundTrip($this->src, $this->tgt, $expected, 'none', [$partitioning]);
     }
+
+    public function testOrderOfDropsMovesAndNewFunctions(): void
+    {
+        $this->src->pdo()->exec('CREATE FUNCTION f_one() RETURNS INT DETERMINISTIC RETURN 1');
+        $this->src->pdo()->exec('CREATE VIEW v_one AS SELECT f_one() AS n');
+        $this->src->pdo()->exec('CREATE TABLE moved (c INT, d INT, renamed DATE, e INT, a INT, b INT)');
+        $this->src->pdo()->exec('CREATE TABLE key_p (n INT, UNIQUE KEY uq_new (n)) ENGINE=InnoDB');
+        $this->src->pdo()->exec('CREATE TABLE key_c (n INT, KEY k (n), CONSTRAINT fk_c FOREIGN KEY (n) REFERENCES key_p (n)) ENGINE=InnoDB');
+        $this->tgt->pdo()->exec('CREATE TABLE moved (a INT, b INT, old_name DATE, c INT, d INT, e INT)');
+        $this->tgt->pdo()->exec('CREATE TABLE key_p (n INT, UNIQUE KEY uq_old (n)) ENGINE=InnoDB');
+        $this->tgt->pdo()->exec('CREATE TABLE key_c (n INT, KEY k (n), CONSTRAINT fk_c FOREIGN KEY (n) REFERENCES key_p (n)) ENGINE=InnoDB');
+        $this->tgt->pdo()->exec('CREATE TABLE a_parent (id INT PRIMARY KEY, b INT, KEY (b)) ENGINE=InnoDB');
+        $this->tgt->pdo()->exec('CREATE TABLE b_child (id INT PRIMARY KEY, FOREIGN KEY (id) REFERENCES a_parent (id)) ENGINE=InnoDB');
+        $this->tgt->pdo()->exec('ALTER TABLE a_parent ADD FOREIGN KEY (b) REFERENCES b_child (id)');
+        $this->roundTrip($this->src, $this->tgt, ['table_removed:a_parent:a_parent', 'column_renamed:moved:renamed', 'view_added:v_one', 'index_changed:key_p:uq_new'], 'none', [], ['detect_renames' => true]);
+    }
+
+    public function testTriggerOrder(): void
+    {
+        $trigger = static fn(string $name, int $n): string => "CREATE TRIGGER $name BEFORE INSERT ON ordered FOR EACH ROW SET NEW.a = NEW.a * 10 + $n";
+        foreach (['CREATE TABLE ordered (a INT)', $trigger('t_z', 1), $trigger('t_new', 2), $trigger('t_a', 3), $trigger('t_m', 4)] as $sql) {
+            $this->src->pdo()->exec($sql);
+        }
+        foreach (['CREATE TABLE ordered (a INT)', $trigger('t_z', 9), $trigger('t_a', 3), $trigger('t_m', 4)] as $sql) {
+            $this->tgt->pdo()->exec($sql);
+        }
+        $this->roundTrip($this->src, $this->tgt, ['trigger_changed:ordered.t_z', 'trigger_added:ordered.t_new'], 'none');
+        $this->tgt->pdo()->exec('INSERT INTO ordered VALUES (0)');
+        $this->assertSame(1234, (int) $this->tgt->pdo()->query('SELECT a FROM ordered')->fetchColumn());
+
+        $this->tgt->pdo()->exec('DROP TRIGGER t_z');
+        $this->tgt->pdo()->exec($trigger('t_z', 1));
+        $this->assertSame([], $this->diff($this->src, $this->tgt));
+        $notes = \Ldb\Diff\SchemaComparer::notCompared((new \Ldb\Diff\SchemaReader($this->src))->read(), (new \Ldb\Diff\SchemaReader($this->tgt))->read());
+        $this->assertSame([['object' => 'ordered', 'source' => 'BEFORE INSERT: t_z, t_new, t_a, t_m', 'target' => 'BEFORE INSERT: t_new, t_a, t_m, t_z']], array_column($notes, 'params'));
+    }
 }

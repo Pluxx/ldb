@@ -107,6 +107,7 @@ final class Kernel
         'table.empty' => [TableController::class, 'empty', self::WRITE],
         'table.rename' => [TableController::class, 'rename', self::WRITE],
         'table.copy' => [TableController::class, 'copy', self::WRITE],
+        'table.move' => [TableController::class, 'move', self::WRITE],
         'table.maintenance' => [TableController::class, 'maintenance', self::WRITE],
         'table.fkValues' => [TableController::class, 'fkValues', 0],
         // Statistics tab: read-only queries; the profile can be stopped via sql.cancel (run_id).
@@ -137,6 +138,7 @@ final class Kernel
         'import.options' => [ImportController::class, 'options', self::GET_OK],
         'import.upload' => [ImportController::class, 'upload', self::FORM_CSRF | self::WRITE],
         'export.formats' => [ExportController::class, 'formats', self::GET_OK],
+        'export.check' => [ExportController::class, 'check', 0],
         'export.download' => [ExportController::class, 'download', self::FORM_CSRF],
     ];
 

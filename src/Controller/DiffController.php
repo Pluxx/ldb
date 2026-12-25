@@ -17,7 +17,7 @@ use Ldb\Sql\TransactionPolicy;
  * Schema diff: compare two databases (same or different connections of this session, same
  * driver) and plan/apply the script that makes the TARGET match the SOURCE.
  *
- *  diff.compare  {source:{conn,db,schema?}, target:{conn,db,schema?}, options} → {changes, summary, …}
+ *  diff.compare  {source:{conn,db,schema?}, target:{conn,db,schema?}, options} → {changes, summary, warnings, …}
  *  diff.plan     same + selected?:[change ids], exclude_destructive? → {statements, sql, warnings, hash}
  *  diff.apply    same + conn (= target.conn, the WRITE check runs on it), hash (from diff.plan),
  *                tx: atomic|none → ScriptRunner result + plan
@@ -33,6 +33,7 @@ final class DiffController extends AbstractController
         return [
             'changes' => $ctx['changes'],
             'summary' => SchemaComparer::summary($ctx['changes']),
+            'warnings' => SchemaComparer::notCompared($ctx['source'], $ctx['target'], $ctx['options']),
             'driver' => $ctx['driver'],
             'options' => $ctx['options'],
             'source' => $ctx['source_info'],

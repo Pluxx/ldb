@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ldb\Diff;
 
+use Ldb\Db\SqliteCreateTableParser;
+
 /**
  * Compares a SOURCE snapshot (the desired state) with a TARGET snapshot (the database to
  * migrate) and lists the changes that make the target match the source. Pure: no database access.
@@ -85,6 +87,76 @@ final class SchemaComparer
             $this->compareObjects('event', $source->events(), $target->events(), null);
         }
         return $this->changes;
+    }
+
+    /**
+     * Differences in what compare() does not look at, one warning per table and one for the rest of the database,
+     * and objects whose definition neither side may read.
+     * Without them "no differences" would be wrong.
+     * @return array<int,array{code:string,params:array{object:string,source:string,target:string},change:null}>
+     */
+    public static function notCompared(SchemaSnapshot $source, SchemaSnapshot $target, array $options = []): array
+    {
+        $include = self::options($options)['include'];
+        $out = [];
+        foreach (['views', 'routines', 'triggers', 'events'] as $type) {
+            foreach ($include[$type] ? array_intersect_key($source->$type(), $target->$type()) : [] as $key => $object) {
+                if ($object['ddl'] === null && $target->$type()[$key]['ddl'] === null) { // unreadable on both sides
+                    $out[] = ['code' => 'not_compared', 'params' => ['object' => (string) $object['name'], 'source' => '?', 'target' => '?'], 'change' => null];
+                }
+            }
+        }
+        if (!$include['tables']) {
+            return $out;
+        }
+        $lists = [(string) ($target->schema() ?? $target->database()) => [$source->uncompared(), $target->uncompared()]];
+        foreach ($source->tables() as $name => $table) {
+            $lists['"' . $name . '"'] = [$table['uncompared'], $target->table((string) $name)['uncompared'] ?? []];
+        }
+        foreach (self::reorderedTriggers($source, $target) as $table => [$from, $to]) {
+            $lists['"' . $table . '"'] = [array_merge($lists['"' . $table . '"'][0] ?? [], $from), array_merge($lists['"' . $table . '"'][1] ?? [], $to)];
+        }
+        foreach ($lists as $object => [$s, $t]) {
+            $s = array_map(static fn(string $x): string => Normalizer::unqualify($x, $source->driver(), $source->database(), $source->schema()), $s);
+            $t = array_map(static fn(string $x): string => Normalizer::unqualify($x, $target->driver(), $target->database(), $target->schema()), $t);
+            $onlySource = array_diff($s, $t);
+            $onlyTarget = array_diff($t, $s);
+            if ($onlySource || $onlyTarget) {
+                $params = ['object' => trim((string) $object, '"'), 'source' => implode('; ', $onlySource) ?: '—', 'target' => implode('; ', $onlyTarget) ?: '—'];
+                $out[] = ['code' => 'not_compared', 'params' => $params, 'change' => null];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Triggers of the same event that both sides have but run in another order (MySQL, MariaDB).
+     * @return array<string,array{0:string[],1:string[]}> table => order in the source / target
+     */
+    private static function reorderedTriggers(SchemaSnapshot $source, SchemaSnapshot $target): array
+    {
+        if ($source->driver() !== 'mysql') {
+            return []; // PostgreSQL runs them by name, SQLite in no defined order
+        }
+        $order = static function (SchemaSnapshot $snapshot, SchemaSnapshot $other): array {
+            $out = [];
+            foreach (array_intersect_key($snapshot->triggers(), $other->triggers()) as $trigger) {
+                $out[$trigger['table']][$trigger['event']][] = $trigger['name'];
+            }
+            return $out;
+        };
+        $to = $order($target, $source);
+        $out = [];
+        foreach ($order($source, $target) as $table => $events) {
+            foreach ($events as $event => $names) {
+                $other = $to[$table][$event] ?? [];
+                if ($names !== $other && count($names) > 1) {
+                    $out[(string) $table][0][] = $event . ': ' . implode(', ', $names);
+                    $out[(string) $table][1][] = $event . ': ' . implode(', ', $other);
+                }
+            }
+        }
+        return $out;
     }
 
     /**
@@ -193,14 +265,13 @@ final class SchemaComparer
         foreach ($removed as $n) {
             $this->add('column_removed', 'table', $table, $n, [], $this->describeColumn($t[$tPos[$n]], $tPos[$n]), null, true);
         }
-        foreach ($renamed as $old => $new) {
-            $before = $this->describeColumn($t[$tPos[$old]], $tPos[$old]);
-            $this->add('column_renamed', 'table', $table, $new, ['name'], $before, $this->describeColumn($s[$sPos[$new]], $sPos[$new]));
-        }
-
         $moved = [];
         if (!$this->opts['ignore']['column_order'] && in_array($this->driver, self::ORDERED_COLUMNS, true)) {
             $moved = $this->movedColumns($s, $t, $added, $removed, $renamed);
+        }
+        foreach ($renamed as $old => $new) {
+            $before = $this->describeColumn($t[$tPos[$old]], $tPos[$old]);
+            $this->add('column_renamed', 'table', $table, $new, isset($moved[$new]) ? ['name', 'position'] : ['name'], $before, $this->describeColumn($s[$sPos[$new]], $sPos[$new]));
         }
         foreach ($s as $i => $column) {
             $n = $column['name'];
@@ -268,6 +339,8 @@ final class SchemaComparer
             'comment' => !$ignore['comments'],
             'auto_increment' => !$ignore['auto_increment'],
             'partitioning' => $this->driver === 'mysql',
+            'without_rowid' => $this->driver === 'sqlite',
+            'strict' => $this->driver === 'sqlite',
         ]));
         $fields = [];
         $before = [];
@@ -407,7 +480,7 @@ final class SchemaComparer
             $def .= ' DEFAULT ' . (string) $c['default'];
         }
         if (!empty($c['auto_increment'])) {
-            $def .= ' AUTO_INCREMENT';
+            $def .= $this->driver === 'sqlite' ? '' : ' AUTO_INCREMENT';
         }
         $ou = Normalizer::onUpdate($c);
         if ($ou !== null) {
@@ -465,7 +538,7 @@ final class SchemaComparer
     {
         $ddl = Normalizer::indexDdl($ix['ddl'] ?? null, $this->driver, $snap->schema());
         if ($ddl !== null) {
-            return 'ddl:' . strtolower($ddl) . '|' . ($ix['deferrable'] ?? '');
+            return 'ddl:' . $ddl . '|' . ($ix['deferrable'] ?? '');
         }
         $type = strtoupper((string) ($ix['type'] ?? ''));
         if (!in_array($type, ['FULLTEXT', 'SPATIAL'], true) || $this->driver !== 'mysql') {
@@ -523,13 +596,14 @@ final class SchemaComparer
 
     private function compareChecks(string $table, array $s, array $t): void
     {
+        $signature = fn(array $c): string => $this->driver === 'sqlite' ? SqliteCreateTableParser::checkText($c['definition']) : Normalizer::check($c['definition']);
         $this->matchObjects(
             'check',
             $table,
             $s['checks'],
             $t['checks'],
-            static fn(array $c): string => Normalizer::check($c['definition']),
-            static fn(array $c): string => Normalizer::check($c['definition']),
+            $signature,
+            $signature,
             static fn(array $c): array => ['name' => $c['name'], 'definition' => $c['definition']],
             fn(array $c): bool => Normalizer::isAutoName((string) $c['name'], $table, $this->driver, 'check'),
         );

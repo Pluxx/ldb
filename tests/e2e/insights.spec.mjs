@@ -1,5 +1,5 @@
 // Database insights: size breakdown bars and index health findings for seeded problems.
-import { test, expect, testDatabase, routes, go } from './fixtures.mjs';
+import { test, expect, testDatabase, routes, go, loginApi, DEMO_DB } from './fixtures.mjs';
 
 const db = testDatabase(test, {
   setupSql: `
@@ -42,4 +42,44 @@ test.describe('insights', () => {
     await expect(noPk).toContainText('loose');
     await expect(finding(/^Foreign keys without index/).getByRole('heading', { level: 3 })).toHaveText(/Foreign keys without index\s*0/);
   });
+});
+
+test('the default schema has one growth history, with or without its name in the address', async ({ page }) => {
+  const conn = await loginApi(page, 'pgsql');
+  const keys = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('ldb.insights.growth.')));
+  await go(page, routes.insights(conn, DEMO_DB));
+  await expect.poll(keys).toHaveLength(1);
+  const [key] = await keys();
+  expect(key).toMatch(/@public$/);
+  // as LDB 0.2.0 stored it
+  await page.evaluate((k) => {
+    const day = { v: 1, names: ['former'], days: [{ d: '2020-01-01', r: [1], b: [1] }] };
+    localStorage.clear();
+    localStorage.setItem(k.replace(/@public$/, ''), JSON.stringify(day));
+  }, key);
+  await page.reload();
+  await expect.poll(keys).toEqual([key]);
+  await go(page, routes.insights(conn, DEMO_DB, 'public'));
+  await expect(page.getByRole('region', { name: 'Size breakdown' })).toBeVisible();
+  expect(await keys()).toEqual([key]);
+});
+
+test('monitor: after a pause the rates start anew @desktop-only', async ({ page, conn }) => {
+  let ts = Date.now();
+  let queries = 1000;
+  await page.addInitScript(() => localStorage.setItem('ldb.monitor.interval', '2'));
+  await page.route('**/api.php?action=server.metrics*', (route) => route.fulfill({
+    json: { ok: true, data: { driver: 'mysql', ts, uptime: 1000, counters: { queries, slow_queries: 0 }, gauges: { connections: 3 }, long: [] } },
+  }));
+  await go(page, `#/c/${conn}/server/monitor`);
+  const value = page.locator('main figure').first().locator('figcaption span');
+  const live = page.getByRole('button', { name: 'Pause' });
+  await expect(live).toBeVisible();
+  await expect(value).toHaveText('—');
+  ts += 2000; queries += 20;
+  await expect(value).toHaveText('10');
+  ts += 60000; queries += 60000; // 1000 per second in between
+  await expect(value).toHaveText('—');
+  ts += 2000; queries += 40;
+  await expect(value).toHaveText('20');
 });

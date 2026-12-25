@@ -94,9 +94,10 @@ async function loadDdl(focus, request) {
 /**
  * @param {HTMLElement} box  container
  * @param {(btn: HTMLButtonElement) => void} onGenerate
+ * @param {() => void} onSelect  other changes are included now: a script made before is out of date
  * @returns {{show: (run: DiffRun) => void}}
  */
-export function createResultView(box, onGenerate) {
+export function createResultView(box, onGenerate, onSelect) {
   /** @type {DiffRun} */
   let run;
   /** @type {DiffFocus|null} */
@@ -114,15 +115,17 @@ export function createResultView(box, onGenerate) {
     collapsed = new Set();
     const groups = groupChanges(run.result.changes);
     focus = groups[0] ? focusOf(groups[0]) : null;
-    const { source, target, summary, changes } = run.result;
+    const { source, target, summary, changes, warnings = [] } = run.result;
+    const notes = warnings.map((w) => callout('warning', t(`diff.warn.${w.code}`, w.params)));
     if (!changes.length) {
-      setChildren(box, h('div', { class: 'card' }, emptyState({
-        icon: 'circle-check', title: t('diff.noDifferences'),
-        message: t('diff.noDifferencesHelp', { source: sideName(source), target: sideName(target) }),
+      setChildren(box, ...notes, h('div', { class: 'card' }, emptyState({
+        icon: 'circle-check', title: t(notes.length ? 'diff.noComparedDifferences' : 'diff.noDifferences'),
+        message: notes.length ? null : t('diff.noDifferencesHelp', { source: sideName(source), target: sideName(target) }),
       })));
       return;
     }
     setChildren(box,
+      ...notes,
       summaryChips(summary),
       selectionToolbar(),
       h('div', { class: 'grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' }, tree, detail));
@@ -134,20 +137,29 @@ export function createResultView(box, onGenerate) {
     const { result: { changes }, selected } = run;
     const destructive = changes.filter((c) => c.destructive);
     return h('div', { class: 'flex flex-wrap items-center gap-2' },
-      h('button', { type: 'button', class: 'btn btn-sm', onClick: () => { changes.forEach((c) => selected.add(c.id)); drawTree(); } }, t('diff.selectAll')),
-      h('button', { type: 'button', class: 'btn btn-sm', onClick: () => { selected.clear(); drawTree(); } }, t('diff.selectNone')),
-      destructive.length ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => { destructive.forEach((c) => selected.delete(c.id)); drawTree(); } }, icon('warning'), t('diff.skipDestructive')) : null,
+      h('button', { type: 'button', class: 'btn btn-sm', onClick: () => { changes.forEach((c) => selected.add(c.id)); selectionChanged(); } }, t('diff.selectAll')),
+      h('button', { type: 'button', class: 'btn btn-sm', onClick: () => { selected.clear(); selectionChanged(); } }, t('diff.selectNone')),
+      destructive.length ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => { destructive.forEach((c) => selected.delete(c.id)); selectionChanged(); } }, icon('warning'), t('diff.skipDestructive')) : null,
       selCount,
+      destructive.length ? h('span', { class: 'text-[13px] text-muted' }, t('diff.destructiveUnticked')) : null,
       h('div', { class: 'flex-1' }),
       h('button', { type: 'button', class: 'btn btn-primary', onClick: (e) => onGenerate(e.currentTarget) }, icon('file-code'), t('diff.generate')));
   }
 
+  function selectionChanged() {
+    onSelect();
+    drawTree();
+  }
+
   function drawTree() {
     selCount.textContent = t('diff.selectedCount', { n: fmtNumber(run.selected.size), total: fmtNumber(run.result.changes.length) });
+    const controls = () => [...tree.querySelectorAll('button, input')];
+    const focused = controls().indexOf(document.activeElement); // drawn anew, always the same number
     setChildren(tree,
       h('div', { class: 'flex items-center justify-between border-b border-border px-3 py-2' },
         h('h2', { class: 'text-[13px] font-semibold' }, t('diff.changes'))),
       h('ul', { class: 'divide-y divide-border', 'aria-label': t('diff.changes') }, groupChanges(run.result.changes).map(groupItem)));
+    controls()[focused]?.focus({ preventScroll: true });
   }
 
   /** One table, or all changed objects of another type. */
@@ -157,7 +169,7 @@ export function createResultView(box, onGenerate) {
     const gcb = h('input', {
       type: 'checkbox', class: 'checkbox', checked: n === ids.length,
       'aria-label': t('diff.includeGroup', { name: g.type === 'table' ? g.name : t(`diff.group.${g.type}`) }),
-      onChange: () => { ids.forEach((id) => (gcb.checked ? run.selected.add(id) : run.selected.delete(id))); drawTree(); },
+      onChange: () => { ids.forEach((id) => (gcb.checked ? run.selected.add(id) : run.selected.delete(id))); selectionChanged(); },
     });
     gcb.indeterminate = n > 0 && n < ids.length;
     const listId = uid('dg');
@@ -191,7 +203,7 @@ export function createResultView(box, onGenerate) {
     const objFocused = focus?.type === 'object' && focus.id === c.id;
     const cb = h('input', {
       id, type: 'checkbox', class: 'checkbox mt-0.5', checked: run.selected.has(c.id),
-      onChange: () => { if (cb.checked) run.selected.add(c.id); else run.selected.delete(c.id); drawTree(); },
+      onChange: () => { if (cb.checked) run.selected.add(c.id); else run.selected.delete(c.id); selectionChanged(); },
     });
     const text = describe(c);
     return h('li', { class: cls('flex items-start gap-2 py-1.5 pe-3 ps-12', objFocused && 'bg-accent-soft', !run.selected.has(c.id) && 'text-muted') },

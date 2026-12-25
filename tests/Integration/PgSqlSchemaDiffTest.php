@@ -197,4 +197,88 @@ final class PgSqlSchemaDiffTest extends TestCase
         ], 'atomic');
         $this->assertSame(3, (int) $this->tgt->pdo()->query('INSERT INTO special (u) VALUES (3) RETURNING s')->fetchColumn());
     }
+
+    public function testRoutinesComeBeforeWhatUsesThem(): void
+    {
+        foreach ([
+            'CREATE FUNCTION f_ok(integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$ SELECT $1 >= 0 $$',
+            'CREATE TABLE parts (id integer PRIMARY KEY, n integer DEFAULT 1 CHECK (f_ok(n)))',
+            'CREATE FUNCTION f_parts() RETURNS SETOF parts LANGUAGE sql AS $$ SELECT * FROM parts $$',
+            'CREATE FUNCTION f_total() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM parts $$',
+            'CREATE VIEW v_parts AS SELECT id, f_total() AS total FROM f_parts()',
+            'CREATE FUNCTION f_view() RETURNS SETOF v_parts LANGUAGE sql AS $$ SELECT * FROM v_parts $$',
+            'ALTER TABLE books ADD CONSTRAINT chk_ok CHECK (f_ok(author_id))',
+        ] as $sql) {
+            $this->src->pdo()->exec($sql);
+        }
+        $this->tgt->pdo()->exec('CREATE FUNCTION f_gone(integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$ SELECT true $$; '
+            . 'ALTER TABLE books ADD CONSTRAINT chk_gone CHECK (f_gone(author_id)); CREATE FUNCTION f_row(obsolete) RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$');
+        $r = $this->roundTrip($this->src, $this->tgt, ['routine_added:FUNCTION:f_ok(integer)', 'routine_removed:FUNCTION:f_gone(integer)'], 'atomic');
+        $this->assertNotContains('not_compared', array_column($r['plan']['warnings'], 'code'));
+    }
+
+    /** Views and routines can name each other, in both directions. */
+    public function testRoutinesAndViewsThatNeedEachOther(): void
+    {
+        $this->src->pdo()->exec('CREATE VIEW w AS SELECT 1 AS a, 2 AS b; CREATE FUNCTION f_w() RETURNS SETOF w LANGUAGE sql AS $$ SELECT * FROM w $$;'
+            . 'CREATE VIEW v_f AS SELECT * FROM f_w(); CREATE VIEW v_keep AS SELECT id, price FROM books');
+        $this->tgt->pdo()->exec('CREATE VIEW w AS SELECT 1 AS a; CREATE FUNCTION f_gone(w) RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$;'
+            . 'CREATE VIEW v_keep AS SELECT id, price FROM books; CREATE FUNCTION f_kept(v_keep) RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$;'
+            . 'CREATE VIEW v_gone AS SELECT f_gone(w) AS n FROM w');
+        $this->roundTrip($this->src, $this->tgt, ['view_changed:w', 'view_added:v_f', 'view_removed:v_gone', 'routine_added:FUNCTION:f_w()',
+            'routine_removed:FUNCTION:f_gone(w)', 'routine_removed:FUNCTION:f_kept(v_keep)'], 'atomic');
+    }
+
+    /** BEGIN ATOMIC is checked at once and binds the routine to the columns it uses. */
+    public function testRoutinesWithAStandardBodyFollowTheColumns(): void
+    {
+        if ($this->src->pgVersion() < 140000) {
+            $this->markTestSkipped('BEGIN ATOMIC needs PostgreSQL 14');
+        }
+        $this->src->pdo()->exec('CREATE FUNCTION f_bio() RETURNS text LANGUAGE sql BEGIN ATOMIC SELECT bio FROM authors; END');
+        $this->tgt->pdo()->exec('CREATE FUNCTION f_legacy() RETURNS integer LANGUAGE sql BEGIN ATOMIC SELECT legacy FROM authors; END');
+        $this->roundTrip($this->src, $this->tgt, ['routine_added:FUNCTION:f_bio()', 'routine_removed:FUNCTION:f_legacy()', 'column_added:authors:bio', 'column_removed:authors:legacy'], 'atomic');
+    }
+
+    /** CREATE OR REPLACE can change neither the result nor argument names, nor take defaults away. */
+    public function testReplacedRoutinesAndKeys(): void
+    {
+        $create = static fn(string $args, string $result, string $body): string => "CREATE FUNCTION f_new($args) RETURNS $result LANGUAGE sql AS 'SELECT $body'";
+        foreach ([[$this->src, 'bigint', 'b', '', 'uq_new'], [$this->tgt, 'integer', 'a', ' DEFAULT true', 'uq_old']] as [$db, $result, $argument, $default, $key]) {
+            $db->pdo()->exec($create('', $result, "1::$result") . ';' . $create("$argument text", 'integer', '2') . ';' . $create("x date, y boolean$default", 'integer', '3'));
+            $db->pdo()->exec("CREATE TABLE key_p (n integer, CONSTRAINT $key UNIQUE (n)); CREATE TABLE key_c (n integer CONSTRAINT fk_c REFERENCES key_p (n))");
+        }
+        $this->src->pdo()->exec('CREATE VIEW v_new AS SELECT f_new() AS n');
+        $this->tgt->pdo()->exec('CREATE VIEW v_new AS SELECT f_new() AS n; CREATE TABLE a_parent (id integer PRIMARY KEY); CREATE TABLE b_child (id integer REFERENCES a_parent)');
+        $r = $this->roundTrip($this->src, $this->tgt, [
+            'routine_changed:FUNCTION:f_new()', 'routine_changed:FUNCTION:f_new(x date, y boolean)', 'routine_added:FUNCTION:f_new(b text)', 'index_changed:key_p:uq_new',
+        ], 'atomic');
+        $this->assertContains('routine_recreated', array_column($r['plan']['warnings'], 'code'));
+    }
+
+    public function testSaysWhatItDoesNotCompare(): void
+    {
+        $same = ["CREATE TYPE same AS ENUM ('a')", 'CREATE TABLE plain (id integer PRIMARY KEY, during int4range)', 'CREATE TABLE child (LIKE plain)'];
+        foreach (array_merge($same, [
+            "CREATE DOMAIN positive AS integer CHECK (VALUE > 0)",
+            'ALTER TABLE plain ADD CONSTRAINT no_overlap EXCLUDE USING gist (during WITH &&)',
+            'ALTER TABLE plain SET UNLOGGED', 'ALTER TABLE plain ENABLE ROW LEVEL SECURITY', 'CREATE POLICY own ON plain FOR SELECT USING (id > 1)',
+            'ALTER TABLE child INHERIT plain',
+            'CREATE TABLE ranged (id integer) PARTITION BY RANGE (id)', 'CREATE TABLE ranged_1 PARTITION OF ranged FOR VALUES FROM (1) TO (9)',
+        ]) as $sql) {
+            $this->src->pdo()->exec(str_replace('(LIKE plain)', '(id integer NOT NULL, during int4range)', $sql));
+        }
+        $this->tgt->pdo()->exec(str_replace('(LIKE plain)', '(id integer NOT NULL, during int4range)', implode(';', $same)));
+        $s = (new \Ldb\Diff\SchemaReader($this->src))->read();
+        $t = (new \Ldb\Diff\SchemaReader($this->tgt))->read();
+        $params = array_column(array_column(\Ldb\Diff\SchemaComparer::notCompared($s, $t), 'params'), 'source', 'object');
+        $this->assertSame('DOMAIN positive AS integer CHECK ((VALUE > 0))', $params['public']);
+        foreach (['UNLOGGED', 'ROW LEVEL SECURITY', 'POLICY own', 'EXCLUDE USING gist', 'INHERITED BY child'] as $part) {
+            $this->assertStringContainsString($part, $params['plain']);
+        }
+        $this->assertStringContainsString('PARTITION BY RANGE (id)', $params['ranged']);
+        $this->assertStringContainsString('ranged_1 FOR VALUES', $params['ranged']);
+        $ids = array_column((new \Ldb\Diff\SchemaComparer())->compare($s, $t), 'id');
+        $this->assertSame([], preg_grep('/:plain:|:child:/', $ids), 'no plain index in place of the exclusion constraint');
+    }
 }

@@ -19,7 +19,7 @@ const SSL_MODES = ['NONE', 'SSL', 'X509'];
  */
 export function overviewTab(editor, actions) {
   const { model, readOnly } = editor;
-  const { state, features: F } = model;
+  const { state, dbState, features: F } = model;
   const isRole = state.account?.is_role;
   const parts = [accountFacts(model)];
   if (state.driver === 'mysql' && !(state.flavor === 'mariadb' && isRole)) {
@@ -34,9 +34,9 @@ export function overviewTab(editor, actions) {
         state.server_permissions.map((p) => h('li', { class: cls('badge font-mono', p.state === 'DENY' && 'badge-danger') }, `${p.state} ${p.permission}`)))));
     }
   }
-  if (state.default_privileges?.length) {
-    parts.push(section(t('privs.overview.defaultPrivileges'), h('ul', { class: 'space-y-1 text-[12.5px]' },
-      state.default_privileges.map((d) => h('li', { class: 'font-mono', dir: 'ltr' }, `${d.owner}${d.schema ? ` / ${d.schema}` : ''}: ${d.object_type} — ${d.privileges.join(', ')}`)))));
+  if (dbState.default_privileges?.length) {
+    parts.push(section(`${t('privs.overview.defaultPrivileges')} · ${dbState.current_database}`, h('ul', { class: 'space-y-1 text-[12.5px]' },
+      dbState.default_privileges.map((d) => h('li', { class: 'font-mono', dir: 'ltr' }, `${d.owner}${d.schema ? ` / ${d.schema}` : ''}: ${d.object_type} — ${d.privileges.join(', ')}`)))));
   }
   if (!readOnly) {
     parts.push(section(t('privs.overview.actions'), h('div', { class: 'flex flex-wrap gap-2' },
@@ -47,7 +47,12 @@ export function overviewTab(editor, actions) {
   return h('div', { class: 'max-w-3xl space-y-6' }, ...parts);
 }
 
-function accountFacts({ state, account }) {
+/** SQL Server: the login's user in the database the state was read from. */
+function databaseUser({ db_users: users, current_database: db }) {
+  return users?.[db] ? `${users[db]} (${db})` : t('privs.db.noUserIn', { db });
+}
+
+function accountFacts({ state, dbState, account }) {
   const a = state.account || {};
   let lifetime = null;
   if (a.password_lifetime === 0) lifetime = t('privs.expire.never');
@@ -61,7 +66,7 @@ function accountFacts({ state, account }) {
     [t('privs.overview.passwordLifetime'), lifetime],
     [t('privs.overview.defaultDb'), a.default_database],
     [t('privs.overview.created'), a.created],
-    [t('privs.overview.dbUser'), state.driver === 'sqlsrv' ? (state.db_users?.[state.current_database] ?? t('privs.db.noUser')) : null],
+    [t('privs.overview.dbUser'), state.driver === 'sqlsrv' ? databaseUser(dbState) : null],
   ];
   return section(t('privs.overview.account'), h('dl', { class: 'grid gap-x-4 gap-y-1.5 text-[13px] sm:grid-cols-[max-content_1fr]' },
     facts.filter(([, v]) => v !== null && v !== undefined && v !== '').flatMap(([k, v]) => [h('dt', { class: 'text-muted' }, k), h('dd', { class: 'min-w-0 break-words font-mono text-[12.5px]', dir: 'auto' }, String(v))])));

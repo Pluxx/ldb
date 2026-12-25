@@ -131,7 +131,11 @@ final class MySqlTableDdl extends AbstractTableDdl
                 ? 'PRIMARY KEY (' . $this->indexColumns((array) $ix['columns'], (array) ($ix['desc'] ?? [])) . ')'
                 : $this->indexSql($ix));
         }
-        return array_merge($clauses, $this->tableOptionsSql((array) ($spec['options'] ?? [])));
+        $options = (array) ($spec['options'] ?? []);
+        if (array_key_exists('comment', $options)) {
+            $options['comment'] = (string) $options['comment']; // null removes the comment
+        }
+        return array_merge($clauses, $this->tableOptionsSql($options));
     }
 
     private function columnSql(array $col): string
@@ -218,10 +222,13 @@ final class MySqlTableDdl extends AbstractTableDdl
                 return '';
             }
             if (preg_match('/^(current_timestamp|now|localtime|localtimestamp)(\(\d*\))?$/i', $e)
-                || $e[0] === '(' || $this->mysql->isMariaDb()) {
+                || ($this->mysql->isMariaDb() && preg_match('/^\w+\(\)$/', $e))) {
                 return ' DEFAULT ' . $e;
             }
-            return ' DEFAULT (' . $e . ')';
+            if (!$this->mysql->since('8.0.13', '10.2.1')) {
+                throw $this->db->needsVersion('Expressions as default value', $this->mysql->isMariaDb() ? 'MariaDB 10.2.1' : 'MySQL 8.0.13');
+            }
+            return ' DEFAULT (' . $e . ')'; // also around "(1 + 2) * 3"; the server drops what it does not need
         }
         return parent::renderDefaultClause($col);
     }
@@ -260,6 +267,12 @@ final class MySqlTableDdl extends AbstractTableDdl
         return ($type !== '' ? $type . ' ' : '') . 'INDEX' . (!empty($ix['name']) ? ' ' . $this->db->quoteIdentifier((string) $ix['name']) : '')
             . ' (' . $this->indexColumns((array) $ix['columns'], (array) ($ix['desc'] ?? [])) . ')'
             . (!empty($ix['invisible']) ? ($this->mysql->isMariaDb() ? ' IGNORED' : ' INVISIBLE') : '');
+    }
+
+    /** FOREIGN KEY clause without a name, for a copy of the table. */
+    public function foreignKeyBody(array $fk, ?string $quotedRefTable): string
+    {
+        return $this->renderForeignKeyBody($fk, $quotedRefTable);
     }
 
     private function fkSql(array $fk): string

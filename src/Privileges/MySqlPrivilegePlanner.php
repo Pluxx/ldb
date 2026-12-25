@@ -77,7 +77,7 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
         $this->version = $version;
         $g = self::GLOBAL_MYSQL;
         if ($mariaDb) {
-            $g += self::GLOBAL_MARIADB;
+            $g += self::GLOBAL_MARIADB + $this->showCreateRoutine();
         } elseif ($this->atLeast('8.0.0')) {
             $g += self::GLOBAL_MYSQL8;
             foreach (self::DYNAMIC_MYSQL8 as $p) {
@@ -91,6 +91,18 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
             }
         }
         $this->global = $g;
+    }
+
+    /** @return array<string,string> SHOW CREATE ROUTINE, a privilege of MariaDB 11.3+ */
+    private function showCreateRoutine(): array
+    {
+        return $this->mariaDb && $this->atLeast('11.3.0') ? ['SHOW CREATE ROUTINE' => 'structure'] : [];
+    }
+
+    /** Dynamic privileges of MySQL 8 are the ones written with underscores. */
+    public function isDynamic(string $privilege): bool
+    {
+        return !$this->mariaDb && strpos($privilege, '_') !== false;
     }
 
     private function atLeast(string $v): bool
@@ -129,11 +141,12 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
         if ($this->mariaDb) {
             $db['DELETE HISTORY'] = 'data';
             $tb['DELETE HISTORY'] = 'data';
+            $db += $this->showCreateRoutine();
         }
         return [
-            'global' => self::catalogLevel($this->global),
-            'database' => self::catalogLevel($db),
-            'table' => self::catalogLevel($tb),
+            'global' => self::catalogLevel($this->global + $this->learnedAt('global')),
+            'database' => self::catalogLevel($db + $this->learnedAt('database')),
+            'table' => self::catalogLevel($tb + $this->learnedAt('table')),
             'column' => self::catalogLevel(array_fill_keys(self::COLUMN, 'data')),
         ];
     }
@@ -145,7 +158,7 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
         $names = array_column($c[$level] ?? [], 'name');
         if ($level === 'global') {
             // ALL on *.* means the static privileges only (dynamic ones are listed separately)
-            $static = array_keys(self::GLOBAL_MYSQL + ($this->mariaDb ? self::GLOBAL_MARIADB : ($this->atLeast('8.0.0') ? self::GLOBAL_MYSQL8 : [])));
+            $static = array_keys(self::GLOBAL_MYSQL + ($this->mariaDb ? self::GLOBAL_MARIADB + $this->showCreateRoutine() : ($this->atLeast('8.0.0') ? self::GLOBAL_MYSQL8 : [])));
             $names = array_values(array_intersect($names, $static));
         }
         return array_values(array_filter($names, static fn($n) => $n !== 'GRANT OPTION'));
@@ -210,8 +223,8 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
         $this->planRoles($plan, $roles);
         $this->planGlobal($plan, $this->section($changes, 'global'));
         $this->planDatabases($plan, $this->entries($changes, 'databases'));
-        $this->planTables($plan, $this->entries($changes, 'tables'));
-        $this->planColumns($plan, $this->entries($changes, 'columns'));
+        $revoked = $this->planTables($plan, $this->entries($changes, 'tables'));
+        $this->planColumns($plan, $this->entries($changes, 'columns'), $revoked);
         $this->planDefaultRoles($plan, $roles); // after the role grants
         $this->planRename($plan, $user, $host, $this->section($changes, 'rename')); // last
         return $plan->toArray();
@@ -390,6 +403,12 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
             $plan->lockoutRisk('revoke_all');
         }
         $this->grantRevoke($plan, '*.*', $ar);
+        // MySQL 8 takes the grant option of dynamic privileges out of its tables only and keeps it in effect,
+        // together with the privileges, until they are read again
+        $dynamic = $plan->current['grant_option']['dynamic'] ?? [];
+        if ($dynamic && array_intersect($ar['remove'], array_merge($dynamic, ['GRANT OPTION']))) {
+            $plan->add('FLUSH PRIVILEGES');
+        }
     }
 
     private function planDatabases(PrivilegePlan $plan, array $entries): void
@@ -408,8 +427,10 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
         }
     }
 
-    private function planTables(PrivilegePlan $plan, array $entries): void
+    /** @return array<string,string[]> table (objectKey) => revoked privileges */
+    private function planTables(PrivilegePlan $plan, array $entries): array
     {
+        $revoked = [];
         $whitelist = $this->whitelist('table');
         foreach ($entries as $e) {
             $db = $this->nameField($e, 'db', 64);
@@ -417,12 +438,16 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
             $ar = $this->addRemove($e, $whitelist, 'table ' . $table, self::ALIASES);
             $ar = self::effective($ar, self::findPrivs($plan->current['tables'] ?? null, ['db' => $db, 'table' => $table]));
             $this->grantRevoke($plan, $this->onTable($db, $table), $ar);
+            $revoked[self::objectKey($e, ['db', 'table'])] = $ar['remove'];
         }
+        return $revoked;
     }
 
-    private function planColumns(PrivilegePlan $plan, array $entries): void
+    /** @param array<string,string[]> $revoked of planTables */
+    private function planColumns(PrivilegePlan $plan, array $entries, array $revoked): void
     {
         $byTable = [];
+        $changed = [];
         foreach ($entries as $e) {
             $db = $this->nameField($e, 'db', 64);
             $table = $this->nameField($e, 'table', 64);
@@ -436,7 +461,16 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
             foreach (['add', 'remove'] as $op) {
                 foreach ($ar[$op] as $p) {
                     $byTable[$key][$op][$p][] = $col;
+                    $changed[$key . "\0" . $col . "\0" . $p] = true;
                 }
+            }
+        }
+        foreach (self::keptColumns($plan->current['columns'] ?? null, $revoked, $changed, ['db', 'table']) as $kept) {
+            $row = $kept['row'];
+            $key = self::objectKey($row, ['db', 'table']);
+            $byTable[$key] = ($byTable[$key] ?? []) + ['on' => $this->onTable($row['db'], $row['table']), 'db' => null];
+            foreach ($kept['privileges'] as $p) {
+                $byTable[$key]['add'][$p][] = $row['column'];
             }
         }
         $this->planColumnGrants($plan, $byTable, self::COLUMN);
@@ -467,6 +501,10 @@ final class MySqlPrivilegePlanner extends AbstractPrivilegePlanner
     {
         if (!$rename) {
             return;
+        }
+        if ($this->mariaDb && !empty($plan->current['account']['is_role'])) {
+            // RENAME USER fails, or renames a user that has the name of the role
+            throw ApiException::unsupported('MariaDB cannot rename roles');
         }
         $newUser = isset($rename['user']) && is_string($rename['user']) ? $rename['user'] : $user;
         $newHost = isset($rename['host']) && is_string($rename['host']) && $rename['host'] !== '' ? $rename['host'] : ($host ?? '%');

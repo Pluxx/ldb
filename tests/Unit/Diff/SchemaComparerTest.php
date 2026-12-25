@@ -244,6 +244,26 @@ final class SchemaComparerTest extends TestCase
         $this->assertSame([], (new SchemaComparer())->compare($s, $t));
     }
 
+    /** @dataProvider retargetCases */
+    public function testRetargetOnlyChangesQualifiers(string $driver, string $sql, string $expected): void
+    {
+        $this->assertSame($expected, $driver === 'mysql' ? Normalizer::retarget($sql, 'mysql', 'app', null, 'prod', null) : Normalizer::retarget($sql, 'pgsql', null, 'app', null, 'prod'));
+    }
+
+    public function retargetCases(): array
+    {
+        return [
+            'literals and comments' => ['mysql', "SELECT 'app.t', \"app.t\", app.t.x -- it's app.t\nFROM app.t", "SELECT 'app.t', \"app.t\", `prod`.t.x -- it's app.t\nFROM `prod`.t"],
+            'alias' => ['mysql', 'SELECT app.x, app.f(1) FROM app.t AS app JOIN app.u ON app.x = u.x', 'SELECT app.x, `prod`.f(1) FROM `prod`.t AS app JOIN `prod`.u ON app.x = u.x'],
+            'alias in a view' => ['mysql', 'select `app`.`x` AS `x` from (`app`.`t` `app` join `app`.`u`)', 'select `app`.`x` AS `x` from (`prod`.`t` `app` join `prod`.`u`)'],
+            'trigger' => ['mysql', 'CREATE TRIGGER app.g BEFORE INSERT ON app.t FOR EACH ROW SET NEW.app = 1', 'CREATE TRIGGER `prod`.g BEFORE INSERT ON `prod`.t FOR EACH ROW SET NEW.app = 1'],
+            'other names' => ['mysql', 'SELECT `x`.`app`.`c`, App.y', 'SELECT `x`.`app`.`c`, App.y'],
+            'signs in quoted names' => ['mysql', "SELECT `a#b`, `it's`, `x-- y`, app.t.c FROM app.t", "SELECT `a#b`, `it's`, `x-- y`, `prod`.t.c FROM `prod`.t"],
+            'signs in quoted names, pgsql' => ['pgsql', 'SELECT "a--b", "it\'s" FROM app.t', 'SELECT "a--b", "it\'s" FROM "prod".t'],
+            'regclass' => ['pgsql', "SELECT nextval('app.s'::regclass), 'app.s'::text FROM APP.t", "SELECT nextval('\"prod\".s'::regclass), 'app.s'::text FROM \"prod\".t"],
+        ];
+    }
+
     /** @dataProvider narrowingCases */
     public function testNarrowing(string $from, string $to, bool $narrowing, string $driver = 'mysql'): void
     {
@@ -271,6 +291,8 @@ final class SchemaComparerTest extends TestCase
             ['datetime(6)', 'datetime', true],
             ['character varying(50)', 'text', false, 'pgsql'],
             ['integer', 'smallint', true, 'pgsql'],
+            ['timestamp(3) without time zone', 'timestamp(6) without time zone', false, 'pgsql'],
+            ['time(6) with time zone', 'time(3) with time zone', true, 'pgsql'],
             ['varchar(10)', 'varchar(5)', false, 'sqlite'],
         ];
     }
@@ -290,6 +312,9 @@ final class SchemaComparerTest extends TestCase
         $this->assertSame('SELECT * FROM `prod`.`t`', Normalizer::retarget('SELECT * FROM `app`.`t`', 'mysql', 'app', null, 'prod', null));
         $this->assertSame('CREATE TRIGGER `prod`.`x`', Normalizer::retarget('CREATE TRIGGER app.`x`', 'mysql', 'app', null, 'prod', null));
         $this->assertSame('ON "s2".t', Normalizer::retarget('ON s1.t', 'pgsql', null, 's1', null, 's2'));
+        $this->assertSame("status in('OPEN','a  B')", Normalizer::check("CHECK ((Status  IN ( 'OPEN' , 'a  B' )))"));
+        $this->assertNotSame(Normalizer::ddl("SELECT 'a  b'", 'mysql', null, null, true), Normalizer::ddl("SELECT 'a b'", 'mysql', null, null, true));
+        $this->assertStringContainsString("'A'", (string) Normalizer::indexDdl("CREATE INDEX i ON T (x) WHERE s = 'A'", 'sqlite', null));
         $this->assertTrue(Normalizer::isAutoName('books_author_id_fkey', 'books', 'pgsql', 'fk'));
         $this->assertTrue(Normalizer::isAutoName('books_ibfk_2', 'books', 'mysql', 'fk'));
         $this->assertFalse(Normalizer::isAutoName('fk_books_author', 'books', 'mysql', 'fk'));

@@ -57,9 +57,15 @@ export class PrivilegeModel {
     this.want = null;
     /** Databases in which a user is to be created for the login (SQL Server). */
     this.createDbUser = new Set();
-    this.loadedDbs = new Set();
+    /** States as read per database; grants and default privileges are only those of that database. */
+    this.dbStates = new Map();
+    /** Object keys of sequences: they have their own GRANT syntax and privileges. */
+    this.sequences = new Set();
     this.objCache = new Map();
   }
+
+  /** State as read for the selected database. */
+  get dbState() { return this.dbStates.get(this.db) || this.state; }
 
   /** Request parameters identifying the account. */
   target() {
@@ -78,7 +84,7 @@ export class PrivilegeModel {
     orig.global = new Set((st.global || []).map((p) => p.toUpperCase()));
     orig.objs = new Map();
     orig.dbRoles = new Map();
-    this.loadedDbs.clear();
+    this.dbStates.clear();
     this.mergeObjects(st, true);
     orig.roles = new Set((st.roles?.granted || []).map(roleKey));
     orig.defaults = new Set((st.roles?.default || []).map(roleKey));
@@ -125,17 +131,22 @@ export class PrivilegeModel {
       orig.dbRoles.set(db, set);
       if (want && !want.dbRoles.has(db)) want.dbRoles.set(db, new Set(set));
     });
-    if (st.current_database) this.loadedDbs.add(st.current_database);
+    if (st.current_database) this.dbStates.set(st.current_database, st);
     if (S && st !== S) {
       S.db_users = { ...(S.db_users || {}), ...(st.db_users || {}) };
       S.db_roles = { ...(S.db_roles || {}), ...(st.db_roles || {}) };
-      ['schemas', 'tables', 'columns'].forEach((k) => { S[k] = [...(S[k] || []).filter((r) => r.db !== st.current_database), ...(st[k] || [])]; });
+      // privileges found only in the other database get their column in the matrix too
+      Object.entries(st.catalog || {}).forEach(([level, list]) => {
+        const known = S.catalog[level] = S.catalog[level] || [];
+        known.push(...list.filter((p) => !known.some((x) => x.name === p.name)));
+      });
+      ['schemas', 'tables', 'columns', 'routines'].forEach((k) => { S[k] = [...(S[k] || []).filter((r) => r.db !== st.current_database), ...(st[k] || [])]; });
     }
   }
 
   /** Load the object-level state of another database (PostgreSQL / SQL Server). */
   async ensureDb(db) {
-    if (!db || !this.features.object_db || this.loadedDbs.has(db)) return;
+    if (!db || !this.features.object_db || this.dbStates.has(db)) return;
     const st = await api('server.privileges', { ...this.target(), db });
     // PostgreSQL database ACLs are cluster-wide (already loaded); SQL Server's are per database
     this.mergeObjects(st, this.state.driver !== 'pgsql');
@@ -144,7 +155,12 @@ export class PrivilegeModel {
   /** Schemas and tables of a database (server.privilegeObjects, cached). */
   async objectsOf(db) {
     const { objCache: cache, conn } = this;
-    if (!cache.has(db)) cache.set(db, api('server.privilegeObjects', { conn, db }).catch((e) => { cache.delete(db); throw e; }));
+    if (!cache.has(db)) {
+      cache.set(db, api('server.privilegeObjects', { conn, db }).then((objects) => {
+        (objects.tables || []).filter((x) => x.kind === 'sequence').forEach((x) => this.sequences.add(objKey('table', db, x.schema ?? null, x.name)));
+        return objects;
+      }).catch((e) => { cache.delete(db); throw e; }));
+    }
     return cache.get(db);
   }
 
@@ -255,7 +271,7 @@ export class PrivilegeModel {
     const entry = { db, ...(schema !== null ? { schema } : {}), table };
     if (level === 'column') return { list: 'columns', entry: { ...entry, column: col } };
     const row = (this.state.tables || []).find((r) => r.db === db && (r.schema ?? null) === schema && r.table === table);
-    if (row?.kind === 'sequence') entry.kind = 'sequence';
+    if (row?.kind === 'sequence' || this.sequences.has(key)) entry.kind = 'sequence';
     return { list: 'tables', entry };
   }
 

@@ -85,6 +85,12 @@ export const storage = {
   remove(key) {
     try { localStorage.removeItem(PREFIX + key); } catch { /* ignore */ }
   },
+  /** Another window changed the value. @param {string} key @param {() => void} fn @returns {() => void} stop */
+  onExternalChange(key, fn) {
+    const listener = (e) => { if (e.key === PREFIX + key) fn(); };
+    window.addEventListener('storage', listener);
+    return () => window.removeEventListener('storage', listener);
+  },
 };
 
 /** Global application state. */

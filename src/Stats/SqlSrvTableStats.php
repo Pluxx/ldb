@@ -12,12 +12,6 @@ final class SqlSrvTableStats extends TableStats
 {
     private const PAGE = 8192;
 
-    /**
-     * TABLESAMPLE picks whole data pages, so on a table of a few pages it returns all rows or none
-     * (an empty profile). Below this many in-row data pages (8 MB) the first n rows are read instead.
-     */
-    public const MIN_TABLESAMPLE_PAGES = 1000;
-
     public function estimate(string $table, bool $isView): array
     {
         if ($isView) {

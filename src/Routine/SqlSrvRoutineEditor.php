@@ -15,7 +15,10 @@ use PDO;
  */
 final class SqlSrvRoutineEditor extends RoutineEditor
 {
+    protected const QUOTED = parent::QUOTED . '|\[(*COMMIT)(?:[^\]]++|\]\])*+\]';
     private const MAX_NAME = 128;
+    /** *Info properties the form does not show. */
+    private const KEPT = ['options', 'for_replication', 'order'];
 
     protected function detectServer(): array
     {
@@ -85,6 +88,13 @@ final class SqlSrvRoutineEditor extends RoutineEditor
         return $t;
     }
 
+    /** Name of a user-defined type; dbo is found without the schema. */
+    private static function userType(string $schema, string $name): string
+    {
+        $quote = static fn(string $s): string => preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $s) ? $s : '"' . str_replace('"', '""', $s) . '"';
+        return ($schema === 'dbo' ? '' : $quote($schema) . '.') . $quote($name);
+    }
+
     // ------------------------------------------------------------------ definition parsing
 
     /**
@@ -120,8 +130,7 @@ final class SqlSrvRoutineEditor extends RoutineEditor
         if ($kind === 'FUNCTION') {
             $header = self::functionHeader($def, $tok, $k, $as);
         } elseif ($kind === 'TRIGGER') {
-            $start = $tok[$k][2] ?? 0;
-            $header = ['params' => trim(substr($def, $start, $tok[$as][2] - $start)), 'returns' => null, 'options' => ''];
+            $header = self::triggerHeader($def, $tok, $k, $as);
         } else {
             $header = self::procedureHeader($def, $tok, $k, $as);
         }
@@ -176,6 +185,22 @@ final class SqlSrvRoutineEditor extends RoutineEditor
     }
 
     /**
+     * ON table [WITH options] {FOR | AFTER | INSTEAD OF} events [NOT FOR REPLICATION], up to the AS at token $as.
+     * @return array{params:string,returns:null,options:string}
+     */
+    private static function triggerHeader(string $def, array $tok, int $k, int $as): array
+    {
+        $with = self::findWord($tok, ['WITH'], $k, $as);
+        $timing = self::findWord($tok, ['FOR', 'AFTER', 'INSTEAD'], $k, $as);
+        $start = $tok[$k][2] ?? 0;
+        return [
+            'params' => trim(substr($def, $start, $tok[$as][2] - $start)),
+            'returns' => null,
+            'options' => $with !== null && $timing !== null && $with < $timing ? self::between($def, $tok[$with], $tok[$timing]) : '',
+        ];
+    }
+
+    /**
      * [(]parameters[)] [WITH options | FOR REPLICATION], up to the AS at token $as.
      * @return array{params:string,returns:null,options:string}
      */
@@ -186,7 +211,11 @@ final class SqlSrvRoutineEditor extends RoutineEditor
         if ($params !== '' && $params[0] === '(' && substr($params, -1) === ')') {
             $params = trim(substr($params, 1, -1));
         }
-        return ['params' => $params, 'returns' => null, 'options' => $with !== null ? self::between($def, $tok[$with], $tok[$as]) : ''];
+        $options = '';
+        if ($with !== null) {
+            $options = $tok[$with][1] === 'WITH' ? self::between($def, $tok[$with], $tok[$as]) : trim(substr($def, $tok[$with][2], $tok[$as][2] - $tok[$with][2]));
+        }
+        return ['params' => $params, 'returns' => null, 'options' => $options];
     }
 
     /** Index of the first of $words outside parentheses in [$from, $to), or null. */
@@ -211,11 +240,57 @@ final class SqlSrvRoutineEditor extends RoutineEditor
         return trim(substr($def, $after[3], $before[2] - $after[3]));
     }
 
+    /**
+     * WITH options of a definition: EXECUTE AS, whether it is FOR REPLICATION, and the others as written.
+     * @return array{execute_as:?string,for_replication:bool,options:string[]}
+     */
+    private static function parseOptions(string $sql): array
+    {
+        $sql = self::withoutComments($sql);
+        $withoutReplication = (string) preg_replace('/\bFOR\s+REPLICATION\s*$/i', '', $sql);
+        $out = ['execute_as' => null, 'for_replication' => $withoutReplication !== $sql, 'options' => []];
+        foreach (self::splitTopLevel($withoutReplication) as $option) {
+            if (preg_match("/^EXEC(?:UTE)?\\s+AS\\s+(?:(CALLER|SELF|OWNER)|N?'((?:[^']|'')*)')$/i", $option, $m)) {
+                $out['execute_as'] = isset($m[2]) ? str_replace("''", "'", $m[2]) : strtoupper($m[1]);
+            } elseif ($option !== '') {
+                $out['options'][] = strtoupper((string) preg_replace('/\s+/', ' ', $option));
+            }
+        }
+        return $out;
+    }
+
+    /** @param string[] $flags options with their own field @return string[] the options without one, checked */
+    private static function otherOptions(array $def, array $flags): array
+    {
+        $out = [];
+        foreach ((array) ($def['options'] ?? []) as $option) {
+            $option = strtoupper(trim(self::str($option)));
+            if (!preg_match('/^[A-Z_]+(?: [A-Z_]+)*(?: ?= ?(?:ON|OFF))?$/', $option)) {
+                throw ApiException::badRequest('Invalid option: ' . $option);
+            }
+            if (!in_array($option, $flags, true)) {
+                $out[] = $option;
+            }
+        }
+        return $out;
+    }
+
+    /** @return string[] EXECUTE AS option, none for the default CALLER */
+    private static function executeAsOption(array $def): array
+    {
+        $executeAs = self::optStr($def['execute_as'] ?? null);
+        if ($executeAs === null || strtoupper($executeAs) === 'CALLER') {
+            return [];
+        }
+        $isKeyword = in_array(strtoupper($executeAs), ['SELF', 'OWNER'], true);
+        return ['EXECUTE AS ' . ($isKeyword ? strtoupper($executeAs) : self::lit(trim($executeAs, "'")))];
+    }
+
     /** @return array<string,array{default:?string,readonly:bool}> keyed by lower-case @name */
     private static function parseParams(string $params): array
     {
         $out = [];
-        foreach (self::splitTopLevel($params) as $p) {
+        foreach (self::splitTopLevel(self::withoutComments($params)) as $p) {
             if (preg_match('/^(@[^\s=]+)\s+(?:AS\s+)?(.+?)(?:\s*=\s*(.+?))?(?:\s+(?:OUT|OUTPUT))?(?:\s+(READONLY))?\s*$/is', $p, $m)) {
                 $out[strtolower($m[1])] = ['default' => isset($m[3]) && $m[3] !== '' ? trim($m[3]) : null, 'readonly' => !empty($m[4])];
             }
@@ -248,12 +323,17 @@ final class SqlSrvRoutineEditor extends RoutineEditor
         $parsed = $def !== null ? self::parseDefinition((string) $def) : null;
         $defaults = $parsed !== null ? self::parseParams($parsed['params']) : [];
         $stmt = $pdo->prepare('SELECT p.parameter_id, p.name, TYPE_NAME(p.user_type_id) AS type, p.max_length, p.precision, p.scale,
-                p.is_output, p.is_readonly FROM sys.parameters p WHERE p.object_id = ? ORDER BY p.parameter_id');
+                p.is_output, p.is_readonly, p.is_cursor_ref, CASE WHEN ty.is_user_defined = 1 THEN SCHEMA_NAME(ty.schema_id) END AS type_schema
+            FROM sys.parameters p LEFT JOIN sys.types ty ON ty.user_type_id = p.user_type_id WHERE p.object_id = ? ORDER BY p.parameter_id');
         $stmt->execute([(int) $r['object_id']]);
         $params = [];
         $returns = null;
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $p) {
-            $full = self::typeOf((string) $p['type'], (int) $p['max_length'], (int) $p['precision'], (int) $p['scale']);
+            $full = $p['type_schema'] !== null ? self::userType((string) $p['type_schema'], (string) $p['type'])
+                : self::typeOf((string) $p['type'], (int) $p['max_length'], (int) $p['precision'], (int) $p['scale']);
+            if ($p['is_cursor_ref']) {
+                $full = 'cursor VARYING';
+            }
             if ((int) $p['parameter_id'] === 0) {
                 $returns = $full;
                 continue;
@@ -269,11 +349,7 @@ final class SqlSrvRoutineEditor extends RoutineEditor
         if (!$isProc && $otype !== 'FN') {
             $returns = $parsed['returns'] ?? 'TABLE';
         }
-        $options = (string) ($parsed['options'] ?? '');
-        $executeAs = null;
-        if (preg_match("/EXECUTE\s+AS\s+(CALLER|SELF|OWNER|'[^']*')/i", $options, $m)) {
-            $executeAs = $m[1][0] === "'" ? substr($m[1], 1, -1) : strtoupper($m[1]);
-        }
+        $options = self::parseOptions((string) ($parsed['options'] ?? ''));
         return [
             'kind' => 'routine',
             'name' => (string) $r['name'],
@@ -282,9 +358,11 @@ final class SqlSrvRoutineEditor extends RoutineEditor
             'parameters' => $params,
             'returns' => $returns,
             'body' => $parsed['body'] ?? null,
-            'execute_as' => $executeAs,
-            'schemabinding' => stripos($options, 'SCHEMABINDING') !== false,
-            'recompile' => stripos($options, 'RECOMPILE') !== false,
+            'execute_as' => $options['execute_as'],
+            'schemabinding' => in_array('SCHEMABINDING', $options['options'], true),
+            'recompile' => in_array('RECOMPILE', $options['options'], true),
+            'options' => array_values(array_diff($options['options'], ['SCHEMABINDING', 'RECOMPILE'])),
+            'for_replication' => $options['for_replication'],
             'definer' => (string) $r['owner'],
             'comment' => (string) ($r['comment'] ?? ''),
             'encrypted' => $def === null,
@@ -320,21 +398,14 @@ final class SqlSrvRoutineEditor extends RoutineEditor
             }
             $params[] = $sql;
         }
-        $options = [];
-        if ($type === 'FUNCTION' && !empty($def['schemabinding'])) {
+        $options = self::otherOptions($def, ['SCHEMABINDING', 'RECOMPILE']);
+        if (!empty($def['schemabinding'])) {
             $options[] = 'SCHEMABINDING';
         }
         if ($type === 'PROCEDURE' && !empty($def['recompile'])) {
             $options[] = 'RECOMPILE';
         }
-        $executeAs = self::optStr($def['execute_as'] ?? null);
-        if ($executeAs !== null && strtoupper($executeAs) !== 'CALLER') {
-            if (in_array(strtoupper($executeAs), ['SELF', 'OWNER'], true)) {
-                $options[] = 'EXECUTE AS ' . strtoupper($executeAs);
-            } else {
-                $options[] = 'EXECUTE AS ' . self::lit(trim($executeAs, "'"));
-            }
-        }
+        $options = array_merge($options, self::executeAsOption($def));
         $sql = $verb . ' ' . $type . ' ' . $this->qualified($name);
         if ($type === 'FUNCTION') {
             $sql .= '(' . implode(', ', $params) . ')' . "\nRETURNS " . self::returnsSql($def['returns'] ?? '');
@@ -343,6 +414,9 @@ final class SqlSrvRoutineEditor extends RoutineEditor
         }
         if ($options) {
             $sql .= "\nWITH " . implode(', ', $options);
+        }
+        if ($type === 'PROCEDURE' && !empty($def['for_replication'])) {
+            $sql .= "\nFOR REPLICATION";
         }
         return $sql . "\nAS\n" . self::body($def['body'] ?? '');
     }
@@ -380,6 +454,7 @@ final class SqlSrvRoutineEditor extends RoutineEditor
         $type = self::choice($def['type'] ?? '', ['PROCEDURE', 'FUNCTION'], 'routine type');
         $name = self::name($def['name'] ?? '', 'routine name', self::MAX_NAME);
         $comment = self::optStr($def['comment'] ?? null);
+        $def = self::withKept($def, $original, self::KEPT);
         if ($original === null) {
             $sql = array_merge([$this->createRoutineSql($def)], $this->commentSql($type, $name, $comment, false));
             return self::plan($sql, [], count($sql) > 1);
@@ -434,7 +509,8 @@ final class SqlSrvRoutineEditor extends RoutineEditor
                     $items[] = 'DEFAULT';
                     continue;
                 }
-                $items[] = 'CAST(? AS ' . self::type(preg_replace('/\s+READONLY$/i', '', (string) $p['type'])) . ')';
+                $type = self::type(preg_replace('/\s+READONLY$/i', '', (string) $p['type']));
+                $items[] = self::isHexBinary($type, $a['value']) ? 'CONVERT(' . $type . ', ?, 1)' : 'CAST(? AS ' . $type . ')';
                 $params[] = $a['null'] ? null : $a['value'];
             }
             $call = $name . '(' . implode(', ', $items) . ')';
@@ -458,8 +534,12 @@ final class SqlSrvRoutineEditor extends RoutineEditor
                 continue;
             }
             $type = self::type((string) $p['type']);
+            if (preg_match('/^cursor\b/i', $type)) {
+                throw ApiException::unsupported('Running a procedure with a cursor parameter');
+            }
             $var = '@ldb_p' . ($i + 1);
-            $decl[] = 'DECLARE ' . $var . ' ' . $type . ' = ' . ($a['null'] ? 'NULL' : '?') . ';';
+            $value = self::isHexBinary($type, $a['value']) ? 'CONVERT(varbinary(max), ?, 1)' : '?';
+            $decl[] = 'DECLARE ' . $var . ' ' . $type . ' = ' . ($a['null'] ? 'NULL' : $value) . ';';
             if (!$a['null']) {
                 $declParams[] = $a['value'];
             }
@@ -470,6 +550,12 @@ final class SqlSrvRoutineEditor extends RoutineEditor
         }
         $sql = implode("\n", $decl) . "\nEXEC @ldb_rc = " . $name . ($exec ? ' ' . implode(', ', $exec) : '') . ";\nSELECT " . implode(', ', $outs) . ';';
         return ['steps' => [['sql' => $sql, 'params' => $declParams, 'role' => 'call_out']]];
+    }
+
+    /** Whether a value is the 0x… notation of a binary parameter, which a plain cast would take as text. */
+    private static function isHexBinary(string $type, ?string $value): bool
+    {
+        return preg_match('/^(?:var)?binary\b/i', $type) && preg_match('/^0x(?:[0-9a-f]{2})*$/i', (string) $value);
     }
 
     // ------------------------------------------------------------------ triggers
@@ -488,12 +574,17 @@ final class SqlSrvRoutineEditor extends RoutineEditor
             throw ApiException::notFound('Trigger "' . $name . '" not found');
         }
         $events = [];
-        $stmt = $pdo->prepare('SELECT type_desc FROM sys.trigger_events WHERE object_id = ? ORDER BY type');
+        $stmt = $pdo->prepare('SELECT type_desc, is_first, is_last FROM sys.trigger_events WHERE object_id = ? ORDER BY type');
         $stmt->execute([(int) $r['object_id']]);
-        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $e) {
-            $events[] = strtoupper((string) $e);
+        $order = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $e) {
+            $events[] = strtoupper((string) $e['type_desc']);
+            if ($e['is_first'] || $e['is_last']) {
+                $order[strtoupper((string) $e['type_desc'])] = $e['is_first'] ? 'First' : 'Last';
+            }
         }
         $parsed = $r['def'] !== null ? self::parseDefinition((string) $r['def']) : null;
+        $options = self::parseOptions((string) ($parsed['options'] ?? ''));
         return [
             'kind' => 'trigger',
             'name' => (string) $r['name'],
@@ -503,6 +594,10 @@ final class SqlSrvRoutineEditor extends RoutineEditor
             'level' => 'STATEMENT',
             'body' => $parsed['body'] ?? null,
             'enabled' => !$r['is_disabled'],
+            'execute_as' => $options['execute_as'],
+            'options' => $options['options'],
+            'for_replication' => !preg_match('/\bNOT\s+FOR\s+REPLICATION$/i', trim(self::withoutComments((string) ($parsed['params'] ?? '')))),
+            'order' => $order,
             'sql' => $r['def'] === null ? null : rtrim((string) $r['def']),
         ];
     }
@@ -520,8 +615,11 @@ final class SqlSrvRoutineEditor extends RoutineEditor
             throw ApiException::badRequest('Choose at least one trigger event');
         }
         $list = array_values(array_filter(['INSERT', 'UPDATE', 'DELETE'], static fn(string $e): bool => isset($events[$e])));
+        $options = array_merge(self::otherOptions($def, []), self::executeAsOption($def));
         return $verb . ' TRIGGER ' . $this->qualified($name) . ' ON ' . $this->qualified($table)
-            . "\n" . ($timing === 'FOR' ? 'AFTER' : $timing) . ' ' . implode(', ', $list) . "\nAS\n" . self::body($def['body'] ?? '');
+            . ($options ? "\nWITH " . implode(', ', $options) : '')
+            . "\n" . ($timing === 'FOR' ? 'AFTER' : $timing) . ' ' . implode(', ', $list)
+            . (($def['for_replication'] ?? true) ? '' : "\nNOT FOR REPLICATION") . "\nAS\n" . self::body($def['body'] ?? '');
     }
 
     public function buildTriggerSave(array $def, ?array $original): array
@@ -531,10 +629,30 @@ final class SqlSrvRoutineEditor extends RoutineEditor
         }
         $oname = self::name($original['name'] ?? '', 'original trigger name', self::MAX_NAME);
         $otable = self::name($original['table'] ?? '', 'original table', self::MAX_NAME);
+        $def = self::withKept($def, $original, array_merge(self::KEPT, ['execute_as']));
         if ($oname === trim(self::str($def['name'] ?? '')) && $otable === trim(self::str($def['table'] ?? ''))) {
-            return self::plan([$this->createTriggerSql($def, $this->canCreateOrAlter() ? 'CREATE OR ALTER' : 'ALTER')]);
+            $sql = array_merge([$this->createTriggerSql($def, $this->canCreateOrAlter() ? 'CREATE OR ALTER' : 'ALTER')], $this->triggerOrderSql($def));
+            return self::plan($sql, [], count($sql) > 1);
         }
-        return self::plan(['DROP TRIGGER ' . $this->qualified($oname), $this->createTriggerSql($def)], [], true);
+        $sql = array_merge(['DROP TRIGGER ' . $this->qualified($oname), $this->createTriggerSql($def)], $this->triggerOrderSql($def));
+        if (!($original['enabled'] ?? true)) {
+            $sql[] = 'DISABLE TRIGGER ' . $this->qualified(trim(self::str($def['name'] ?? ''))) . ' ON ' . $this->qualified(trim(self::str($def['table'] ?? '')));
+        }
+        return self::plan($sql, [], true);
+    }
+
+    /** SQL Server forgets the first / last place of a trigger with every change. @return string[] */
+    private function triggerOrderSql(array $def): array
+    {
+        $out = [];
+        $events = array_map(static fn($e): string => strtoupper(self::str($e)), (array) ($def['events'] ?? []));
+        foreach ((array) ($def['order'] ?? []) as $event => $place) {
+            if (in_array((string) $event, $events, true) && in_array($place, ['First', 'Last'], true)) {
+                $out[] = 'EXEC sys.sp_settriggerorder @triggername = ' . self::lit($this->qualified(trim(self::str($def['name'] ?? ''))))
+                    . ", @order = '" . $place . "', @stmttype = '" . $event . "'";
+            }
+        }
+        return $out;
     }
 
     public function buildTriggerDrop(string $name, ?string $table = null): array

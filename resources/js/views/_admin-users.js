@@ -12,6 +12,7 @@ import { emptyState, refreshButton } from '../ui/feedback.js';
 import { t } from '../i18n/index.js';
 import { api } from '../api.js';
 import { getOverview } from '../data.js';
+import { setLeaveGuard } from '../router.js';
 import { searchInput } from './_admin-lists.js';
 import { accountName, showGrants, changePassword, createUser, createRole } from './_admin-user-dialogs.js';
 
@@ -27,7 +28,8 @@ function privilegesPane(onSelect) {
   let current = null; // {u, panel, modal?}
   const showEmpty = () => setChildren(el, emptyState({ icon: 'key', title: t('privs.selectTitle'), message: t('privs.selectMessage') }));
   showEmpty();
-  const confirmLeave = async () => !current?.panel.dirty() || confirmDialog({ title: t('privs.pending.discardTitle'), message: t('privs.leaveMessage'), confirmLabel: t('privs.pending.discard'), danger: true });
+  const dirty = () => !!current?.panel.dirty();
+  const confirmLeave = async () => !dirty() || confirmDialog({ title: t('privs.pending.discardTitle'), message: t('privs.leaveMessage'), confirmLabel: t('privs.pending.discard'), danger: true });
   const close = () => {
     if (!current) return;
     current.panel.destroy();
@@ -55,7 +57,7 @@ function privilegesPane(onSelect) {
   }
 
   return {
-    el, open, close,
+    el, open, close, dirty, confirmLeave,
     shows: (u) => sameAccount(current?.u, u),
     dispose() { current?.panel.destroy(); current?.modal?.close(); current = null; },
   };
@@ -182,5 +184,6 @@ export async function usersTab(body, { conn, driver, readOnly, onCleanup }) {
       refreshButton(reload)),
     privsSupported ? h('div', { class: 'grid items-start gap-4 lg:grid-cols-[minmax(16rem,24rem)_minmax(0,1fr)]' }, box, privileges.el) : box);
   onCleanup(privileges.dispose);
+  setLeaveGuard(body, { dirty: privileges.dirty, confirm: privileges.confirmLeave });
   draw();
 }

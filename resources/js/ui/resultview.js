@@ -29,7 +29,7 @@ export function resultExportItems(grid, count, filename) {
     { separator: true },
     { label: t('browse.downloadCsv'), icon: 'file-down', onSelect: () => downloadCsv(`${filename}.csv`, rows('csv')) },
     { label: t('browse.downloadJson'), icon: 'file-down', onSelect: () => downloadText(`${filename}.json`, rows('json'), 'application/json') },
-    { label: t('browse.downloadTsv'), icon: 'file-down', onSelect: () => downloadText(`${filename}.tsv`, rows('tsv'), 'text/tab-separated-values') },
+    { label: t('browse.downloadTsv'), icon: 'file-down', onSelect: () => downloadText(`${filename}.tsv`, rows('tsvFile'), 'text/tab-separated-values') },
   ];
 }
 

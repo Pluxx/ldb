@@ -6,6 +6,7 @@ namespace Ldb\Stats;
 
 use Ldb\Db\DriverInterface;
 use Ldb\Http\ApiException;
+use Ldb\Sql\CancellableRun;
 use PDO;
 
 /**
@@ -21,6 +22,11 @@ abstract class TableStats
     /** Columns per aggregate query. */
     public const BATCH = 24;
     public const TOP_VALUES = 10;
+    /**
+     * TABLESAMPLE picks whole data pages, so on a table of a few pages it returns all rows or none
+     * (an empty profile). Below this many data pages (8 MB) the first n rows are read instead.
+     */
+    public const MIN_TABLESAMPLE_PAGES = 1000;
     private const PREVIEW = 100;
 
     protected DriverInterface $db;
@@ -116,6 +122,7 @@ abstract class TableStats
         $out = [];
         $rows = null;
         foreach (array_chunk($columns, self::BATCH) as $batch) {
+            self::assertNotInterrupted($opts);
             $items = [];
             foreach ($batch as $c) {
                 $items[] = [$this->db->quoteIdentifier((string) $c['name']), ColumnKinds::classify($driver, $c), $c];
@@ -131,6 +138,7 @@ abstract class TableStats
                 $this->rethrowInterrupted($e, $opts);
                 // One column type the aggregates do not support: profile the batch column by column.
                 foreach ($items as $item) {
+                    self::assertNotInterrupted($opts);
                     [$result, $n] = $this->columnFallback($driver, $qt, $plan, $item, $opts);
                     $out[] = $result;
                     $rows = $rows ?? $n;
@@ -171,30 +179,29 @@ abstract class TableStats
         $src = ProfileSql::source($driver, $this->db->quoteTable($table), [$q], $plan);
         $type = (string) ($col['type'] ?? '');
 
-        $top = null;
-        if ($flags['top']) {
-            $top = [];
-            foreach ($this->rows(ProfileSql::topValues($driver, $src, $q, self::TOP_VALUES)) as $r) {
-                $top[] = ['value' => $this->cell($r['ldb_v'] ?? null, $type), 'count' => (int) $r['ldb_n']];
-            }
-        }
-
-        $hist = null;
-        if ($flags['histogram'] !== null) {
+        $top = !$flags['top'] ? null : $this->whereSupported(function () use ($driver, $src, $q, $type): array {
+            return array_map(
+                fn(array $r): array => ['value' => $this->cell($r['ldb_v'] ?? null, $type), 'count' => (int) $r['ldb_n']],
+                $this->rows(ProfileSql::topValues($driver, $src, $q, self::TOP_VALUES)),
+            );
+        }, $opts);
+        $hist = $flags['histogram'] === null ? null : $this->whereSupported(function () use ($driver, $src, $q, $flags, $opts): ?array {
             [$expr, $where] = ProfileSql::histogramExpr($driver, $q, $flags['histogram']);
             $range = $this->row(ProfileSql::rangeSql($driver, $src, $expr, $where));
             $lo = $range['lo'] ?? null;
             $hi = $range['hi'] ?? null;
-            if (is_numeric($lo) && is_numeric($hi) && is_finite((float) $lo) && is_finite((float) $hi) && (int) ($range['n'] ?? 0) > 0) {
-                $integer = $flags['integer'] && $flags['histogram'] === 'number';
-                $hp = Histogram::plan((float) $lo, (float) $hi, $integer);
-                // A range wider than a double (e.g. ±1.7e308) has no usable bucket width: no histogram.
-                if (is_finite($hp['width']) && $hp['width'] > 0 && is_finite($hp['lo'] + $hp['width'] * $hp['count'])) {
-                    $buckets = $this->rows(ProfileSql::bucketSql($driver, $src, $expr, $where, $hp['lo'], $hp['width']));
-                    $hist = Histogram::buckets($hp, $buckets, $integer);
-                }
+            if (!is_numeric($lo) || !is_numeric($hi) || !is_finite((float) $lo) || !is_finite((float) $hi) || (int) ($range['n'] ?? 0) === 0) {
+                return null;
             }
-        }
+            $integer = $flags['integer'] && $flags['histogram'] === 'number';
+            $hp = Histogram::plan((float) $lo, (float) $hi, $integer);
+            // A range wider than a double (e.g. ±1.7e308) has no usable bucket width: no histogram.
+            if (!is_finite($hp['width']) || $hp['width'] <= 0 || !is_finite($hp['lo'] + $hp['width'] * $hp['count'])) {
+                return null;
+            }
+            self::assertNotInterrupted($opts);
+            return Histogram::buckets($hp, $this->rows(ProfileSql::bucketSql($driver, $src, $expr, $where, $hp['lo'], $hp['width'])), $integer);
+        }, $opts);
         return [
             'column' => $column,
             'kind' => $flags['kind'],
@@ -274,6 +281,27 @@ abstract class TableStats
         } catch (\PDOException $e) {
             $this->rethrowInterrupted($e, $opts);
             return [$this->columnResult($bare, [], 0, $e->getMessage() ?: $error), null];
+        }
+    }
+
+    /** Result of $query, or null where the engine cannot do it for this type or these values (PostgreSQL: a numeric beyond double). */
+    private function whereSupported(callable $query, array $opts): ?array
+    {
+        self::assertNotInterrupted($opts);
+        try {
+            return $query();
+        } catch (\PDOException $e) {
+            $this->rethrowInterrupted($e, $opts);
+            return null;
+        }
+    }
+
+    /** A stop between two queries does not interrupt any: don't start the next one. */
+    private static function assertNotInterrupted(array $opts): void
+    {
+        $check = $opts['interrupted'] ?? null;
+        if (is_callable($check) && $check()) {
+            throw CancellableRun::cancelled(null);
         }
     }
 

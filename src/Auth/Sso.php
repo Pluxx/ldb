@@ -268,7 +268,7 @@ final class Sso
         if (isset($claims['redirect']) && !is_string($claims['redirect']) && !is_array($claims['redirect'])) {
             throw new SsoException('claim "redirect" must be a string or object');
         }
-        if (empty($claims['preset']) && empty($claims['driver'])) {
+        if (($claims['preset'] ?? '') === '' && ($claims['driver'] ?? '') === '') {
             throw new SsoException('claims need "preset" or "driver"');
         }
         // Fail early on bad redirects (before the nonce is used or a connection is made).

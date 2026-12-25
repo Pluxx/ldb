@@ -18,6 +18,9 @@ use Ldb\Http\ApiException;
  */
 abstract class AbstractPrivilegePlanner
 {
+    /** @var array<string,array<string,string>> catalog level => privilege => group */
+    private array $learned = [];
+
     /** Keys of a PrivilegeChanges spec this driver understands (others → bad_request). */
     abstract protected function allowedKeys(): array;
 
@@ -46,6 +49,29 @@ abstract class AbstractPrivilegePlanner
             $out[] = ['name' => $name, 'group' => $group];
         }
         return $out;
+    }
+
+    /**
+     * Privileges the server reports as granted join the catalog of their level, so that one this class
+     * does not list (newer server, rare permission) is shown and can be revoked or copied.
+     * @param array[] $rows state rows with privileges and denied
+     */
+    public function learn(string $level, array $rows): void
+    {
+        $known = $this->whitelist($level);
+        foreach ($rows as $row) {
+            foreach (array_merge($row['privileges'] ?? [], $row['denied'] ?? []) as $name) {
+                if (!in_array($name, $known, true) && preg_match('/^[A-Z][A-Z_]*( [A-Z_]+)*$/', $name)) {
+                    $this->learned[$level][$name] = 'admin';
+                }
+            }
+        }
+    }
+
+    /** @return array<string,string> privileges learned for a level */
+    protected function learnedAt(string $level): array
+    {
+        return $this->learned[$level] ?? [];
     }
 
     /** @return string[] privilege names allowed on a catalog level */
@@ -121,17 +147,6 @@ abstract class AbstractPrivilegePlanner
         $denied = $deny ? $this->privList($entry['deny'] ?? null, $whitelist, $what, $aliases) : [];
         if (!$deny && isset($entry['deny']) && $entry['deny'] !== []) {
             throw ApiException::badRequest('DENY is not supported by this server');
-        }
-        // single-privilege form {priv, add:true} / {priv, remove:true}
-        if (isset($entry['priv']) && is_string($entry['priv'])) {
-            $one = $this->privList([$entry['priv']], $whitelist, $what, $aliases);
-            if (($entry['add'] ?? null) === true) {
-                $add = $one;
-            } elseif (($entry['remove'] ?? null) === true) {
-                $remove = $one;
-            } else {
-                throw ApiException::badRequest('Missing add/remove for ' . $what);
-            }
         }
         if (array_intersect($add, $remove) || array_intersect($add, $denied) || array_intersect($remove, $denied)) {
             throw ApiException::badRequest('A privilege cannot be added and removed at once (' . $what . ')');
@@ -230,19 +245,26 @@ abstract class AbstractPrivilegePlanner
             return $ar;
         }
         $denied = $currentDenied ?? [];
-        $add = array_values(array_filter($ar['add'], static fn($p) => !in_array($p, $current, true)));
+        // a DENY wins over a grant beside it (from another grantor), and the owner's GRANT replaces it
+        $add = array_values(array_filter($ar['add'], static fn($p) => !in_array($p, $current, true) || in_array($p, $denied, true)));
         $remove = array_values(array_filter($ar['remove'], static fn($p) => in_array($p, $current, true) || in_array($p, $denied, true)));
         $deny = array_values(array_filter($ar['deny'] ?? [], static fn($p) => !in_array($p, $denied, true)));
         return ['add' => $add, 'remove' => $remove, 'deny' => $deny];
     }
 
-    /** Privileges of an object in a state list ([{…keys…, privileges}]) or null when absent. */
+    /** Privileges of an object in a state list ([{…keys…, privileges}]); null = unknown state. */
     protected static function findPrivs(?array $list, array $match, string $field = 'privileges'): ?array
     {
         if ($list === null) {
             return null;
         }
-        foreach ($list as $row) {
+        return array_map([self::class, 'canon'], (array) (self::findState($list, $match)[$field] ?? []));
+    }
+
+    /** State row of an object; [] when it has none. */
+    protected static function findState(?array $list, array $match): array
+    {
+        foreach ($list ?? [] as $row) {
             $ok = true;
             foreach ($match as $k => $v) {
                 if ((string) ($row[$k] ?? '') !== (string) $v) { // booleans compare as '' / '1'
@@ -251,10 +273,77 @@ abstract class AbstractPrivilegePlanner
                 }
             }
             if ($ok) {
-                return array_map([self::class, 'canon'], (array) ($row[$field] ?? []));
+                return $row;
             }
         }
         return [];
+    }
+
+    /**
+     * Privileges to revoke per grantor: PostgreSQL and SQL Server silently ignore a REVOKE of what
+     * somebody else granted. '' = the grantor the server assumes (owner of the object).
+     * @param string[] $privileges
+     * @return array<string,string[]>
+     */
+    protected static function byGrantor(array $privileges, array $stateRow): array
+    {
+        $out = [];
+        foreach ($privileges as $p) {
+            foreach ($stateRow['grantors'][$p] ?? [null] as $grantor) {
+                $out[(string) $grantor][] = $p;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Say which accounts lose the privileges as well, because this one passed them on.
+     * @param string[] $privileges
+     * @return bool there are such accounts
+     */
+    protected static function warnPassedOn(PrivilegePlan $plan, array $privileges, array $stateRow, string $object): bool
+    {
+        $accounts = [];
+        $lost = [];
+        foreach ($privileges as $p) {
+            if (!empty($stateRow['passed_on'][$p])) {
+                $lost[] = $p;
+                $accounts = array_merge($accounts, $stateRow['passed_on'][$p]);
+            }
+        }
+        if ($lost) {
+            $plan->warn('cascade', ['privs' => $lost, 'object' => $object, 'accounts' => array_values(array_unique($accounts))]);
+        }
+        return (bool) $lost;
+    }
+
+    /**
+     * Column privileges the servers drop along with the privilege of the same name on the table, although
+     * the account keeps them: they are granted (denied) again after the change of the table.
+     * @param array<string,string[]> $dropped object (objectKey) => privileges whose column entries are gone
+     * @param array<string,bool> $changed "objectKey\0column\0privilege" that the plan sets itself
+     * @param string[] $fields identifying the table in a state row
+     * @return array<int,array{row:array,privileges:string[],denied:string[]}>
+     */
+    protected static function keptColumns(?array $columns, array $dropped, array $changed, array $fields): array
+    {
+        $out = [];
+        foreach ($columns ?? [] as $row) {
+            $key = self::objectKey($row, $fields);
+            $kept = static fn($p) => in_array($p, $dropped[$key] ?? [], true) && !isset($changed[$key . "\0" . $row['column'] . "\0" . $p]);
+            $privileges = array_values(array_filter($row['privileges'] ?? [], $kept));
+            $denied = array_values(array_filter($row['denied'] ?? [], $kept));
+            if ($privileges || $denied) {
+                $out[] = ['row' => $row, 'privileges' => $privileges, 'denied' => $denied];
+            }
+        }
+        return $out;
+    }
+
+    /** @param string[] $fields */
+    protected static function objectKey(array $row, array $fields): string
+    {
+        return implode("\0", array_map(static fn($f) => (string) ($row[$f] ?? ''), $fields));
     }
 
     /**

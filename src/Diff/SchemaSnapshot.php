@@ -10,11 +10,13 @@ namespace Ldb\Diff;
  *
  *   driver, database, schema
  *   tables:   name => {name, columns:[Column], indexes:[Index (+ddl?)], foreign_keys:[ForeignKey],
- *                      checks:[{name, definition}], options:{engine, collation, comment, auto_increment}}
+ *                      checks:[{name, definition}], options:{engine, collation, comment, auto_increment, …},
+ *                      ddl (SQLite), uncompared:[string]}
  *   views:    name => {name, ddl}
  *   routines: key  => {name, type:PROCEDURE|FUNCTION, arguments?, ddl}   key = TYPE:name | signature
- *   triggers: key  => {name, table, ddl}                                  key = table.name
+ *   triggers: key  => {name, table, ddl, event: "BEFORE INSERT"}          key = table.name
  *   events:   name => {name, ddl}
+ *   uncompared: [string] what SchemaComparer does not look at, as SQL-like text (domains, policies, …)
  * Column / Index / ForeignKey use the TableInfo shapes from ARCHITECTURE.md. A ddl of null means
  * the definition could not be read (privileges).
  */
@@ -33,12 +35,15 @@ final class SchemaSnapshot
     private array $triggers = [];
     /** @var array<string,array<string,mixed>> */
     private array $events = [];
+    /** @var string[] */
+    private array $uncompared;
 
     public function __construct(array $data)
     {
         $this->driver = (string) ($data['driver'] ?? 'mysql');
         $this->database = isset($data['database']) && $data['database'] !== '' ? (string) $data['database'] : null;
         $this->schema = isset($data['schema']) && $data['schema'] !== '' ? (string) $data['schema'] : null;
+        $this->uncompared = array_map('strval', (array) ($data['uncompared'] ?? []));
         foreach ((array) ($data['tables'] ?? []) as $key => $t) {
             $t = (array) $t;
             $name = (string) ($t['name'] ?? $key);
@@ -65,7 +70,7 @@ final class SchemaSnapshot
             $tr = (array) $tr;
             $name = (string) ($tr['name'] ?? $key);
             $table = (string) ($tr['table'] ?? '');
-            $this->triggers[is_string($key) ? $key : $table . '.' . $name] = ['name' => $name, 'table' => $table, 'ddl' => isset($tr['ddl']) ? (string) $tr['ddl'] : null];
+            $this->triggers[is_string($key) ? $key : $table . '.' . $name] = ['name' => $name, 'table' => $table, 'ddl' => isset($tr['ddl']) ? (string) $tr['ddl'] : null, 'event' => (string) ($tr['event'] ?? '')];
         }
         foreach ((array) ($data['events'] ?? []) as $key => $e) {
             $e = (array) $e;
@@ -113,7 +118,11 @@ final class SchemaSnapshot
                 'comment' => isset($opts['comment']) && $opts['comment'] !== '' ? (string) $opts['comment'] : null,
                 'auto_increment' => isset($opts['auto_increment']) ? (int) $opts['auto_increment'] : null,
                 'partitioning' => $opts['partitioning'] ?? null,
+                'without_rowid' => !empty($opts['without_rowid']),
+                'strict' => !empty($opts['strict']),
             ],
+            'ddl' => isset($t['ddl']) ? (string) $t['ddl'] : null,
+            'uncompared' => array_map('strval', (array) ($t['uncompared'] ?? [])),
         ];
     }
 
@@ -130,6 +139,12 @@ final class SchemaSnapshot
     public function schema(): ?string
     {
         return $this->schema;
+    }
+
+    /** @return string[] */
+    public function uncompared(): array
+    {
+        return $this->uncompared;
     }
 
     /** @return array<string,array<string,mixed>> */

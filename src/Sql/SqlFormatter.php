@@ -7,7 +7,8 @@ namespace Ldb\Sql;
 /**
  * Lightweight SQL pretty printer: uppercases keywords, starts major clauses on new lines,
  * indents sub-queries and breaks select lists / boolean conditions. String literals, quoted
- * identifiers and comments are copied verbatim.
+ * identifiers and comments are copied verbatim, and so are operators and everything written
+ * without a space in between that could mean something else with one (N'x', :name, 1abc, @'x').
  */
 final class SqlFormatter
 {
@@ -52,22 +53,32 @@ final class SqlFormatter
         'CROSS', 'FULL', 'NATURAL', 'RETURNING', 'WINDOW', 'FETCH', 'ON',
     ];
 
+    private const NAME_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_';
+
     private const JOIN_MODIFIERS = ['LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS', 'FULL', 'NATURAL'];
 
+    private string $dialect;
     private string $indent;
 
-    public function __construct(string $indent = '    ')
+    /** @param string $dialect mysql, pgsql, sqlite or sqlsrv */
+    public function __construct(string $dialect = 'mysql', string $indent = '    ')
     {
+        $this->dialect = $dialect;
         $this->indent = $indent;
     }
 
-    public static function formatSql(string $sql): string
+    public static function formatSql(string $sql, string $dialect = 'mysql'): string
     {
-        return (new self())->format($sql);
+        return (new self($dialect))->format($sql);
     }
 
+    /** A script with client commands (DELIMITER, GO), which need lines of their own, comes back as it is. */
     public function format(string $sql): string
     {
+        if (($this->dialect === 'mysql' && preg_match('/^\s*DELIMITER\s/mi', $sql) === 1)
+            || ($this->dialect === 'sqlsrv' && preg_match('/^\s*GO\b\s*(\d+\s*)?(--.*)?$/mi', $sql) === 1)) {
+            return $sql;
+        }
         $tokens = $this->tokenize($sql);
         $keywords = array_flip(self::KEYWORDS);
         $functions = array_flip(self::FUNCTIONS);
@@ -81,9 +92,11 @@ final class SqlFormatter
         $prevKeyword = '';
         $betweenPending = false;
         $pending = null;       // indentation string for a pending line break
+        $isAdjacent = false;   // nothing between this token and the one before
 
         foreach ($tokens as $i => [$type, $text]) {
             if ($type === self::T_WS) {
+                $isAdjacent = false;
                 continue;
             }
             $upper = strtoupper($text);
@@ -127,7 +140,7 @@ final class SqlFormatter
 
             if ($pending !== null && $out !== '') {
                 $out = rtrim($out, ' ') . "\n" . $pending;
-            } elseif ($out !== '' && self::needsSpace($prev, $type, $text)) {
+            } elseif ($out !== '' && self::needsSpace($prev, $type, $text, $isAdjacent && !$isKeyword)) {
                 $out .= ' ';
             }
             $pending = null;
@@ -150,6 +163,7 @@ final class SqlFormatter
                 $prevKeyword = '';
                 $pending = '';
                 $prev = null;
+                $isAdjacent = false;
                 continue;
             } elseif ($type === self::T_COMMENT_LINE) {
                 $pending = $pad;
@@ -163,7 +177,8 @@ final class SqlFormatter
             } elseif ($type !== self::T_COMMENT_BLOCK && $type !== self::T_COMMENT_LINE) {
                 $prevKeyword = '';
             }
-            $prev = [$type, $text, $isFunction || ($type === self::T_WORD && !$isKeyword)];
+            $prev = [$type, $text, $isFunction || ($type === self::T_WORD && !$isKeyword), $isKeyword];
+            $isAdjacent = true;
         }
 
         return rtrim($out);
@@ -193,17 +208,21 @@ final class SqlFormatter
 
     /**
      * Whether a token is separated from the one before it on the same line.
-     * @param array{0:int,1:string,2:bool}|null $prev [type, text, opens an argument list]
+     * @param array{0:int,1:string,2:bool,3:bool}|null $prev [type, text, opens an argument list, keyword]
      */
-    private static function needsSpace(?array $prev, int $type, string $text): bool
+    private static function needsSpace(?array $prev, int $type, string $text, bool $isAdjacent): bool
     {
-        if ($type !== self::T_STRING && in_array($text, [',', ';', ')', '.', '::'], true)) {
+        if ($type !== self::T_STRING && in_array($text, [',', ';', ')', ']', '.', '::'], true)) {
             return false;
         }
         if ($prev === null) {
             return true;
         }
-        return !in_array($prev[1], ['(', '.', '::'], true) && !($text === '(' && $prev[2]);
+        $isValue = static fn(int $t): bool => in_array($t, [self::T_STRING, self::T_NUMBER, self::T_WORD], true);
+        if ($isAdjacent && !$prev[3] && $isValue($prev[0]) && ($isValue($type) || $text === '[')) {
+            return false;
+        }
+        return !in_array($prev[1], ['(', '[', '.', '::'], true) && !($text === '(' && $prev[2]);
     }
 
     /** @param array<int,array{0:int,1:string}> $tokens */
@@ -224,6 +243,10 @@ final class SqlFormatter
         $tokens = [];
         $len = strlen($sql);
         $i = 0;
+        $hasBrackets = $this->dialect === 'sqlsrv' || $this->dialect === 'sqlite';
+        // "@" is an operator in PostgreSQL, "#" starts a temporary table in SQL Server
+        $special = $this->dialect === 'pgsql' ? '' : ($this->dialect === 'sqlsrv' ? '@#' : '@');
+        $word = '/\G[A-Za-z_' . $special . '\x80-\xFF][A-Za-z0-9_$' . $special . '\x80-\xFF]*/';
         while ($i < $len) {
             $c = $sql[$i];
             $rest2 = substr($sql, $i, 2);
@@ -232,21 +255,22 @@ final class SqlFormatter
                 $n = strspn($sql, " \t\r\n\f\v", $i);
                 $tokens[] = [self::T_WS, substr($sql, $i, $n)];
                 $i += $n;
-            } elseif ($rest2 === '--' || $c === '#') {
+            } elseif ($this->isLineComment($sql, $i)) {
                 $nl = strpos($sql, "\n", $i);
                 $end = $nl === false ? $len : $nl;
                 $tokens[] = [self::T_COMMENT_LINE, rtrim(substr($sql, $i, $end - $i), "\r")];
                 $i = $end;
             } elseif ($rest2 === '/*') {
-                $end = strpos($sql, '*/', $i + 2);
-                $end = $end === false ? $len : $end + 2;
+                $end = $this->blockCommentEnd($sql, $i);
                 $tokens[] = [self::T_COMMENT_BLOCK, substr($sql, $i, $end - $i)];
                 $i = $end;
-            } elseif ($c === "'" || $c === '"' || $c === '`' || $c === '[') {
+            } elseif ($c === "'" || $c === '"' || $c === '`' || ($c === '[' && $hasBrackets)) {
                 $close = $c === '[' ? ']' : $c;
+                $hasEscapes = $c !== '`' && ($this->dialect === 'mysql'
+                    || ($this->dialect === 'pgsql' && $c === "'" && preg_match('/(?<![\w$\x80-\xFF])E$/iD', substr($sql, max(0, $i - 2), min(2, $i))) === 1));
                 $j = $i + 1;
                 while ($j < $len) {
-                    if ($sql[$j] === '\\' && $c !== '`' && $c !== '[') {
+                    if ($hasEscapes && $sql[$j] === '\\') {
                         $j += 2;
                         continue;
                     }
@@ -262,29 +286,71 @@ final class SqlFormatter
                 $end = min($len, $j + 1);
                 $tokens[] = [self::T_STRING, substr($sql, $i, $end - $i)];
                 $i = $end;
-            } elseif ($c === '$' && preg_match('/\G\$([A-Za-z_][A-Za-z0-9_]*)?\$/', $sql, $m, 0, $i)) {
+            } elseif ($c === '$' && $this->dialect === 'pgsql' && preg_match('/\G\$([A-Za-z_][A-Za-z0-9_]*)?\$/', $sql, $m, 0, $i)) {
                 $end = strpos($sql, $m[0], $i + strlen($m[0]));
                 $end = $end === false ? $len : $end + strlen($m[0]);
                 $tokens[] = [self::T_STRING, substr($sql, $i, $end - $i)];
                 $i = $end;
             } elseif (ctype_digit($c) || ($c === '.' && $i + 1 < $len && ctype_digit($sql[$i + 1]))) {
-                preg_match('/\G(?:0x[0-9a-fA-F]+|\d*\.?\d+(?:[eE][+-]?\d+)?)/', $sql, $m, 0, $i);
+                preg_match('/\G(?:0x[0-9a-fA-F]+|(?:\d+(?:\.(?!\.)\d*)?|\.\d+)(?:[eE][+-]?\d+)?)/', $sql, $m, 0, $i);
                 $n = max(1, strlen($m[0] ?? ''));
                 $tokens[] = [self::T_NUMBER, substr($sql, $i, $n)];
                 $i += $n;
-            } elseif (preg_match('/\G[A-Za-z_@\x80-\xFF][A-Za-z0-9_$@\x80-\xFF]*/', $sql, $m, 0, $i)) {
+            } elseif (preg_match('/\G(?::(?=[A-Za-z_])|\$(?=\d)|U&(?=[\'"]))/i', $sql, $m, 0, $i) && substr($sql, $i - 1, 1) !== ':') {
+                // :name, $1, U&'…'
+                $n = strlen($m[0]) + (int) strspn($sql, self::NAME_CHARS, $i + strlen($m[0]));
+                $tokens[] = [self::T_WORD, substr($sql, $i, $n)];
+                $i += $n;
+            } elseif (preg_match($word, $sql, $m, 0, $i)) {
                 $tokens[] = [self::T_WORD, $m[0]];
                 $i += strlen($m[0]);
             } elseif (strpos('(),;.', $c) !== false) {
                 $tokens[] = [self::T_PUNCT, $c];
                 $i++;
             } else {
-                preg_match('/\G(?:::|<=>|<>|!=|<=|>=|\|\||&&|->>|->|:=|[^\sA-Za-z0-9_(),;.\'"`\[])/', $sql, $m, 0, $i);
-                $n = max(1, strlen($m[0] ?? ''));
+                $n = $this->operatorLength($sql, $i);
                 $tokens[] = [self::T_OP, substr($sql, $i, $n)];
                 $i += $n;
             }
         }
         return $tokens;
+    }
+
+    private function isLineComment(string $sql, int $i): bool
+    {
+        if ($this->dialect === 'mysql') {
+            return $sql[$i] === '#' || preg_match('/\G--(?=\s|$)/', $sql, $m, 0, $i) === 1; // "5--3" is a number
+        }
+        return substr($sql, $i, 2) === '--';
+    }
+
+    /** Position after the block comment that starts at $i; PostgreSQL and SQL Server nest them. */
+    private function blockCommentEnd(string $sql, int $i): int
+    {
+        $nests = $this->dialect === 'pgsql' || $this->dialect === 'sqlsrv';
+        $depth = 1;
+        $i += 2;
+        while (preg_match('~/\*|\*/~', $sql, $m, PREG_OFFSET_CAPTURE, $i)) {
+            $i = $m[0][1] + 2;
+            $depth += $m[0][0] === '*/' ? -1 : ($nests ? 1 : 0);
+            if ($depth === 0) {
+                return $i;
+            }
+        }
+        return strlen($sql);
+    }
+
+    /** A run of operator characters is one operator (PostgreSQL has ~*, @>, #>>, ?| and own ones), except for a sign at its end. */
+    private function operatorLength(string $sql, int $i): int
+    {
+        $chars = $this->dialect === 'pgsql' ? '~!@#%^&|`?+\-*\/<>=' : '~!%^&|+\-*\/<>=';
+        if (preg_match('/\G(?:::|:=|(?:(?!--|\/\*)[' . $chars . '])+)/', $sql, $m, 0, $i) !== 1) {
+            return 1;
+        }
+        $operator = $m[0];
+        if (strpbrk($operator, '~!@#%^&|`?') === false) {
+            $operator = (string) preg_replace('/(?<=.)[+-]+$/D', '', $operator);
+        }
+        return strlen($operator);
     }
 }

@@ -24,7 +24,7 @@ import { profilePanel, columnDetail } from './_table-stats-profile.js';
 // Render generation: async work of a previous render (e.g. a quick switch to another table's
 // Statistics tab) checks it and stops instead of starting a profile for the old table.
 let gen = 0;
-let current = null; // running profile request {runId, stopping}
+let current = null; // running profile request {runId, stopping, ended}
 let currentConn = null;
 let tick = null;
 
@@ -129,7 +129,7 @@ export default {
     async function runProfile(wantFull) {
       if (current || !alive()) return;
       full = !!wantFull;
-      const run = { runId: caps.cancel ? newRunId() : undefined, stopping: false };
+      const run = { runId: caps.cancel ? newRunId() : undefined, stopping: false, ended: false };
       current = run;
       setRunning(true);
       if (!profile) profileBox.replaceChildren(h('div', { class: 'py-6 text-center' }, spinner({ label: t('tstats.profile.analyzing') })));
@@ -149,6 +149,7 @@ export default {
           profileBox.replaceChildren(errorState(e, { onRetry: () => runProfile(full) }));
         }
       } finally {
+        run.ended = true;
         if (current === run) { current = null; if (alive()) setRunning(false); }
       }
     }
@@ -192,6 +193,6 @@ export default {
     // stop it so leaving the tab does not leave a full scan behind.
     const run = current;
     current = null;
-    if (run?.runId) api('sql.cancel', { conn: currentConn, run_id: run.runId }).catch(() => {});
+    if (run?.runId) cancelRun(currentConn, run.runId, () => !run.ended).catch(() => {});
   },
 };

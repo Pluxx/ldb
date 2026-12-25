@@ -136,7 +136,7 @@ final class BrowseFilter
             case 'IS NOT NULL':
                 return $qc . ' IS NOT NULL';
             case 'BETWEEN':
-                $list = self::listValue($value);
+                $list = self::listValue($value, true);
                 if (count($list) !== 2) {
                     throw new ApiException('BETWEEN needs exactly two values', 'bad_request', 400);
                 }
@@ -159,8 +159,8 @@ final class BrowseFilter
         return $value;
     }
 
-    /** Array value, or a string split on commas ("a,b") / " AND " for BETWEEN. */
-    private static function listValue($value): array
+    /** Array value, or a string split on commas ("a,b"), for BETWEEN also on " AND ". */
+    private static function listValue($value, bool $isRange = false): array
     {
         if (is_array($value)) {
             $out = [];
@@ -173,7 +173,7 @@ final class BrowseFilter
             return [];
         }
         $s = (string) $value;
-        $parts = preg_split('/\s+AND\s+/i', $s);
+        $parts = $isRange ? preg_split('/\s+AND\s+/i', $s) : [];
         if (count($parts) !== 2) {
             $parts = explode(',', $s);
         }

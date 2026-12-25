@@ -13,6 +13,8 @@ use PDO;
  */
 final class SqliteRoutineEditor extends RoutineEditor
 {
+    protected const QUOTED = parent::QUOTED . '|`(*COMMIT)(?:[^`]++|``)*+`|\[(*COMMIT)[^\]]*+\]';
+
     private static function q(string $name): string
     {
         if ($name === '' || strpos($name, "\0") !== false) {

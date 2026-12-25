@@ -23,10 +23,10 @@ final class ColumnType
     public static function parse(string $type, string $driver): array
     {
         $out = ['family' => 'other', 'base' => '', 'size' => 0, 'precision' => 0, 'scale' => 0, 'unsigned' => false, 'values' => []];
-        if (!preg_match('/^([a-z][a-z0-9_ ]*?)\s*(?:\((.*)\))?\s*((?:unsigned|signed|zerofill|\s)*)?(\[\])?$/s', $type, $m)) {
+        if (!preg_match('/^([a-z][a-z0-9_ ]*?)\s*(?:\((.*)\))?\s*((?:unsigned|signed|zerofill|\s)*|with(?:out)? time zone)?(\[\])?$/s', $type, $m)) {
             return $out;
         }
-        $base = trim($m[1]);
+        $base = trim($m[1]) . (strncmp($m[3] ?? '', 'with', 4) === 0 ? ' ' . $m[3] : '');
         $args = $m[2] ?? '';
         $out['base'] = $base;
         $out['unsigned'] = strpos($m[3] ?? '', 'unsigned') !== false;

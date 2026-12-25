@@ -96,7 +96,7 @@ final class Config
     public function __construct(array $values = [])
     {
         $this->values = array_replace(self::DEFAULTS, $values);
-        if ($this->values['servers'] === [] && !$this->values['allow_arbitrary_server']) {
+        if ($this->values['servers'] === [] && !$this->bool('allow_arbitrary_server')) {
             // Zero-config install: offer the local servers, like phpMyAdmin does.
             $this->values['servers'] = self::LOCAL_SERVERS;
         }

@@ -203,4 +203,58 @@ final class RoutineEditorSqlSrvTest extends TestCase
         $this->assertNotFound(fn() => $e->triggerInfo('items_audit'));
         self::$d->pdo()->exec("DELETE FROM dbo.items WHERE label = N'trig'");
     }
+
+    /** Saving an unchanged procedure or trigger keeps what the form does not show. */
+    public function testSaveKeepsHiddenProperties(): void
+    {
+        $e = $this->editor();
+        $pdo = self::$d->pdo();
+        $pdo->exec('CREATE SCHEMA other');
+        $pdo->exec('CREATE TYPE other.[c"od"e] FROM varchar(10)');
+        $pdo->exec("CREATE PROCEDURE dbo.hidden_p
+            @a int = 5, -- first, with a comma
+            @b int = 3 /* def */,
+            @c other.[c\"od\"e] = 'x', @cur CURSOR VARYING OUTPUT
+            WITH EXECUTE AS OWNER AS BEGIN SELECT @a AS a, @b AS b, @c AS c; END");
+        $info = $e->routineInfo('hidden_p', 'PROCEDURE');
+        $this->assertSame(['5', '3', "'x'", null], array_column($info['parameters'], 'default'));
+        $this->assertSame(['int', 'int', 'other."c""od""e"', 'cursor VARYING'], array_column($info['parameters'], 'type'));
+        $this->save($e, $e->buildRoutineSave($info, $info));
+        $saved = $e->routineInfo('hidden_p', 'PROCEDURE');
+        $this->assertSame($info['parameters'], $saved['parameters']);
+        $this->assertSame('OWNER', $saved['execute_as']);
+
+        $pdo->exec('CREATE FUNCTION dbo.hidden_f(@a int) RETURNS int WITH RETURNS NULL ON NULL INPUT, SCHEMABINDING AS BEGIN RETURN @a; END');
+        $info = $e->routineInfo('hidden_f', 'FUNCTION');
+        $this->save($e, $e->buildRoutineSave($info, $info));
+        $saved = $e->routineInfo('hidden_f', 'FUNCTION');
+        $this->assertSame(['RETURNS NULL ON NULL INPUT'], $saved['options']);
+        $this->assertTrue($saved['schemabinding']);
+
+        $pdo->exec('CREATE TRIGGER dbo.hidden_t ON dbo.items WITH EXECUTE AS OWNER AFTER INSERT NOT FOR REPLICATION AS BEGIN SET NOCOUNT ON; END');
+        $pdo->exec("EXEC sys.sp_settriggerorder 'dbo.hidden_t', 'First', 'INSERT'");
+        $pdo->exec('DISABLE TRIGGER dbo.hidden_t ON dbo.items');
+        $keys = ['enabled' => 1, 'execute_as' => 1, 'for_replication' => 1, 'order' => 1];
+        $expected = ['enabled' => false, 'execute_as' => 'OWNER', 'for_replication' => false, 'order' => ['INSERT' => 'First']];
+        $info = $e->triggerInfo('hidden_t');
+        $this->assertSame($expected, array_intersect_key($info, $keys));
+        $this->save($e, $e->buildTriggerSave($info, $info), 'trigger');
+        $this->assertSame($expected, array_intersect_key($e->triggerInfo('hidden_t'), $keys));
+        $this->save($e, $e->buildTriggerSave(['name' => 'hidden_t2'] + $info, $info), 'trigger');
+        $this->assertSame($expected, array_intersect_key($e->triggerInfo('hidden_t2'), $keys));
+        $pdo->exec('DROP TRIGGER dbo.hidden_t2');
+    }
+
+    public function testBinaryArgumentInHexNotation(): void
+    {
+        $e = $this->editor();
+        $pdo = self::$d->pdo();
+        $pdo->exec('CREATE FUNCTION dbo.bin_len(@v varbinary(20)) RETURNS int AS BEGIN RETURN DATALENGTH(@v); END');
+        $pdo->exec('CREATE PROCEDURE dbo.bin_len_p @v varbinary(20) AS SELECT DATALENGTH(@v) AS n');
+        $args = [['value' => '0x0102', 'null' => false, 'default' => false]];
+        foreach (['bin_len' => 'FUNCTION', 'bin_len_p' => 'PROCEDURE'] as $name => $type) {
+            $res = $e->execute($e->routineInfo($name, $type), $args, 10, false);
+            $this->assertSame('2', (string) $res['results'][0]['rows'][0][0], $type);
+        }
+    }
 }

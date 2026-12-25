@@ -424,4 +424,44 @@ abstract class RoutineEditorMySqlTestCase extends TestCase
         }
         $db->pdo()->exec('DROP TRIGGER keep_t');
     }
+
+    public function testCommentWithoutBackslashEscapes(): void
+    {
+        $e = $this->editor();
+        self::$d->withSqlMode('NO_BACKSLASH_ESCAPES', static fn() => self::$d->pdo()->exec("CREATE PROCEDURE keep_c() COMMENT 'C:\\' SELECT 1"));
+        $info = $e->routineInfo('keep_c', 'PROCEDURE');
+        $this->assertSame('C:\\', $info['comment']);
+        self::$d->withSqlMode(self::$d->sqlMode(), fn() => $this->savePlan($e, 'routine', $e->buildRoutineSave($info, $info), $info));
+        $this->assertSame('C:\\', $e->routineInfo('keep_c', 'PROCEDURE')['comment']);
+    }
+
+    /** CREATE puts a trigger last: a save, a rename and the restore after a failure put it back. */
+    public function testTriggerKeepsItsOrder(): void
+    {
+        $e = $this->editor();
+        $pdo = self::$d->pdo();
+        foreach (['ord_a', 'ord_b', 'ord_c'] as $name) {
+            $pdo->exec("CREATE TRIGGER $name BEFORE DELETE ON items FOR EACH ROW SET @x = 1");
+        }
+        $order = static fn(): array => $pdo->query("SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()
+            AND TRIGGER_NAME LIKE 'ord%' ORDER BY ACTION_ORDER")->fetchAll(\PDO::FETCH_COLUMN);
+        $save = function (string $name, array $change) use ($e): void {
+            $info = $e->triggerInfo($name);
+            $this->savePlan($e, 'trigger', $e->buildTriggerSave($change + $info, $info), $info);
+        };
+
+        $save('ord_c', ['body' => 'SET @x = 3']);
+        $save('ord_a', ['body' => 'SET @x = 2']);
+        $save('ord_b', ['name' => 'ord_n']);
+        $this->assertSame(['ord_a', 'ord_n', 'ord_c'], $order());
+        try {
+            $save('ord_a', ['body' => 'SET NEW.nope = 1']);
+            $this->fail('Expected the CREATE TRIGGER to fail');
+        } catch (ApiException $ex) {
+            $this->assertSame('db_error', $ex->getErrorCode());
+        }
+        $this->assertSame(['ord_a', 'ord_n', 'ord_c'], $order());
+        $save('ord_a', ['order' => ['kind' => 'FOLLOWS', 'trigger' => 'ord_n']]);
+        $this->assertSame(['ord_n', 'ord_a', 'ord_c'], $order());
+    }
 }

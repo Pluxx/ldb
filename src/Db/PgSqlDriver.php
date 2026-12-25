@@ -6,6 +6,7 @@ namespace Ldb\Db;
 
 use Ldb\Http\ApiException;
 use PDO;
+use PDOStatement;
 
 /**
  * PostgreSQL driver (pdo_pgsql). Officially supported: 11+ (see ServerVersion); 10 works with reduced
@@ -108,6 +109,9 @@ class PgSqlDriver extends AbstractPdoDriver
             $this->pdo()->exec('SET statement_timeout TO ' . ($t * 1000));
         }
         $this->pgVersionNum = null;
+        if ($this->sendsLongFloats()) {
+            $this->pdo()->exec('SET extra_float_digits = 3');
+        }
         // pg always has a current database (default "postgres") and schema (default "public").
         $this->database = (string) $this->fetchValue('SELECT current_database()');
         $this->schema = 'public';
@@ -255,15 +259,36 @@ class PgSqlDriver extends AbstractPdoDriver
     {
         $sql = 'CREATE DATABASE ' . $this->quoteIdentifier($name) . " TEMPLATE template0 ENCODING 'UTF8'";
         if ($collation !== null && $collation !== '') {
-            // Accept either an OS locale ("en_US.utf8") or a libc collation name from pg_collation.
-            $locale = $this->fetchValue(
-                "SELECT collcollate FROM pg_collation WHERE collname = ? AND collprovider = 'c' LIMIT 1",
-                [$collation],
-            );
-            $locale = $locale !== null && $locale !== '' ? (string) $locale : $collation;
-            $sql .= ' LC_COLLATE ' . $this->quoteLiteral($locale) . ' LC_CTYPE ' . $this->quoteLiteral($locale);
+            $sql .= $this->localeClause($collation);
         }
         $this->pdo()->exec($sql);
+    }
+
+    /** Locale of a new database: the name of a collation in pg_collation, or an OS locale ("en_US.utf8"). */
+    private function localeClause(string $collation): string
+    {
+        if ($collation === 'default') {
+            return '';
+        }
+        $version = $this->pgVersion();
+        $locale = $version >= 170000 ? 'colllocale' : ($version >= 150000 ? 'colliculocale' : 'NULL');
+        $row = $this->fetchOne(
+            "SELECT collprovider AS provider, COALESCE($locale, collcollate) AS locale FROM pg_collation
+             WHERE collname = ? AND collencoding IN (-1, pg_char_to_encoding('UTF8'))
+             ORDER BY collnamespace = 'pg_catalog'::regnamespace DESC LIMIT 1",
+            [$collation],
+        ) ?? ['provider' => 'c', 'locale' => $collation];
+        $locale = $this->quoteLiteral((string) $row['locale']);
+        if ($row['provider'] === 'i') {
+            if ($version < 150000) {
+                throw ApiException::unsupported('ICU collations can be used for a whole database from PostgreSQL 15 on');
+            }
+            return ' LOCALE_PROVIDER icu ICU_LOCALE ' . $locale;
+        }
+        if ($row['provider'] === 'b') {
+            return ' LOCALE_PROVIDER builtin BUILTIN_LOCALE ' . $locale;
+        }
+        return ' LC_COLLATE ' . $locale . ' LC_CTYPE ' . $locale;
     }
 
     public function dropDatabase(string $name): void
@@ -531,11 +556,10 @@ class PgSqlDriver extends AbstractPdoDriver
 
     public function dropTable(string $table, bool $isView = false): void
     {
-        $kind = 'TABLE';
-        if ($isView) {
-            $rel = $this->catalog()->relation($table);
-            $kind = $rel['relkind'] === 'm' ? 'MATERIALIZED VIEW' : 'VIEW';
-        }
+        $relkind = $this->catalog()->relation($table)['relkind'];
+        $kind = $isView
+            ? ($relkind === 'm' ? 'MATERIALIZED VIEW' : 'VIEW')
+            : ($relkind === 'f' ? 'FOREIGN TABLE' : 'TABLE');
         $this->pdo()->exec('DROP ' . $kind . ' ' . $this->quoteTable($table));
         $this->forgetTableInfo();
     }
@@ -545,11 +569,28 @@ class PgSqlDriver extends AbstractPdoDriver
         $this->pdo()->exec('TRUNCATE TABLE ' . $this->quoteTable($table) . ($restartIdentity ? ' RESTART IDENTITY' : ''));
     }
 
+    /** One statement: a referenced table can only be truncated together with those that refer to it. */
+    public function truncateTables(array $tables): void
+    {
+        $this->pdo()->exec('TRUNCATE TABLE ' . implode(', ', array_map([$this, 'quoteTable'], $tables)) . ' RESTART IDENTITY');
+    }
+
     public function renameTable(string $table, string $newName): void
     {
+        $this->pdo()->exec('ALTER ' . $this->alterKind($table) . ' ' . $this->quoteTable($table) . ' RENAME TO ' . $this->quoteIdentifier($newName));
+        $this->forgetTableInfo();
+    }
+
+    private function alterKind(string $table): string
+    {
         $rel = $this->catalog()->relation($table);
-        $kind = ['v' => 'VIEW', 'm' => 'MATERIALIZED VIEW', 'f' => 'FOREIGN TABLE'][$rel['relkind']] ?? 'TABLE';
-        $this->pdo()->exec('ALTER ' . $kind . ' ' . $this->quoteTable($table) . ' RENAME TO ' . $this->quoteIdentifier($newName));
+        return ['v' => 'VIEW', 'm' => 'MATERIALIZED VIEW', 'f' => 'FOREIGN TABLE'][$rel['relkind']] ?? 'TABLE';
+    }
+
+    /** Takes indexes, constraints, triggers and owned sequences along; partitions stay in their schema, still attached. */
+    public function moveTable(string $table, string $target): void
+    {
+        $this->pdo()->exec('ALTER ' . $this->alterKind($table) . ' ' . $this->quoteTable($table) . ' SET SCHEMA ' . $this->quoteIdentifier($target));
         $this->forgetTableInfo();
     }
 
@@ -579,6 +620,7 @@ class PgSqlDriver extends AbstractPdoDriver
             if ($withData) {
                 $this->copyRows($src, $dst, $columns);
             }
+            $this->copyForeignKeys($rel['oid'], $dst);
             $pdo->commit();
         } catch (\Throwable $e) {
             if ($pdo->inTransaction()) {
@@ -586,6 +628,38 @@ class PgSqlDriver extends AbstractPdoDriver
             }
             throw $e;
         }
+    }
+
+    /** LIKE leaves them out. A reference of the table to itself becomes one of the copy to itself. */
+    private function copyForeignKeys(int $sourceOid, string $quotedCopy): void
+    {
+        foreach ($this->fetchAll(
+            "SELECT conname, pg_get_constraintdef(oid) AS def, confrelid = conrelid AS is_self, confrelid::regclass::text AS ref
+             FROM pg_constraint c WHERE conrelid = ? AND contype = 'f' AND " . PgSqlCatalog::IS_OWN_CONSTRAINT . ' ORDER BY conname',
+            [$sourceOid],
+        ) as $fk) {
+            $definition = $fk['is_self']
+                ? preg_replace('/\) REFERENCES ' . preg_quote($fk['ref'], '/') . '\(/', ') REFERENCES ' . addcslashes($quotedCopy, '\\$') . '(', $fk['def'], 1)
+                : $fk['def'];
+            $this->exec('ALTER TABLE ' . $quotedCopy . ' ADD CONSTRAINT ' . $this->quoteIdentifier($fk['conname']) . ' ' . $definition);
+        }
+    }
+
+    public function copyOmissions(string $table): array
+    {
+        $rel = $this->catalog()->relation($table);
+        $omissions = parent::copyOmissions($table);
+        if ($rel['relkind'] === 'p') {
+            $omissions[] = ['type' => 'partitioning', 'name' => $table];
+        }
+        return array_merge($omissions, $this->fetchAll(
+            "SELECT 'policy' AS type, polname::text AS name FROM pg_policy WHERE polrelid = ?::oid
+             UNION ALL SELECT 'row security', relname::text FROM pg_class WHERE oid = ?::oid AND relrowsecurity
+             UNION ALL SELECT 'rule', rulename::text FROM pg_rewrite WHERE ev_class = ?::oid AND rulename <> '_RETURN'
+             UNION ALL SELECT 'inheritance', inhparent::regclass::text FROM pg_inherits WHERE inhrelid = ?::oid
+             ORDER BY 1, 2",
+            array_fill(0, 4, $rel['oid']),
+        ));
     }
 
     /** Serial columns copied with LIKE still share the source sequence: give them their own. */
@@ -609,7 +683,7 @@ class PgSqlDriver extends AbstractPdoDriver
     {
         $list = [];
         foreach ($sourceColumns as $c) {
-            if ($c['generated'] !== 's') {
+            if ($c['generated'] === '') {
                 $list[] = $this->quoteIdentifier($c['name']);
             }
         }
@@ -656,32 +730,49 @@ class PgSqlDriver extends AbstractPdoDriver
 
     // ------------------------------------------------------------------ queries
 
+    /** Literals, quoted names and comments, in which a "?" is no operator. */
+    private const OPAQUE = '(?<![\w$])[eE]\'(?:[^\'\\\\]++|\\\\.|\'\')*+\'|\'(?:[^\']++|\'\')*+\'|"[^"]*+"'
+        . '|--[^\n]*+|(?<comment>\/\*(?:[^*\/]++|(?&comment)|\*(?!\/)|\/(?!\*))*+\*\/)';
+    private const DOLLAR_QUOTED = '(?<![\w$])(?<tag>\$(?:[a-zA-Z_\x80-\xFF][\w\x80-\xFF]*+)?\$).*?\k<tag>';
+
+    /** The operators ?, ?| and ?& (jsonb) and ?- (geometry) look like placeholders to PDO, which reads "??" as "?". */
+    protected function withoutPlaceholders(string $sql): string
+    {
+        if (strpos($sql, '?') === false) {
+            return $sql;
+        }
+        // PDO knows dollar quotes since PHP 8.4; before, it also looks for placeholders inside.
+        $opaque = self::OPAQUE . (PHP_VERSION_ID >= 80400 ? '|' . self::DOLLAR_QUOTED : '');
+        return preg_replace('/(?:' . $opaque . ')(*SKIP)(*FAIL)|\?/s', '??', $sql) ?? $sql;
+    }
+
+    public function executeRaw(string $sql): PDOStatement
+    {
+        // The data would have to follow on the same connection, which then accepts nothing else.
+        if (preg_match('/^(?:\s|--[^\n]*\n|\/\*.*?\*\/)*+COPY\b(?:' . self::OPAQUE . '|[^\'"])*?\b(?:FROM\s+STDIN|TO\s+STDOUT)\b/is', $sql)) {
+            throw ApiException::unsupported('COPY … FROM STDIN and COPY … TO STDOUT only work in psql. Use Import or Export instead.');
+        }
+        return parent::executeRaw($sql);
+    }
+
+    public function readsCurrentTable(string $table): bool
+    {
+        return (bool) $this->fetchValue(
+            'SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = ? AND c.relname = ? AND pg_table_is_visible(c.oid)',
+            [$this->schemaName(), $table],
+        );
+    }
+
+    /**
+     * "(ANALYZE false)" leaves no room for an ANALYZE in $sql, which would run the statement. Only a text
+     * that is an EXPLAIN itself is sent as it is. The transaction is read-only, because a rollback does not
+     * undo everything (sequences) and planning alone can already call functions.
+     */
     public function explain(string $sql): array
     {
-        $trim = ltrim($sql);
-        $analyze = false;
-        if (preg_match('/^EXPLAIN\b/i', $trim)) {
-            $analyze = (bool) preg_match('/^EXPLAIN\s+(\(\s*[^)]*\bANALYZE\b[^)]*\)|ANALYZE\b|ANALYSE\b)/i', $trim);
-            $explainSql = $trim;
-        } else {
-            $explainSql = 'EXPLAIN ' . $trim;
-        }
-        if (!$analyze) {
-            return $this->query($explainSql, 10000);
-        }
-        // EXPLAIN ANALYZE really executes the statement: run it in a transaction and roll back.
-        $pdo = $this->pdo();
-        $own = !$pdo->inTransaction();
-        if ($own) {
-            $pdo->beginTransaction();
-        }
-        try {
-            return $this->query($explainSql, 10000);
-        } finally {
-            if ($own && $pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-        }
+        $isExplain = preg_match('/^(?:\s|--[^\n]*\n|\/\*.*?\*\/)*+EXPLAIN\b/is', $sql) === 1;
+        return $this->queryAndUndo(($isExplain ? '' : 'EXPLAIN (ANALYZE false) ') . $sql, 'START TRANSACTION READ ONLY');
     }
 
     // ------------------------------------------------------------------ browse / editing hooks
@@ -698,7 +789,8 @@ class PgSqlDriver extends AbstractPdoDriver
      */
     public function isTextType(string $type): bool
     {
-        return (bool) preg_match('/^(character varying|varchar|character|char|bpchar|text|citext|name)\b/i', trim($type));
+        return substr(rtrim($type), -2) !== '[]'
+            && (bool) preg_match('/^(character varying|varchar|character|char|bpchar|text|citext|name)\b/i', trim($type));
     }
 
     public function isNumericType(string $type): bool
@@ -1044,9 +1136,83 @@ class PgSqlDriver extends AbstractPdoDriver
         }
     }
 
+    /**
+     * Drops the role together with its privileges in every database. Refuses when it owns anything, a row
+     * security policy names it or it passed privileges on, because DROP OWNED would delete that as well.
+     */
     public function dropUser(string $user, ?string $host): void
     {
-        $this->pdo()->exec('DROP ROLE ' . $this->quoteIdentifier($user));
+        if ($user === (string) $this->fetchValue('SELECT current_user')) {
+            throw ApiException::badRequest('Cannot drop the role you are logged in with');
+        }
+        $this->assertOwnsNothing($user); // before anything is revoked
+        $qu = $this->quoteIdentifier($user);
+        [$database, $schema] = [$this->database, $this->schemaName()];
+        try {
+            $databases = $this->databasesUsedBy($user);
+            foreach ($databases as $name) {
+                $this->select($name);
+                $this->assertGrantedNothing($user);
+            }
+            foreach ($databases as $name) {
+                $this->select($name);
+                $this->assertOwnsNothing($user);
+                $this->pdo()->exec('DROP OWNED BY ' . $qu);
+            }
+            $this->pdo()->exec('DROP ROLE ' . $qu);
+        } finally {
+            if ($database !== $this->database || $schema !== $this->schemaName()) {
+                $this->select($database, $schema);
+            }
+        }
+    }
+
+    /** Databases in which the role has privileges. @return string[] */
+    private function databasesUsedBy(string $user): array
+    {
+        return array_column($this->fetchAll(
+            "SELECT DISTINCT COALESCE(d.datname, current_database()) AS name FROM pg_shdepend s LEFT JOIN pg_database d ON d.oid = s.dbid
+             WHERE s.refclassid = 'pg_authid'::regclass AND s.refobjid = (SELECT oid FROM pg_roles WHERE rolname = ?) ORDER BY 1",
+            [$user],
+        ), 'name');
+    }
+
+    /** Checks the connected database (and the memberships of the server). */
+    private function assertGrantedNothing(string $user): void
+    {
+        $memberships = $this->pgVersion() >= 160000
+            ? ' UNION SELECT pg_get_userbyid(m.member)::text FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.grantor WHERE r.rolname = ?'
+            : '';
+        $grantees = array_column($this->fetchAll(
+            "SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee)::text END AS name
+             FROM pg_roles r, (
+                SELECT relacl AS acl FROM pg_class UNION ALL SELECT attacl FROM pg_attribute UNION ALL SELECT nspacl FROM pg_namespace
+                UNION ALL SELECT proacl FROM pg_proc UNION ALL SELECT typacl FROM pg_type UNION ALL SELECT datacl FROM pg_database
+             ) o CROSS JOIN LATERAL aclexplode(o.acl) a
+             WHERE o.acl IS NOT NULL AND r.rolname = ? AND a.grantor = r.oid AND a.grantee <> r.oid" . ($memberships ?: ' GROUP BY 1') . ' ORDER BY 1',
+            $memberships ? [$user, $user] : [$user],
+        ), 'name');
+        if ($grantees) {
+            throw new ApiException('Role "' . $user . '" passed privileges on to ' . implode(', ', $grantees) . ' (database "' . $this->database
+                . '"). Revoke its privileges in the privileges editor first: that shows what the others lose.', 'in_use', 409);
+        }
+    }
+
+    private function assertOwnsNothing(string $user): void
+    {
+        // 'o' owner, 'r' named in a policy; default privileges have the role as "owner" but are no object
+        $owned = array_column($this->fetchAll(
+            "SELECT CASE WHEN s.dbid = 0 THEN pg_describe_object(MIN(s.classid), MIN(s.objid), 0) ELSE quote_ident(d.datname) || ' (' || COUNT(*) || ')' END AS what
+             FROM pg_shdepend s LEFT JOIN pg_database d ON d.oid = s.dbid
+             WHERE s.refclassid = 'pg_authid'::regclass AND s.refobjid = (SELECT oid FROM pg_roles WHERE rolname = ?)
+               AND s.deptype IN ('o', 'r') AND s.classid <> 'pg_default_acl'::regclass
+             GROUP BY s.dbid, d.datname, CASE WHEN s.dbid = 0 THEN s.classid END, CASE WHEN s.dbid = 0 THEN s.objid END ORDER BY 1",
+            [$user],
+        ), 'what');
+        if ($owned) {
+            throw new ApiException('Role "' . $user . '" owns objects or is named in row security policies: ' . implode(', ', $owned)
+                . '. Give them to another role (REASSIGN OWNED BY … TO … in each database) or drop them first.', 'in_use', 409);
+        }
     }
 
     public function collations(): array
@@ -1174,6 +1340,29 @@ class PgSqlDriver extends AbstractPdoDriver
         return $this->mergeWords(parent::completionWords(), $keywords, array_map('strtoupper', $functions));
     }
 
+    /** Before version 12 the server either rounds floats to 15 digits or writes 0.1 as 0.10000000000000001. */
+    public function sendsLongFloats(): bool
+    {
+        return $this->pgVersion() < 120000;
+    }
+
+    /** The shortest number that is the same float, as newer servers send it; other types stay as they are. */
+    public static function shortFloat(string $number, string $type): string
+    {
+        $formats = ['float8' => [15, 17, 'e'], 'double precision' => [15, 17, 'e'], 'float4' => [6, 9, 'g'], 'real' => [6, 9, 'g']];
+        if (!isset($formats[$type]) || !is_numeric($number)) {
+            return $number;
+        }
+        [$digits, $most, $format] = $formats[$type];
+        for (; $digits < $most; $digits++) {
+            $short = sprintf('%.' . $digits . 'G', (float) $number);
+            if (pack($format, (float) $short) === pack($format, (float) $number)) {
+                return strlen($short) < strlen($number) ? $short : $number;
+            }
+        }
+        return $number;
+    }
+
     public function normalizeValue($value, ?string $type = null)
     {
         if (is_resource($value)) {
@@ -1185,6 +1374,10 @@ class PgSqlDriver extends AbstractPdoDriver
         if (is_bool($value)) {
             return $value ? 'true' : 'false';
         }
-        return parent::normalizeValue($value, $type);
+        if (is_string($value) && $type !== null && $this->sendsLongFloats()) {
+            $value = self::shortFloat($value, $type);
+        }
+        // Only bytea is binary: PostgreSQL sends point, polygon, … as text.
+        return parent::normalizeValue($value, $type === 'bytea' ? $type : null);
     }
 }

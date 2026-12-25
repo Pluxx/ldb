@@ -27,7 +27,7 @@ final class PgSqlShowCreate
             case 'routine':
             case 'function':
             case 'procedure':
-                return $this->routine($name);
+                return $this->routine($name, $type);
             case 'trigger':
                 return $this->trigger($name);
             case 'event':
@@ -62,7 +62,7 @@ final class PgSqlShowCreate
         return implode("\n", $out);
     }
 
-    /** @param ?string[] $serialColumns null = every integer column with a nextval() default */
+    /** @param ?string[] $serialColumns null = every integer column that owns its sequence */
     private function tableWithoutTriggers(string $table, int $oid, string $relkind, ?array $serialColumns = null, array $identityOptions = []): string
     {
         $qt = $this->db->quoteTable($table);
@@ -73,7 +73,7 @@ final class PgSqlShowCreate
             $expr = $c['default_expr'];
             $serialType = null;
             if (PgSqlCatalog::isSerialDefault($expr) && in_array($c['typname'], ['int2', 'int4', 'int8'], true)
-                && ($serialColumns === null || in_array($c['name'], $serialColumns, true))) {
+                && ($serialColumns === null ? $c['notnull'] && $c['owns_sequence'] : in_array($c['name'], $serialColumns, true))) {
                 $serialType = ['int2' => 'smallserial', 'int4' => 'serial', 'int8' => 'bigserial'][$c['typname']];
             }
             $line .= $serialType ?? $c['full_type'];
@@ -99,8 +99,8 @@ final class PgSqlShowCreate
             }
         }
         foreach ($this->db->fetchAll(
-            "SELECT conname, pg_get_constraintdef(oid, true) AS def FROM pg_constraint
-             WHERE conrelid = ? AND contype IN ('p','u','c','x','f')
+            "SELECT conname, pg_get_constraintdef(oid, true) AS def FROM pg_constraint c
+             WHERE conrelid = ? AND contype IN ('p','u','c','x','f') AND " . PgSqlCatalog::IS_OWN_CONSTRAINT . "
              ORDER BY CASE contype WHEN 'p' THEN 0 WHEN 'u' THEN 1 WHEN 'c' THEN 2 WHEN 'x' THEN 3 ELSE 4 END, conname",
             [$oid],
         ) as $con) {
@@ -113,7 +113,7 @@ final class PgSqlShowCreate
                 $sql .= ' PARTITION BY ' . $part;
             }
         }
-        $out = [$sql . ';'];
+        $out = [$sql . ($relkind === 'f' ? $this->foreignServer($oid) : '') . ';'];
         foreach ($this->db->fetchAll(
             'SELECT pg_get_indexdef(ix.indexrelid) AS def FROM pg_index ix
              WHERE ix.indrelid = ? AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = ix.indexrelid AND c.conrelid = ix.indrelid)
@@ -132,6 +132,16 @@ final class PgSqlShowCreate
         return implode("\n", $out);
     }
 
+    private function foreignServer(int $oid): string
+    {
+        $row = $this->db->fetchOne(
+            "SELECT s.srvname, (SELECT string_agg(quote_ident(option_name) || ' ' || quote_literal(option_value), ', ') FROM pg_options_to_table(t.ftoptions)) AS options
+             FROM pg_foreign_table t JOIN pg_foreign_server s ON s.oid = t.ftserver WHERE t.ftrelid = ?",
+            [$oid],
+        );
+        return $row === null ? '' : "\nSERVER " . $this->db->quoteIdentifier($row['srvname']) . ($row['options'] !== null ? ' OPTIONS (' . $row['options'] . ')' : '');
+    }
+
     private function view(string $name): string
     {
         $rel = $this->catalog->relation($name);
@@ -141,9 +151,10 @@ final class PgSqlShowCreate
         $def = rtrim((string) $this->db->fetchValue('SELECT pg_get_viewdef(?::oid, true)', [$rel['oid']]));
         $def = rtrim($def, ';');
         $qt = $this->db->quoteTable($name);
-        $sql = $rel['relkind'] === 'm'
-            ? 'CREATE MATERIALIZED VIEW ' . $qt . " AS\n" . $def . ';'
-            : 'CREATE OR REPLACE VIEW ' . $qt . " AS\n" . $def . ';';
+        // security_invoker, security_barrier, check_option: without them the view would give other access
+        $options = $this->db->fetchValue("SELECT array_to_string(reloptions, ', ') FROM pg_class WHERE oid = ?", [$rel['oid']]);
+        $with = (string) $options === '' ? '' : ' WITH (' . $options . ')';
+        $sql = ($rel['relkind'] === 'm' ? 'CREATE MATERIALIZED VIEW ' : 'CREATE OR REPLACE VIEW ') . $qt . $with . " AS\n" . $def . ';';
         $c = $this->db->fetchValue("SELECT obj_description(?::oid, 'pg_class')", [$rel['oid']]);
         if ($c !== null) {
             $sql .= "\nCOMMENT ON " . ($rel['relkind'] === 'm' ? 'MATERIALIZED VIEW ' : 'VIEW ') . $qt . ' IS ' . $this->db->quoteLiteral((string) $c) . ';';
@@ -151,16 +162,20 @@ final class PgSqlShowCreate
         return $sql;
     }
 
-    /** $name may be a bare name (all overloads are returned) or a signature "fn(integer, text)". */
-    private function routine(string $name): string
+    /** $name may be a bare name (all overloads listRoutines() has are returned) or a signature "fn(integer, text)". */
+    private function routine(string $name, string $type): string
     {
         if (strpos($name, '(') !== false) {
             $oids = $this->routineOids($name);
         } else {
+            $isRoutine = $this->db->pgVersion() < 110000 ? 'NOT p.proisagg AND NOT p.proiswindow'
+                : ['function' => "p.prokind = 'f'", 'procedure' => "p.prokind = 'p'"][$type] ?? "p.prokind IN ('f', 'p')";
             $oids = array_map(static function (array $r): int {
                 return (int) $r['oid'];
             }, $this->db->fetchAll(
-                'SELECT p.oid FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = ? AND p.proname = ? ORDER BY p.oid',
+                "SELECT p.oid FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = ? AND p.proname = ? AND $isRoutine
+                   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+                 ORDER BY p.oid",
                 [$this->db->schemaName(), $name],
             ));
         }

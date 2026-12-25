@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ldb\Tests\Unit;
 
+use Ldb\Http\ApiException;
 use Ldb\Sql\SqlSplitter;
 use PHPUnit\Framework\TestCase;
 
@@ -39,6 +40,7 @@ final class SqlSplitterTest extends TestCase
 
     public function testMysqlExecutableCommentIsKept(): void
     {
+        $this->assertSame(['/*M!100100 SET a = 1 */'], SqlSplitter::splitSql('/*M!100100 SET a = 1 */;'));
         $sql = "/*!40101 SET NAMES utf8mb4 */;\n/* plain */ SELECT 1;";
         $this->assertSame(['/*!40101 SET NAMES utf8mb4 */', 'SELECT 1'], SqlSplitter::splitSql($sql));
     }
@@ -82,11 +84,24 @@ final class SqlSplitterTest extends TestCase
     public function testSqlServerBracketsAndGo(): void
     {
         // with GO separators every batch is one statement (sqlcmd / SSMS)
-        $sql = "SELECT [a;b] FROM [t]]x]\nGO\nSELECT 2\ngo 2\nSELECT 3;SELECT 4";
-        $this->assertSame(['SELECT [a;b] FROM [t]]x]', 'SELECT 2', 'SELECT 3;SELECT 4'], SqlSplitter::splitSql($sql, 'sqlsrv'));
+        $sql = "SELECT [a;b] FROM [t]]x]\nGO -- c\nSELECT 2\ngo 2\nSELECT 9\nGO 0\nSELECT 3;SELECT 4";
+        $this->assertSame(['SELECT [a;b] FROM [t]]x]', 'SELECT 2', 'SELECT 2', 'SELECT 3;SELECT 4'], SqlSplitter::splitSql($sql, 'sqlsrv'));
         // without GO: split at ";"
         $this->assertSame(['SELECT [a;b]', 'SELECT 3', 'SELECT 4'], SqlSplitter::splitSql('SELECT [a;b]; SELECT 3;SELECT 4', 'sqlsrv'));
         $this->assertSame(['SELECT 3', 'SELECT 4'], SqlSplitter::splitSql("SELECT 3;SELECT 4\n", 'sqlsrv', ['wholeBatches' => false]));
+    }
+
+    /** @return array<string,array{0:string,1:array<string,bool>}> */
+    public function refusedRepeats(): array
+    {
+        return ['too often' => ["SELECT 1\nGO 1001", []], 'import' => ["SELECT 1\nGO 2", ['wholeBatches' => false]]];
+    }
+
+    /** @dataProvider refusedRepeats */
+    public function testRefusedRepeats(string $sql, array $options): void
+    {
+        $this->expectException(ApiException::class);
+        SqlSplitter::splitSql($sql, 'sqlsrv', $options);
     }
 
     public function testUnterminatedStringIsReturnedAsIs(): void
@@ -133,7 +148,7 @@ final class SqlSplitterTest extends TestCase
                 . "DELIMITER \$\$\nCREATE PROCEDURE p() BEGIN SELECT 1; END\$\$\nDELIMITER ;\n# end\nSELECT 2--1\n;SELECT 'ü;'"],
             'pgsql' => ['pgsql', "SELECT \$tag\$ a; \$ b \$tag\$; /* x /* y */ ; */ SELECT E'\\'';"
                 . " DO \$\$ BEGIN END \$\$; SELECT a\$b FROM t; SELECT 1"],
-            'sqlsrv' => ['sqlsrv', "SELECT [a;]]b]\nGO\nSELECT 'x;'\n  GO 3\nSELECT 1; -- c\nGO\n"],
+            'sqlsrv' => ['sqlsrv', "SELECT [a;]]b]\nGO\nSELECT 'x;'\n  GO 3\nSELECT 1; -- c\nGO -- a longer comment\n/* /* ; */ ; */ SELECT 2\nGO\n"],
             'sqlsrv-blocks' => ['sqlsrv', "CREATE PROCEDURE p AS BEGIN SET NOCOUNT ON; BEGIN TRY SELECT 1; END TRY BEGIN CATCH SELECT 2; END CATCH; END;\n"
                 . "IF 1 = 1 BEGIN SELECT 'a;'; END; BEGIN TRAN; SELECT CASE WHEN 1 = 1 THEN 1 END; COMMIT"],
             'mysql-routine' => ['mysql', "CREATE DEFINER=`root`@`%` PROCEDURE p(IN x INT) BEGIN DECLARE i INT DEFAULT 0;\n"
@@ -159,8 +174,8 @@ final class SqlSplitterTest extends TestCase
         $this->assertSame(100, $count);
     }
 
-    /** Options SqlImporter uses: leading comments kept, BOM stripped, no GO batches, flat block comments. */
-    private const IMPORT = ['keepLeadingComments' => true, 'stripBom' => true, 'go' => false, 'nestedComments' => false];
+    /** Options SqlImporter uses: leading comments kept, BOM stripped (here without GO). */
+    private const IMPORT = ['keepLeadingComments' => true, 'stripBom' => true, 'go' => false];
 
     /** Split with import options, feeding chunks of the given size (1 = worst case boundaries). */
     private function split(string $sql, string $dialect = 'mysql', int $chunk = 1000000): array
@@ -187,10 +202,8 @@ final class SqlSplitterTest extends TestCase
         $sql = "-- lead\nSELECT 1;";
         $this->assertSame(['SELECT 1'], SqlSplitter::splitSql($sql));
         $this->assertSame(["-- lead\nSELECT 1"], SqlSplitter::splitSql($sql, 'mysql', self::IMPORT));
-        // GO batches and nested comments are editor behaviour only
         $this->assertSame(['SELECT 1', 'SELECT 2'], SqlSplitter::splitSql("SELECT 1\nGO\nSELECT 2", 'sqlsrv'));
         $this->assertSame(["SELECT 1\nGO\nSELECT 2"], SqlSplitter::splitSql("SELECT 1\nGO\nSELECT 2", 'sqlsrv', self::IMPORT));
-        $this->assertSame(['SELECT 1', '/* a /* b */ c', '*/ SELECT 2'], SqlSplitter::splitSql("SELECT 1; /* a /* b */ c; */ SELECT 2", 'pgsql', self::IMPORT));
     }
 
     public function testImportSimple(): void
@@ -573,6 +586,10 @@ final class SqlSplitterTest extends TestCase
             'ELSE' => [
                 'DECLARE @a int = 1; IF @a = 1 SELECT 1; ELSE SELECT 2; SELECT 3',
                 ['DECLARE @a int = 1; IF @a = 1 SELECT 1; ELSE SELECT 2', 'SELECT 3'],
+            ],
+            'nested comments' => [
+                'DECLARE @a int; /* /* ; */ @a; */ SELECT 1; SELECT @a',
+                ['DECLARE @a int; /* /* ; */ @a; */ SELECT 1; SELECT @a'],
             ],
             'not a use' => [
                 "DECLARE @a int; SELECT '@a', [@a] /* @a */; SELECT @@SPID",

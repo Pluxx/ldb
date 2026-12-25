@@ -199,7 +199,7 @@ export function createDataGrid(o) {
     const hadFocus = tbody.contains(document.activeElement);
     const total = model.order.length;
     const viewH = scroll.clientHeight || 600;
-    const top = scroll.scrollTop;
+    const top = Math.min(scroll.scrollTop, Math.max(0, total * RH - viewH)); // fewer rows than before: the browser scrolls up only afterwards
     const first = Math.max(0, Math.floor(top / RH) - OVERSCAN);
     const last = Math.min(total, Math.ceil((top + viewH) / RH) + OVERSCAN);
     if (!force && first === rendered[0] && last === rendered[1]) return;
@@ -447,6 +447,7 @@ export function createDataGrid(o) {
     const next = typeof prev === 'number' && val !== null && val !== '' && !Number.isNaN(Number(val)) ? Number(val) : val;
     row[ci] = next;
     renderBody(true);
+    updateStats();
     const td = cellEl(model.order.indexOf(di), model.display.indexOf(ci));
     td?.classList.add('dg-dirty');
     try {
@@ -456,6 +457,7 @@ export function createDataGrid(o) {
       // on the row itself: the grid may show other rows by now, or the cell was edited again
       if (row[ci] === next) row[ci] = prev;
       renderBody(true);
+      updateStats();
       toastError(e, t('grid.saveFailed'));
     }
   }

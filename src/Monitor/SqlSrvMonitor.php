@@ -40,7 +40,7 @@ final class SqlSrvMonitor extends ServerMonitor
     {
         $limit = self::limit($limit);
         $orderBy = ['total' => 'qs.total_elapsed_time', 'avg' => 'qs.total_elapsed_time / qs.execution_count', 'count' => 'qs.execution_count'][self::orderKey($order)];
-        // Times are microseconds.
+        // Times are microseconds. Statements that read the server's own statistics, as this monitor does, are left out.
         $rows = $this->rows(
             "SELECT TOP $limit
                     SUBSTRING(t.text, qs.statement_start_offset / 2 + 1,
@@ -54,7 +54,7 @@ final class SqlSrvMonitor extends ServerMonitor
                     CONVERT(varchar(19), qs.last_execution_time, 120) AS last_seen
              FROM sys.dm_exec_query_stats qs
              CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) t
-             WHERE t.text NOT LIKE '%dm_exec_query_stats%' AND t.text NOT LIKE '%dm_os_performance_counters%'
+             WHERE t.text NOT LIKE '%sys.dm[_]%'
              ORDER BY $orderBy DESC",
         );
         $rows = array_map(static function (array $r): array {

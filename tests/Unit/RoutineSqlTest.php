@@ -50,9 +50,9 @@ final class RoutineSqlTest extends TestCase
         }
     }
 
-    private static function isSingleExpression(string $s): bool
+    private static function isSingleExpression(string $s, string $editor): bool
     {
-        $m = new \ReflectionMethod(RoutineEditor::class, 'isSingleExpression');
+        $m = new \ReflectionMethod($editor, 'isSingleExpression');
         $m->setAccessible(true);
         return (bool) $m->invoke(null, $s);
     }
@@ -217,6 +217,11 @@ final class RoutineSqlTest extends TestCase
         $this->assertCount(2, $plan['sql']);
         $this->assertNotContains('sql_mode_restored', $plan['warnings']);
 
+        // created without any mode; names with digits
+        foreach (['', 'DB2,MYSQL40'] as $mode) {
+            $plan = $this->my(['sql_mode' => 'STRICT_ALL_TABLES'])->buildRoutineSave($this->proc(['sql_mode' => $mode]), ['name' => 'p', 'type' => 'PROCEDURE']);
+            $this->assertSame("SET SESSION sql_mode = '$mode'", $plan['sql'][0]);
+        }
         $this->assertBadRequest(fn() => $this->my()->buildRoutineSave($this->proc(['sql_mode' => "X'; DROP"]), null), 'sql_mode');
     }
 
@@ -295,6 +300,13 @@ final class RoutineSqlTest extends TestCase
         $this->assertSame('DROP TRIGGER IF EXISTS `shop`.`trg`', $plan['sql'][1]);
 
         $this->assertSame(['DROP TRIGGER `shop`.`trg`'], $this->my()->buildTriggerDrop('trg')['sql']);
+
+        // the place among the other triggers: kept, chosen, or without meaning for another event
+        $original = ['next_trigger' => 'n', 'events' => ['INSERT']] + $this->trigger();
+        $create = fn(array $change): string => $this->my()->buildTriggerSave($change + $original, $original)['sql'][1];
+        $this->assertStringContainsString('FOR EACH ROW PRECEDES `n`', $create([]));
+        $this->assertStringContainsString('FOR EACH ROW FOLLOWS `o`', $create(['order' => ['kind' => 'FOLLOWS', 'trigger' => 'o']]));
+        $this->assertStringNotContainsString('PRECEDES', $create(['events' => ['DELETE']]));
     }
 
     // ------------------------------------------------------------------ MySQL events
@@ -434,7 +446,7 @@ final class RoutineSqlTest extends TestCase
         ]);
         $this->assertSame(
             "CREATE FUNCTION \"public\".\"add_one\"(p_id integer, OUT \"Mixed\" text, INOUT \"order\" int, VARIADIC rest text[])\n"
-            . " RETURNS SETOF record\n LANGUAGE sql\n IMMUTABLE\n STRICT\n PARALLEL SAFE\n COST 10\n ROWS 5\n SECURITY DEFINER\n SET search_path TO public, pg_temp\n"
+            . " RETURNS SETOF record\n LANGUAGE sql\n IMMUTABLE\n STRICT\n PARALLEL SAFE\n COST 10\n ROWS 5\n SECURITY DEFINER\n SET search_path TO 'public', 'pg_temp'\n"
             . "AS \$\$\nSELECT 1\n\$\$",
             $r['sql'],
         );
@@ -504,16 +516,16 @@ final class RoutineSqlTest extends TestCase
                 'default',
             );
         }
-        $this->assertBadRequest(fn() => $e->createRoutineSql($this->pgFn(['config' => ['search_path=public; DROP']])), 'configuration');
     }
 
     public function testPgConfigValueQuoting(): void
     {
         $e = $this->pg();
-        $sql = $e->createRoutineSql($this->pgFn(['config' => ['work_mem = 64MB', 'search_path TO "$user", public', 'application_name=my app']]))['sql'];
-        $this->assertStringContainsString("\n SET work_mem TO 64MB\n", $sql);
-        $this->assertStringContainsString("\n SET search_path TO \"\$user\", public\n", $sql);
-        $this->assertStringContainsString("\n SET application_name TO 'my app'\n", $sql);
+        $sql = $e->createRoutineSql($this->pgFn(['config' => ['work_mem = 64MB', 'search_path TO "$user", public, "S x"', 'application_name=MyApp', "role=x'; DROP"]]))['sql'];
+        $this->assertStringContainsString("\n SET work_mem TO '64MB'\n", $sql);
+        $this->assertStringContainsString("\n SET search_path TO '\$user', 'public', 'S x'\n", $sql);
+        $this->assertStringContainsString("\n SET application_name TO 'MyApp'\n", $sql);
+        $this->assertStringContainsString("\n SET role TO 'x''; DROP'\n", $sql);
     }
 
     public function testPgProcedure(): void
@@ -1047,12 +1059,39 @@ AFTER INSERT, UPDATE', $p['params']);
 
     public function testIsSingleExpression(): void
     {
-        foreach (["1", "'a;b'", '"a--b"', '`a#b`', "f(1, (2))", "'it''s'", "'a\\'b;'", '[a;b]', "NEW.a > 1 AND x = 'y'"] as $ok) {
-            $this->assertTrue(self::isSingleExpression($ok), $ok);
+        $pg = PgSqlRoutineEditor::class;
+        $mssql = SqlSrvRoutineEditor::class;
+        $sqlite = SqliteRoutineEditor::class;
+        $ok = [
+            '*' => ['1', "'a;b'", '"a--b"', 'f(1, (2))', "'it''s;'", "NEW.a > 1 AND x = 'y'", "'C:\\'", "'x\\' || '; --'"],
+            $pg => ["E'a\\'b;'", "e'\\\\'", "E'a'\n '\\';'", '$$a;b--$$', '$t$ $$; $t$', 'a[1]', "NEW.j #>> '{a}' = 'x'", 'a$b$c'],
+            $mssql => ['[a;]]b]', "N'x\\'"],
+            $sqlite => ['`a#b;`', '[a;b]'],
+        ];
+        $bad = [
+            '*' => ['1); DROP TABLE x; --', 'a;b', 'a -- c', 'a /* c */', 'f(1', 'x)', "'unterminated", '"unterminated', ') (', ';',
+                "'x\\'; DROP TABLE t; --'"],
+            $pg => ["E'\\\\'; DROP TABLE t; --'", "E'\\'", "xE'\\'; DROP TABLE t; --'", '$$a', '$a$x$b$', 'a$b$;$b$', '[;]'],
+            $mssql => ['[unterminated', '[a]]', "N'x\\'; DROP TABLE t; --'"],
+            $sqlite => ['`unterminated', '[a]];]'],
+        ];
+        foreach ([$pg, $mssql, $sqlite] as $editor) {
+            foreach (array_merge($ok['*'], $ok[$editor]) as $sql) {
+                $this->assertTrue(self::isSingleExpression($sql, $editor), "$editor $sql");
+            }
+            foreach (array_merge($bad['*'], $bad[$editor]) as $sql) {
+                $this->assertFalse(self::isSingleExpression($sql, $editor), "$editor $sql");
+            }
         }
-        foreach (['1); DROP TABLE x; --', 'a;b', 'a -- c', 'a /* c */', 'a # c', 'f(1', 'x)', "'unterminated", '"unterminated', '[unterminated', ') (', ';'] as $bad) {
-            $this->assertFalse(self::isSingleExpression($bad), $bad);
-        }
+    }
+
+    public function testTypesKeepWhatIsQuoted(): void
+    {
+        $values = "'a  b','c\nd'" . str_repeat(",'another value'", 50);
+        $sql = $this->my()->createRoutineSql($this->proc(['parameters' => [['name' => 'a', 'type' => " ENUM($values)  CHARSET\n utf8mb4 "]]]));
+        $this->assertStringContainsString("ENUM($values) CHARSET utf8mb4)", $sql);
+        $sql = $this->pg()->createRoutineSql($this->pgFn(['returns' => "TABLE( id  int,\n\"a  b\"  \"My  Type\")"]))['sql'];
+        $this->assertStringContainsString('RETURNS TABLE(id int, "a  b" "My  Type")', $sql);
     }
 
     public function testNormalizeArgs(): void

@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Ldb\Controller;
 
+use Ldb\Db\AbstractPdoDriver;
 use Ldb\Db\DriverInterface;
 use Ldb\Http\ApiException;
+use Ldb\Sql\CancellableRun;
 use Ldb\Sql\ReadOnlyGuard;
 use Ldb\Sql\ScriptRunner;
 use Ldb\Sql\SqlFormatter;
@@ -59,6 +61,9 @@ final class SqlController extends AbstractController
                     if (!empty($result['is_result_set']) && $result['editable'] === null) {
                         $result['editable'] = $this->detectEditable($db, $statement, $result['columns'] ?? []);
                     }
+                    if ($result['editable'] !== null) {
+                        $result['editable'] = $this->withLocation($db, $result['editable']);
+                    }
                     return $result;
                 },
             ]);
@@ -75,7 +80,10 @@ final class SqlController extends AbstractController
         $sql = trim($this->request->string('sql'));
         $runId = $this->runId();
         $statements = (new SqlSplitter($db::id()))->split($sql);
-        $sql = $statements[0] ?? $sql;
+        if (count($statements) !== 1) {
+            throw ApiException::badRequest('Explain needs exactly one statement');
+        }
+        $sql = $statements[0];
         if ($this->isReadOnly()) {
             (new ReadOnlyGuard($db::id()))->assertReadOnly($sql);
             $db->setReadOnly(true);
@@ -83,11 +91,8 @@ final class SqlController extends AbstractController
         $run = $this->startRun($db, $runId);
         $start = microtime(true);
         try {
-            $result = $db->explain($sql);
+            $result = CancellableRun::run($db, static fn(): array => $db->explain($sql), fn(): bool => $this->runCancelled($run));
         } catch (\PDOException $e) {
-            if ((new ScriptRunner($db, fn(): bool => $this->runCancelled($run)))->isCancellation($e)) {
-                throw new ApiException('Query cancelled', 'cancelled', 409, $sql, $e);
-            }
             throw ApiException::dbError($e->getMessage(), $sql, $e);
         } finally {
             $this->endRun($run);
@@ -140,7 +145,7 @@ final class SqlController extends AbstractController
     public function format(): array
     {
         $sql = (string) $this->request->param('sql', '');
-        return ['sql' => (new SqlFormatter())->format($sql)];
+        return ['sql' => (new SqlFormatter($this->request->optString('driver') ?? 'mysql'))->format($sql)];
     }
 
     /** @return array{tables:object,relations:array,functions:array,keywords:array} */
@@ -276,6 +281,23 @@ final class SqlController extends AbstractController
         } catch (\PDOException $e) {
             return []; // the other suggestions work without them
         }
+    }
+
+    /**
+     * Adds where the table is: the grid has to write there, whatever database the user selects later.
+     * @param array{table:string,primary_key:string[]} $editable
+     * @return array{table:string,primary_key:string[],database:?string,schema:?string}|null null: not certain
+     */
+    private function withLocation(DriverInterface $db, array $editable): ?array
+    {
+        try {
+            if (!$db instanceof AbstractPdoDriver || !$db->readsCurrentTable($editable['table'])) {
+                return null;
+            }
+        } catch (\PDOException $e) {
+            return null;
+        }
+        return $editable + ['database' => $db->currentDatabase(), 'schema' => $db->currentSchema()];
     }
 
     /**

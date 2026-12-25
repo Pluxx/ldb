@@ -11,6 +11,7 @@ import { skeleton, errorState, callout, refreshButton } from '../ui/feedback.js'
 import { t, fmtNumber, fmtBytes } from '../i18n/index.js';
 import { api } from '../api.js';
 import { href } from '../router.js';
+import { isSystemDatabase } from '../session.js';
 import { card, settingsForm } from './_database-forms.js';
 import { renameCopyCard, dangerZone } from './_database-ops.js';
 
@@ -112,9 +113,10 @@ export default {
     if (ctx.readOnly) {
       sections.push(callout('info', h('span', { class: 'inline-flex items-center gap-1.5' }, icon('lock', 'size-3.5'), t('readonly.badgeTitle'))));
     } else {
-      if (caps.db_alter) sections.push(settingsForm(page));
-      if ((caps.db_rename || caps.db_copy) && !info.system) sections.push(renameCopyCard(page));
-      if (caps.create_database && !info.system) sections.push(dangerZone(page));
+      const isSystem = isSystemDatabase(conn, db);
+      if (caps.db_alter && !(isSystem && info.driver === 'sqlsrv')) sections.push(settingsForm(page));
+      if ((caps.db_rename || caps.db_copy) && !isSystem) sections.push(renameCopyCard(page));
+      if (caps.create_database && !isSystem) sections.push(dangerZone(page));
     }
 
     scroller.replaceChildren(h('div', { class: 'w-full max-w-5xl space-y-4 p-3 sm:p-4' },

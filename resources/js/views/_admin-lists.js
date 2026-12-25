@@ -3,9 +3,9 @@
  * copy), Status (KPIs + list), Charsets, Collations, Engines. All of them searchable.
  * @module views/_admin-lists
  */
-import { h, cls, debounce, setChildren, copyText } from '../ui/dom.js';
+import { h, cls, debounce, setChildren } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
-import { toast, toastError } from '../ui/toast.js';
+import { copyWithToast, toastError } from '../ui/toast.js';
 import { emptyState, statCard, refreshButton } from '../ui/feedback.js';
 import { t, plural, fmtNumber, fmtBytes, fmtUptime } from '../i18n/index.js';
 import { api } from '../api.js';
@@ -18,7 +18,7 @@ export const searchInput = (placeholder, onInput) => {
 
 const copyBtn = (text, label) => h('button', {
   type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': label, title: label,
-  onClick: () => copyText(text).then((ok) => (ok ? toast.success(t('common.copied')) : toast.error(t('grid.copyFailed')))),
+  onClick: () => copyWithToast(text),
 }, icon('copy'));
 
 function prefixOf(name) {

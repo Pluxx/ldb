@@ -8,7 +8,7 @@ namespace Ldb\Support;
 final class DependencyOrder
 {
     /**
-     * Stable depth-first order; cycles keep the input order, dependencies outside $names are ignored.
+     * Stable depth-first order; a cycle is cut where it closes, dependencies outside $names are ignored.
      * @param string[] $names
      * @param array<string,string[]> $dependencies name => names it needs first
      * @return string[]

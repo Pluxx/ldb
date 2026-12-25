@@ -5,14 +5,22 @@ declare(strict_types=1);
 namespace Ldb\Export;
 
 use Ldb\Db\ColumnKind;
+use Ldb\Db\MySqlDriver;
 use Ldb\Db\PgSqlDriver;
 use Ldb\Db\SqliteCatalog;
 use Ldb\Db\SqliteDriver;
+use Ldb\Db\SqlSrvDriver;
 use Ldb\Support\DependencyOrder;
 
 class SqlExporter extends AbstractExporter
 {
+    /** Keeps the value 0 in AUTO_INCREMENT columns, and old dates, when the dump is imported. */
+    private const MYSQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';
+
     private ?PgSqlDump $pgSql = null;
+    private ?SqlSrvDump $sqlSrv = null;
+    /** sql_mode before the export */
+    private ?string $userMode = null;
 
     public function mimeType(): string
     {
@@ -58,6 +66,30 @@ class SqlExporter extends AbstractExporter
 
     public function export(array $tables, $out): void
     {
+        $isQuery = trim((string) $this->opt('query', '')) !== '';
+        if ($this->db instanceof MySqlDriver && !$isQuery) {
+            // names and strings must be written the way the mode of the import reads them
+            $this->userMode = $this->db->sqlMode();
+            $this->db->withSqlMode(self::MYSQL_MODE, fn() => $this->exportAll($tables, $out));
+            return;
+        }
+        $this->exportAll($tables, $out);
+    }
+
+    /** The row filter is written for the mode of the server, which MySQL applies when it prepares the query. */
+    protected function open(string $sql): \PDOStatement
+    {
+        if (!$this->db instanceof MySqlDriver || $this->userMode === null) {
+            return parent::open($sql);
+        }
+        $statement = $this->db->withSqlMode($this->userMode, fn(): \PDOStatement => $this->db->pdo()->prepare($sql));
+        $statement->execute();
+        return $statement;
+    }
+
+    /** @param resource $out */
+    private function exportAll(array $tables, $out): void
+    {
         $id = $this->driverId;
         $structure = $this->flag('structure', true);
         $data = $this->flag('data', true);
@@ -73,7 +105,7 @@ class SqlExporter extends AbstractExporter
         }
         if ($id === 'mysql') {
             $this->write($out, "SET NAMES utf8mb4;\n");
-            $this->write($out, "SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';\n");
+            $this->write($out, self::setMySqlMode(self::MYSQL_MODE));
         }
         if ($fk) {
             $this->write($out, $this->fkOff());
@@ -103,7 +135,7 @@ class SqlExporter extends AbstractExporter
         $types = $this->tableTypes();
         $tables = [];
         $views = [];
-        foreach ($this->orderByForeignKeys($sources, $types, $structure) as $src) {
+        foreach ($this->orderByForeignKeys($sources, $types) as $src) {
             if (strpos($types[$src['name']] ?? '', 'view') !== false) {
                 $views[] = $src['name'];
             } else {
@@ -114,6 +146,9 @@ class SqlExporter extends AbstractExporter
         if ($this->db instanceof PgSqlDriver && array_column($sources, 'table') !== [null]) {
             $this->pgSql = new PgSqlDump($this->db, $names, array_diff(array_keys($types), $names) === []);
             $tables = $this->withoutForeignTables($out, $tables);
+        }
+        if ($this->db instanceof SqlSrvDriver && array_column($sources, 'table') !== [null]) {
+            $this->sqlSrv = new SqlSrvDump($this->db, $names, array_diff(array_keys($types), $names) === []);
         }
 
         $objects = $structure && $this->flag('objects', false);
@@ -164,8 +199,8 @@ class SqlExporter extends AbstractExporter
     }
 
     /**
-     * What has to exist (or be gone) before the first table. PostgreSQL and SQL Server refuse to drop
-     * a table that something else uses, so there everything is dropped first, dependents before the rest.
+     * What has to exist (or be gone) before the first table. A table that something else uses cannot be dropped
+     * (MySQL and SQLite: with foreign key checks), so there everything is dropped first, dependents before the rest.
      * @param resource $out
      * @param string[] $tables
      * @param array<int,array{0:string,1:string}> $order of ObjectOrder
@@ -174,6 +209,8 @@ class SqlExporter extends AbstractExporter
     {
         if ($this->pgSql !== null) {
             $this->write($out, $this->pgSql->schema());
+        } elseif ($this->sqlSrv !== null) {
+            $this->write($out, $this->sqlSrv->schema() . $this->sqlSrv->omissions());
         }
         if ($this->dropsFirst()) {
             foreach (array_reverse($order) as [$kind, $name]) {
@@ -190,7 +227,8 @@ class SqlExporter extends AbstractExporter
 
     private function dropsFirst(): bool
     {
-        return in_array($this->driverId, ['pgsql', 'sqlsrv'], true) && $this->flag('drop_table', false);
+        return $this->flag('drop_table', false)
+            && (in_array($this->driverId, ['pgsql', 'sqlsrv'], true) || !$this->flag('disable_fk_checks', true));
     }
 
     private function dropSql(string $name, bool $isView): string
@@ -221,16 +259,17 @@ class SqlExporter extends AbstractExporter
     }
 
     /**
-     * PostgreSQL and SQL Server cannot defer FK creation (no FOREIGN_KEY_CHECKS equivalent in the dump), so
-     * referenced tables must be created first. Stable topological order; cycles keep their original order.
+     * Referenced tables first, unless the dump switches foreign key checks off for tables and rows alike.
+     * PostgreSQL can do that only for rows (and only as a superuser), SQL Server not at all.
      *
      * @param array<int,array> $sources
      * @param array<string,string> $types
      * @return array<int,array>
      */
-    private function orderByForeignKeys(array $sources, array $types, bool $structure): array
+    private function orderByForeignKeys(array $sources, array $types): array
     {
-        if (!$structure || !in_array($this->driverId, ['pgsql', 'sqlsrv'], true) || count($sources) < 2) {
+        $isUnchecked = in_array($this->driverId, ['mysql', 'sqlite'], true) && $this->flag('disable_fk_checks', true);
+        if ($isUnchecked || count($sources) < 2) {
             return $sources;
         }
         $byName = [];
@@ -333,18 +372,50 @@ class SqlExporter extends AbstractExporter
         if ($this->flag('drop_table', false) && !$this->dropsFirst()) {
             $this->write($out, $this->dropSql($name, $isView));
         }
-        $ddl = $isView ? $this->db->createStatement($name, 'view') : $this->tableDdl($name);
-        if (!$isView && $this->flag('if_not_exists', false)) {
-            $ddl = preg_replace('/^(\s*CREATE\s+TABLE\s+)(?!IF\s+NOT\s+EXISTS)/i', '$1IF NOT EXISTS ', $ddl, 1) ?? $ddl;
+        if (!$isView) {
+            $this->write($out, $this->tableStructure($name));
+            return;
         }
-        if ($this->driverId === 'sqlsrv' && $isView) {
+        $ddl = $this->db->createStatement($name, 'view');
+        if ($this->db instanceof MySqlDriver) {
+            $ddl = MySqlDriver::retargetView($ddl, $this->quotedDatabase(), '');
+        }
+        if ($this->driverId === 'sqlsrv') {
             $this->write($out, "GO\n" . rtrim($ddl, "; \t\r\n") . "\nGO\n");
             return;
         }
-        $this->write($out, rtrim($ddl, "; \t\r\n") . ";\n");
-        if ($this->pgSql !== null) {
-            $this->write($out, $isView ? $this->pgSql->viewIndexes($name) : $this->pgSql->partitions($name, $this->flag('if_not_exists', false)));
+        $this->write($out, rtrim($ddl, "; \t\r\n") . ";\n" . ($this->pgSql !== null ? $this->pgSql->viewIndexes($name) : ''));
+    }
+
+    private function tableStructure(string $name): string
+    {
+        $sql = rtrim($this->tableDdl($name), "; \t\r\n") . ";\n";
+        if ($this->sqlSrv !== null) {
+            $sql .= $this->sqlSrv->tableDetails($name);
+        } elseif ($this->pgSql !== null) {
+            $sql .= $this->pgSql->partitions($name);
         }
+        return $this->flag('if_not_exists', false) ? $this->unlessExists($name, $sql) : $sql;
+    }
+
+    /** An existing table is left alone, together with its indexes, comments and partitions. */
+    private function unlessExists(string $table, string $sql): string
+    {
+        if ($this->sqlSrv !== null) {
+            return $this->sqlSrv->unlessExists($table, $sql);
+        }
+        if ($this->pgSql !== null) {
+            return $this->pgSql->unlessExists($table, $sql);
+        }
+        $sql = preg_replace('/^(\s*CREATE\s+TABLE\s+)(?!IF\s+NOT\s+EXISTS)/i', '$1IF NOT EXISTS ', $sql, 1) ?? $sql;
+        return $this->driverId === 'sqlite'
+            ? preg_replace('/^(CREATE\s+(?:UNIQUE\s+)?INDEX\s+)(?!IF\s+NOT\s+EXISTS)/mi', '$1IF NOT EXISTS ', $sql) ?? $sql
+            : $sql;
+    }
+
+    private function quotedDatabase(): string
+    {
+        return $this->db->quoteIdentifier((string) $this->db->currentDatabase());
     }
 
     /** CREATE TABLE and indexes, without the triggers that createStatement() adds for the UI. */
@@ -379,6 +450,7 @@ class SqlExporter extends AbstractExporter
                 return;
             }
             $src['sql'] = $this->selectSql($src, $columns);
+            $src['columns'] = array_column($columns, 'name');
         }
         $override = $this->driverId === 'pgsql' && array_filter($columns, [ColumnKind::class, 'isAlwaysIdentity']) !== []
             ? ' OVERRIDING SYSTEM VALUE'
@@ -504,6 +576,10 @@ class SqlExporter extends AbstractExporter
             $hex = $this->binaryLiteral($v);
             return $this->driverId === 'sqlite' ? 'CAST(' . $hex . ' AS TEXT)' : $hex;
         }
+        if ($this->driverId === 'mysql') {
+            // quote() would follow the sql_mode of this session, not the one of the import
+            return "'" . strtr($v, ['\\' => '\\\\', "'" => "\\'", '"' => '\\"', "\n" => '\\n', "\r" => '\\r', "\x1A" => '\\Z']) . "'";
+        }
         $q = $this->db->pdo()->quote($v);
         if ($q === false) {
             $q = "'" . str_replace("'", "''", $v) . "'";
@@ -533,7 +609,9 @@ class SqlExporter extends AbstractExporter
     private function floatLiteral(float $f): string
     {
         if (is_finite($f)) {
-            return $this->floatStr($f);
+            $number = $this->floatStr($f);
+            // a column without a type would store "2" as an integer
+            return $this->driverId === 'sqlite' && preg_match('/^-?\d+$/', $number) ? $number . '.0' : $number;
         }
         if ($this->driverId === 'pgsql') {
             return "'" . $this->floatStr($f) . "'";
@@ -579,7 +657,7 @@ class SqlExporter extends AbstractExporter
     {
         // PostgreSQL needs the arguments to drop an overload, and CREATE OR REPLACE does not need the drop
         $drop = $this->flag('drop_table', false) && $this->driverId !== 'pgsql';
-        $dropSql = $drop ? 'DROP ' . $type . ' IF EXISTS ' . $this->db->quoteIdentifier($name) : '';
+        $dropSql = $drop ? 'DROP ' . $type . ' IF EXISTS ' . $this->dumpTable($name) : '';
         $this->writeObject($out, strtolower($type), $dropSql, $name, strtolower($type));
     }
 
@@ -600,6 +678,7 @@ class SqlExporter extends AbstractExporter
                         $n = (string) $t['name'];
                         $this->writeObject($out, 'trigger', $drop && $this->driverId === 'mysql' ? 'DROP TRIGGER IF EXISTS ' . $this->db->quoteIdentifier($n) : '', $n, 'trigger');
                     }
+                    $this->write($out, $this->sqlSrv !== null ? $this->sqlSrv->disabledTriggers() : '');
                 } elseif ($triggers !== []) {
                     $this->write($out, "\n-- Not included: triggers (option \"Include routines, triggers and events\")\n");
                 }
@@ -627,17 +706,24 @@ class SqlExporter extends AbstractExporter
     {
         try {
             $sql = rtrim($this->db->createStatement($name, $type), "; \t\r\n");
+            $modeSql = '';
+            if ($this->db instanceof MySqlDriver) {
+                $modeSql = self::setMySqlMode($this->db->objectSqlMode($name, $type));
+                // MariaDB keeps a trigger as it was typed: "app.tr … ON app.t" would be created in the source again
+                $sql = MySqlDriver::retargetHead($sql, $type, $this->quotedDatabase(), '');
+            }
         } catch (\Throwable $e) {
             $this->write($out, '-- Could not export ' . $label . ' ' . $this->oneLine($name) . ': ' . $this->oneLine($e->getMessage()) . "\n");
             return;
         }
         $this->write($out, "\n-- " . ucfirst($label) . ' ' . $this->oneLine($name) . "\n");
         if ($this->driverId === 'mysql') {
-            $this->write($out, "DELIMITER \$\$\n");
+            // an object keeps the mode it is created under
+            $this->write($out, $modeSql . "DELIMITER \$\$\n");
             if ($dropSql !== '') {
                 $this->write($out, $dropSql . "\$\$\n");
             }
-            $this->write($out, $sql . "\$\$\nDELIMITER ;\n");
+            $this->write($out, $sql . "\$\$\nDELIMITER ;\n" . ($modeSql === '' ? '' : self::setMySqlMode(self::MYSQL_MODE)));
         } elseif ($this->driverId === 'sqlsrv') {
             // CREATE VIEW/PROCEDURE/FUNCTION/TRIGGER must be alone in a batch; bodies contain ";"
             $this->write($out, "GO\n" . ($dropSql !== '' ? $dropSql . "\nGO\n" : '') . $sql . "\nGO\n");
@@ -647,5 +733,17 @@ class SqlExporter extends AbstractExporter
             }
             $this->write($out, $sql . ";\n");
         }
+    }
+
+    /** MariaDB sets NO_AUTO_CREATE_USER by default, MySQL 8 refuses it: only MariaDB reads the inner comment. */
+    public static function setMySqlMode(string $mode): string
+    {
+        if (!preg_match('/^[A-Z0-9_,]*$/i', $mode)) {
+            throw new \UnexpectedValueException('Invalid sql_mode');
+        }
+        $modes = explode(',', $mode);
+        $portable = array_diff($modes, ['NO_AUTO_CREATE_USER']);
+        $value = "'" . implode(',', $portable) . "'";
+        return 'SET SQL_MODE = ' . ($portable === $modes ? $value : 'CONCAT(' . $value . " /*M!100000 , ',NO_AUTO_CREATE_USER' */)") . ";\n";
     }
 }

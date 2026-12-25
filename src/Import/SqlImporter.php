@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ldb\Import;
 
 use Ldb\Db\DriverInterface;
+use Ldb\Http\ApiException;
 use Ldb\Sql\SqlSplitter;
 
 class SqlImporter
@@ -21,6 +22,8 @@ class SqlImporter
     }
 
     /**
+     * Counted as statements: the ones that ran without an error. Position: how many statements of the
+     * file were reached, the failed one included; errors[].number counts the same way.
      * @return array{statements:int,skipped:int,position:int,aborted:bool,errors:array,time_ms:float}
      */
     public function importFile(string $path): array
@@ -33,37 +36,41 @@ class SqlImporter
         $id = $this->db::id();
 
         $handle = $this->open($path);
-        // Import semantics: leading comments stay with their statement, flat block comments; "GO" separators only for SQL Server.
+        // Import semantics: leading comments stay with their statement; "GO" separators only for SQL Server.
         $splitter = new SqlSplitter($id, [
             'keepLeadingComments' => true,
             'stripBom' => true,
             'go' => $id === 'sqlsrv',
             'wholeBatches' => false, // keep splitting at ";" inside GO batches (bounded memory, per-statement errors)
-            'nestedComments' => false,
         ]);
 
         $pdo = $this->db->pdo();
+        $position = 0;
         $executed = 0;
         $skipped = 0;
         $errors = [];
         $aborted = false;
         try {
             foreach ($splitter->splitReader($handle['read']) as $sql) {
+                $position++;
                 if ($skipped < $skip) {
                     $skipped++;
                     continue;
                 }
-                $executed++;
                 try {
                     $this->run($pdo, $sql);
+                    $executed++;
                 } catch (\Throwable $e) {
-                    $errors[] = ['statement' => $this->preview($sql), 'message' => $e->getMessage()];
+                    $errors[] = ['number' => $position, 'statement' => $this->preview($sql), 'message' => $e->getMessage()];
                     if ($stopOnError || count($errors) >= $maxErrors) {
                         $aborted = true;
                         break;
                     }
                 }
             }
+        } catch (ApiException $e) { // from the splitter
+            $errors[] = ['statement' => 'GO', 'message' => $e->getMessage()];
+            $aborted = true;
         } finally {
             call_user_func($handle['close']);
         }
@@ -71,7 +78,7 @@ class SqlImporter
         return [
             'statements' => $executed,
             'skipped' => $skipped,
-            'position' => $skipped + $executed,
+            'position' => $position,
             'aborted' => $aborted,
             'errors' => $errors,
             'time_ms' => round((microtime(true) - $start) * 1000, 2),

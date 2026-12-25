@@ -191,7 +191,7 @@ abstract class MySqlDriverTestCase extends TestCase
         $this->assertSame(['table' => 'authors', 'column' => 'id'], $fk);
 
         $cases = [
-            ['price', '>=', 15, 5], ['price', 'BETWEEN', [2, 4], 3], ['price', 'IN', [1, 2], 2],
+            ['price', '>=', 15, 5], ['price', 'BETWEEN', [2, 4], 3], ['price', 'IN', [1, 2], 2], ['title', 'IN', 'x AND Book 1', 0],
             ['price', 'NOT IN', '1,2', 18], ['title', 'contains', '%_off', 1], ['title', 'starts', 'Book 1', 11],
             ['title', 'ends', '9', 2], ['title', 'LIKE', 'Book 1_', 10], ['title', 'IS NOT NULL', null, 20],
             ['price', '!=', 3, 19],
@@ -267,13 +267,14 @@ abstract class MySqlDriverTestCase extends TestCase
         $d = self::$d;
         $isMariaDb = $d->isMariaDb();
         $check = $isMariaDb ? "CHECK (n > 1 or 'n' = 'it\\'s `n`')" : '';
+        $expression = $d->capabilities()['default_expressions'] ? "(CONCAT('a', '\\''))" : "'a\\''";
         $invisible = $d->capabilities()['invisible_columns'] ? 'INVISIBLE' : '';
         $d->pdo()->exec("CREATE TABLE keep_columns (id INT(5) UNSIGNED ZEROFILL AUTO_INCREMENT PRIMARY KEY,
             z DECIMAL(5,2) UNSIGNED ZEROFILL DEFAULT 1.5, i INT DEFAULT 3 $invisible, n INT NULL $check,
             c VARCHAR(100) " . ($isMariaDb ? 'COMPRESSED' : '') . " CHARACTER SET latin1 DEFAULT 'it''s \\\\',
             g VARCHAR(30) GENERATED ALWAYS AS (CONCAT('it\\'s \\\\ \\n', c)) STORED COMMENT 'q',
             b VARBINARY(4) DEFAULT 0x61006200, bi BINARY(2) DEFAULT 'x', ff VARBINARY(4) DEFAULT 0xFF00FE,
-            d VARCHAR(20) DEFAULT (CONCAT('a', '\\'')), bt BIT(3) DEFAULT b'101', j JSON,
+            d VARCHAR(20) DEFAULT $expression, bt BIT(3) DEFAULT b'101', j JSON,
             p POINT NOT NULL " . ($isMariaDb ? '' : 'SRID 4326') . ', SPATIAL INDEX ix_p (p))');
         $before = $d->createStatement('keep_columns');
         $formFields = array_flip(['name', 'type', 'length', 'unsigned', 'nullable', 'default_kind', 'default', 'auto_increment', 'comment', 'collation', 'generated', 'extra']);
@@ -295,6 +296,30 @@ abstract class MySqlDriverTestCase extends TestCase
             $this->assertStringContainsString("CHECK (`renamed` > 1 or 'n' = 'it\\'s `n`')", $d->createStatement('keep_columns'));
         }
         $d->dropTable('keep_columns');
+    }
+
+    public function testExpressionDefaultAndClearedTableComment(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec("CREATE TABLE expr (id INT) COMMENT='old'");
+        if (!$d->capabilities()['default_expressions']) {
+            try {
+                $d->buildAlterTable('expr', ['add' => [['name' => 'a', 'type' => 'int', 'default_kind' => 'expression', 'default' => '1 + 2']]]);
+                $this->fail('the server knows no such default');
+            } catch (ApiException $e) {
+                $this->assertStringContainsString('needs MySQL 8.0.13', $e->getMessage());
+                $d->dropTable('expr');
+                return;
+            }
+        }
+        $add = static fn(string $name, string $type, string $default): array => ['name' => $name, 'type' => $type, 'nullable' => true, 'default_kind' => 'expression', 'default' => $default];
+        foreach ($d->buildAlterTable('expr', ['add' => [$add('a', 'int', '(1 + 2) * 3'), ['length' => '9'] + $add('b', 'varchar', "concat('x', 'y')"), $add('c', 'datetime', 'CURRENT_TIMESTAMP')], 'options' => ['comment' => null]]) as $sql) {
+            $d->pdo()->exec($sql);
+        }
+        $d->pdo()->exec('INSERT INTO expr (id) VALUES (1)');
+        $this->assertSame(9, (int) $d->fetchValue('SELECT a FROM expr WHERE b = "xy" AND c IS NOT NULL'));
+        $this->assertSame('', (string) $d->tableInfo('expr')['options']['comment']);
+        $d->dropTable('expr');
     }
 
     public function testObjects(): void
@@ -343,6 +368,26 @@ abstract class MySqlDriverTestCase extends TestCase
         $this->assertSame(['$binary' => base64_encode("\xff"), 'length' => 1], self::$d->normalizeValue("\xff"));
         $this->assertSame((string) PHP_INT_MAX, self::$d->normalizeValue(PHP_INT_MAX));
         $this->assertSame(7, self::$d->normalizeValue(7));
+        $this->assertSame(5, self::$d->normalizeValue("\x05", 'bit'));
+        $this->assertSame('9007199254740993', self::$d->normalizeValue("\x00\x20\x00\x00\x00\x00\x00\x01", 'bit'), 'JavaScript would round it');
+    }
+
+    public function testAmbiguousRowKeyChangesNothing(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec('CREATE TABLE twins (name VARCHAR(5), n INT) ENGINE=MyISAM'); // cannot roll back
+        $d->pdo()->exec("INSERT INTO twins VALUES ('x', 1), ('x', 1), ('y', 1)");
+        foreach ([fn() => $d->updateRow('twins', ['name' => 'x'], ['n' => 2]), fn() => $d->deleteRows('twins', [['name' => 'y'], ['name' => 'x']])] as $change) {
+            try {
+                $change();
+                $this->fail('two rows match');
+            } catch (ApiException $e) {
+                $this->assertStringContainsString('more than one row', $e->getMessage());
+            }
+        }
+        $this->assertSame(3, (int) $d->fetchValue('SELECT SUM(n) FROM twins'));
+        $this->assertSame(1, $d->deleteRows('twins', [['name' => 'y']]));
+        $d->dropTable('twins');
     }
 
     public function testCallReturningSeveralResultSets(): void
@@ -378,5 +423,60 @@ abstract class MySqlDriverTestCase extends TestCase
         $this->assertSame(1, (int) $d->query('SELECT 1', 10)['rows'][0][0]);
         $d->query('DROP PROCEDURE p_two', 1);
         $d->query('DROP PROCEDURE p_none', 1);
+    }
+
+    public function testTextExpressionsAreText(): void
+    {
+        self::$d->query('CREATE TEMPORARY TABLE notes AS SELECT CAST(REPEAT(\'ä\', 3) AS CHAR(70000)) AS note, x\'00FF\' AS raw', 0);
+        $row = self::$d->query("SELECT UPPER(note), CONCAT(note, '!'), REPEAT(raw, 20000) FROM notes", 1)['rows'][0];
+        $this->assertSame(['ÄÄÄ', 'äää!'], array_slice($row, 0, 2));
+        $this->assertSame(40000, $row[2]['length']);
+    }
+
+    public function testOnlyRowsUnderTheirOwnNamesAreEditable(): void
+    {
+        $table = self::$d->quoteIdentifier(self::$db) . '.books';
+        $this->assertSame('books', self::$d->query("SELECT id, title FROM $table", 1)['editable']['table']);
+        $this->assertNull(self::$d->query('SELECT id, author_id AS title FROM books', 1)['editable']);
+    }
+
+    public function testExplainNeverChangesData(): void
+    {
+        $d = self::$d;
+        $d->query('CREATE TABLE explained (id INT) ENGINE=InnoDB', 0);
+        $d->query('INSERT INTO explained VALUES (1)', 0);
+        $d->query('CREATE FUNCTION explained_add() RETURNS INT DETERMINISTIC MODIFIES SQL DATA BEGIN INSERT INTO explained VALUES (2); RETURN 1; END', 0);
+        foreach ([
+            'ANALYZE SELECT 1', '/*!ANALYZE*/ DELETE FROM explained', 'ANALYZE FORMAT=JSON DELETE FROM explained', 'FORMAT=JSON ANALYZE DELETE FROM explained',
+            'ANALYZE DELETE a FROM explained a JOIN explained b ON a.id = b.id', 'SELECT 1; DELETE FROM explained',
+        ] as $sql) {
+            try {
+                $d->explain($sql);
+                $this->fail($sql);
+            } catch (\PDOException $e) {
+                $this->assertStringContainsString('1064', $e->getMessage());
+            }
+        }
+        foreach (['SELECT * FROM (SELECT explained_add() AS x) t', 'DELETE a FROM explained a JOIN (SELECT explained_add() AS x) b ON a.id = b.x'] as $sql) {
+            try {
+                $d->explain($sql);
+            } catch (\PDOException $e) { // MariaDB calls the function for the plan
+            }
+        }
+        $this->assertNotEmpty($d->explain('DELETE FROM explained')['rows']);
+        $this->assertEquals([[1]], $d->query('SELECT id FROM explained', 5)['rows']);
+    }
+
+    public function testTableBehindABareName(): void
+    {
+        $d = new MySqlDriver();
+        $d->connect(self::$params);
+        $d->select(self::$db);
+        $this->assertTrue($d->readsCurrentTable('books'));
+        $d->pdo()->exec('CREATE /* x */ TEMPORARY TABLE books (id INT PRIMARY KEY)');
+        $this->assertFalse($d->readsCurrentTable('books'));
+        $d->pdo()->exec('DROP TEMPORARY TABLE books');
+        $d->pdo()->exec('/*!40000 USE */ information_schema');
+        $this->assertFalse($d->readsCurrentTable('books'));
     }
 }

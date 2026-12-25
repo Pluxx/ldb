@@ -75,11 +75,13 @@ final class MySqlPrivileges extends PrivilegeManager
 
     public function read(string $user, ?string $host, ?string $db = null): array
     {
-        $host = $host === null || $host === '' ? '%' : $host;
         $p = $this->mp();
         $maria = $this->my()->isMariaDb();
+        // without a host it is the MariaDB role, even when a user of the same name exists
+        $roleFirst = $maria && ($host === null || $host === '') && $p->supportsRoles();
+        $host = $host === null || $host === '' ? '%' : $host;
         [$cu, $ch] = $this->currentAccount();
-        $account = $this->readAccount($user, $host);
+        $account = $this->readAccount($user, $host, $roleFirst);
         $isRole = $account['is_role'];
 
         $state = [
@@ -87,7 +89,7 @@ final class MySqlPrivileges extends PrivilegeManager
             'flavor' => $maria ? 'mariadb' : 'mysql',
             'version' => $this->my()->serverVersion(),
             'account' => $account,
-            'self' => $cu === $user && $ch === $host,
+            'self' => $cu === $user && strcasecmp($ch, $host) === 0 && !($maria && $isRole),
             'current_user' => ['user' => $cu, 'host' => $ch],
             'global' => [],
             'databases' => [],
@@ -96,22 +98,30 @@ final class MySqlPrivileges extends PrivilegeManager
             'routines' => [],
             'roles' => ['granted' => [], 'available' => [], 'default' => []],
             'grants' => [],
-            'catalog' => $p->catalog(),
+            'catalog' => [],
             'descriptions' => $this->descriptions,
-            'features' => $this->features(),
+            'features' => $this->features($maria && $isRole),
         ];
         if (!$account['exists']) {
+            $state['catalog'] = $p->catalog();
             return $state;
         }
 
         $acctSql = $isRole && $maria ? $p->ident($user, 'role name', 128) : $p->account($user, $host);
-        $collector = new MySqlGrantCollector($p);
+        $collector = new MySqlGrantCollector($p, $isRole && $maria ? $user : null);
         foreach ($this->db->pdo()->query('SHOW GRANTS FOR ' . $acctSql)->fetchAll(PDO::FETCH_NUM) as $r) {
             $state['grants'][] = (string) $r[0];
             $collector->add((string) $r[0]);
         }
         $state = array_merge($state, $collector->levels());
+        $state['grant_option'] = $collector->grantOption();
+        $state['restrictions'] = $collector->restrictions();
+        $state['proxies'] = $collector->proxies();
         $state['roles']['granted'] = $collector->roles();
+        $p->learn('global', [['privileges' => $state['global']]]);
+        $p->learn('database', $state['databases']);
+        $p->learn('table', $state['tables']);
+        $state['catalog'] = $p->catalog();
 
         if ($p->supportsRoles()) {
             $state['roles']['available'] = $this->availableRoles($user, $maria ? null : $host);
@@ -125,14 +135,16 @@ final class MySqlPrivileges extends PrivilegeManager
     }
 
     /** PrivilegeState.account: existence, role flag and the account options of mysql.user. */
-    private function readAccount(string $user, string $host): array
+    private function readAccount(string $user, string $host, bool $roleFirst): array
     {
         $maria = $this->my()->isMariaDb();
-        $u = $this->rows('SELECT * FROM mysql.user WHERE User = ? AND Host = ?', [$user, $host])[0] ?? null;
+        // MariaDB roles live in mysql.user with Host = '' (is_role = Y)
+        $findRole = fn(): bool => $maria && (bool) $this->rows("SELECT User FROM mysql.user WHERE User = ? AND is_role = 'Y'", [$user]);
+        $isRole = $roleFirst && $findRole();
+        $u = $isRole ? null : ($this->rows('SELECT * FROM mysql.user WHERE User = ? AND Host = ?', [$user, $host])[0] ?? null);
         $account = ['user' => $user, 'host' => $host, 'exists' => $u !== null];
         if ($u === null) {
-            // MariaDB roles live in mysql.user with Host = '' (is_role = Y)
-            $isRole = $maria && $this->rows("SELECT * FROM mysql.user WHERE User = ? AND is_role = 'Y'", [$user]);
+            $isRole = $isRole || $findRole();
             if ($isRole) {
                 $account['exists'] = true;
                 $account['host'] = null;
@@ -184,6 +196,27 @@ final class MySqlPrivileges extends PrivilegeManager
         ];
     }
 
+    protected function cloneable(array $from, array $to): array
+    {
+        [$from, $rest] = parent::cloneable($from, $to);
+        // a partial revoke limits a global privilege: without it the target would get more
+        foreach ($from['restrictions'] as $r) {
+            $from['global'] = array_values(array_diff($from['global'], $r['privileges']));
+            $rest[] = $r['grant'];
+        }
+        ['static' => $static, 'dynamic' => $dynamic] = $from['grant_option'];
+        $held = array_filter($from['global'], [$this->mp(), 'isDynamic']);
+        if (in_array('GRANT OPTION', $from['global'], true) && !($static && !array_diff($held, $dynamic))) {
+            // WITH GRANT OPTION covers only some of the privileges, but would be copied for all
+            $from['global'] = array_values(array_diff($from['global'], ['GRANT OPTION']));
+            $rest[] = 'GRANT ' . ($static ? '…' : implode(', ', $dynamic)) . ' ON *.* … WITH GRANT OPTION';
+        }
+        foreach ($from['routines'] as $r) {
+            $rest[] = 'GRANT ' . implode(', ', $r['privileges']) . ' ON ' . $r['kind'] . ' ' . $r['db'] . '.' . $r['name'];
+        }
+        return [$from, array_merge($rest, $from['proxies'])];
+    }
+
     private static function inList(array $list, array $ref): bool
     {
         foreach ($list as $r) {
@@ -194,7 +227,7 @@ final class MySqlPrivileges extends PrivilegeManager
         return false;
     }
 
-    private function features(): array
+    private function features(bool $mariaDbRole): array
     {
         $p = $this->mp();
         $maria = $this->my()->isMariaDb();
@@ -208,7 +241,7 @@ final class MySqlPrivileges extends PrivilegeManager
             'role_host' => !$maria,
             'limits' => $limits, 'lock' => $p->supportsAccountLock(), 'password_expire' => $p->supportsPasswordExpire(), 'require_ssl' => true,
             'attributes' => [], 'deny' => false, 'server_roles' => false, 'db_roles' => false,
-            'create_role' => $p->supportsRoles(), 'rename' => true, 'clone' => true, 'host' => true,
+            'create_role' => $p->supportsRoles(), 'rename' => !$mariaDbRole, 'clone' => true, 'host' => true,
         ];
     }
 

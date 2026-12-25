@@ -10,7 +10,7 @@
 
 // declared types plus the driver result-set types (pdo_mysql native_type: long, longlong, tiny,
 // short, newdecimal …; pgsql oid_name: int4, float8, numeric …)
-const NUMERIC_TYPE = /^(tiny|small|medium|big)?int|^integer|^dec|^numeric|^newdecimal|^float|^double|^real|^money|^smallmoney|^serial|^bigserial|^number|^year|^(?:tiny|short|long|longlong)$/i;
+export const NUMERIC_TYPE = /^(tiny|small|medium|big)?int(?!erval)|^integer|^dec|^numeric|^newdecimal|^float|^double|^real|^money|^smallmoney|^serial|^bigserial|^number|^year|^(?:tiny|short|long|longlong)$/i;
 const DATE_TYPE = /date|time|^year$/i;
 const DECIMAL = /^([-+]?)(\d+)(?:\.(\d+))?$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
@@ -26,7 +26,7 @@ const MAX_SCALE = 30;
 export function columnKind(type, values = []) {
   const ty = String(type || '').trim();
   if (ty) {
-    if (/^bit\b|^bool|^interval/i.test(ty)) return 'text';
+    if (/^bit\b|^bool/i.test(ty)) return 'text';
     if (NUMERIC_TYPE.test(ty)) return 'number';
     if (DATE_TYPE.test(ty)) return 'date';
     return 'text';

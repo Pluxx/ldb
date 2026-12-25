@@ -227,6 +227,48 @@ final class SqlSrvDriverTest extends TestCase
         $d->dropTable('kinds');
     }
 
+    public function testNextIdentityValueInTheTableList(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec('CREATE TABLE counted (id int IDENTITY(1, 5) PRIMARY KEY, x int)');
+        $next = static fn(): int => array_column($d->listTables(), 'auto_increment', 'name')['counted'];
+        $this->assertSame(1, $next(), 'no row yet: the first value is the seed itself');
+        $d->insertRow('counted', ['x' => 1]);
+        $this->assertSame(6, $next());
+        $this->assertSame('6', $d->insertRow('counted', ['x' => 1])['insert_id']);
+        $d->dropTable('counted');
+    }
+
+    /** Also with pdo_dblib, which hides the message of a write that shares its batch. */
+    public function testFailedInsertSaysWhy(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec('CREATE TABLE strict_rows (id int IDENTITY PRIMARY KEY, x int NOT NULL)');
+        $this->assertSame(['affected' => 1, 'insert_id' => '7'], $d->insertRow('strict_rows', ['id' => '7', 'x' => 1]));
+        foreach (['PRIMARY KEY' => ['id' => '7', 'x' => 1], 'NULL' => ['x' => null]] as $reason => $values) {
+            try {
+                $d->insertRow('strict_rows', $values);
+                $this->fail('accepted: ' . $reason);
+            } catch (\PDOException $e) {
+                $this->assertStringContainsString($reason, $e->getMessage());
+            }
+        }
+        $this->assertSame('9', $d->insertRow('strict_rows', ['x' => 1])['insert_id'], 'IDENTITY_INSERT is off again');
+        $d->dropTable('strict_rows');
+    }
+
+    public function testDefaultsWithParenthesesInText(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec("CREATE TABLE brackets (a varchar(9) DEFAULT ')', b varchar(9) DEFAULT '(', [c)] int, d AS ([c)] + 1), e int DEFAULT ((1) + (2)))");
+        $columns = array_column($d->tableInfo('brackets')['columns'], null, 'name');
+        $this->assertSame(['value', ')'], [$columns['a']['default_kind'], $columns['a']['default']]);
+        $this->assertSame(['value', '('], [$columns['b']['default_kind'], $columns['b']['default']]);
+        $this->assertSame('[c)]+(1)', $columns['d']['generated']);
+        $this->assertSame('(1)+(2)', $columns['e']['default']);
+        $d->dropTable('brackets');
+    }
+
     public function testQueryAndExplain(): void
     {
         $d = self::$d;
@@ -380,6 +422,38 @@ final class SqlSrvDriverTest extends TestCase
         $d->dropTable($table . '2');
     }
 
+    public function testChangesAreAllOrNothing(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec("CREATE TABLE whole (a int NOT NULL CONSTRAINT df_whole_a DEFAULT 5, b int NOT NULL, c AS (b * 2) PERSISTED NOT NULL, CONSTRAINT ck_whole CHECK (a > 0))");
+        $this->assertStringContainsString('PERSISTED NOT NULL', $d->createStatement('whole'));
+        $apply = static function (array $spec) use ($d): void {
+            foreach ($d->buildAlterTable('whole', $spec) as $sql) {
+                $d->exec($sql);
+            }
+        };
+        foreach ([
+            ['drop' => ['a']],
+            ['modify' => [['column' => 'a', 'definition' => ['name' => 'b', 'type' => 'int', 'nullable' => false, 'default_kind' => 'value', 'default' => '6']]]],
+        ] as $spec) {
+            try {
+                $apply($spec);
+                $this->fail('The check constraint or the taken name must stop this');
+            } catch (\PDOException $e) {
+                if ($d->pdo()->inTransaction() || (int) $d->fetchValue('SELECT @@TRANCOUNT') > 0) {
+                    $d->exec('ROLLBACK');
+                }
+            }
+            $d->forgetTableInfo();
+            $this->assertSame('5', (string) array_column($d->tableInfo('whole')['columns'], 'default', 'name')['a']);
+        }
+        $d->pdo()->exec('CREATE TABLE whole_p (id int PRIMARY KEY)');
+        $apply(['add_fk' => [['name' => 'fk_whole', 'columns' => ['b'], 'ref_table' => 'whole_p', 'ref_columns' => ['id'], 'on_delete' => 'RESTRICT', 'on_update' => 'RESTRICT']]]);
+        $this->assertSame('NO ACTION', $d->tableInfo('whole')['foreign_keys'][0]['on_delete']);
+        $d->dropTable('whole');
+        $d->dropTable('whole_p');
+    }
+
     /** Statements are sent one by one, except those that share a variable. */
     public function testScriptWithTransactionAndVariables(): void
     {
@@ -399,8 +473,7 @@ final class SqlSrvDriverTest extends TestCase
         $results = $run('BEGIN TRAN; INSERT INTO #tx VALUES (3); SELECT * FROM missing_table; COMMIT');
         $this->assertCount(3, $results, 'stops at the error');
         $this->assertStringContainsString('missing_table', $results[2]['error']);
-        $d->pdo()->exec('ROLLBACK');
-        $this->assertSame(2, (int) $d->fetchValue('SELECT COUNT(*) FROM #tx'));
+        $this->assertSame(2, (int) $d->fetchValue('SELECT COUNT(*) FROM #tx'), 'the error rolled the transaction back');
     }
 
     public function testInvalidTypeIsRejected(): void
@@ -466,6 +539,29 @@ final class SqlSrvDriverTest extends TestCase
             $d->dropUser($login, null);
         }
         $this->assertNotContains($login, array_column($d->users(), 'user'));
+    }
+
+    /** A statement without its target would mean the whole database, a column REVOKE is no GRANT. */
+    public function testGrantsKeepTheirTarget(): void
+    {
+        $d = self::$d;
+        $login = 'ldb_it_' . bin2hex(random_bytes(3));
+        $d->saveUser($login, null, 'Secr3t!Passw0rd', [
+            'CREATE ROLE it_role', 'CREATE TYPE it_type FROM int', "CREATE SYMMETRIC KEY it_key WITH ALGORITHM = AES_256 ENCRYPTION BY PASSWORD = 'Secr3t!Passw0rd'",
+            "GRANT CONTROL ON ROLE::it_role TO $login", "GRANT REFERENCES ON TYPE::dbo.it_type TO $login", "GRANT CONTROL ON SYMMETRIC KEY::it_key TO $login",
+            "GRANT SELECT ON authors TO $login", "REVOKE SELECT ON authors (bio) FROM $login",
+        ], true);
+        try {
+            $grants = $d->userGrants($login, null);
+            $this->assertContains("GRANT CONTROL ON ROLE::[it_role] TO [$login];", $grants);
+            $this->assertContains("GRANT REFERENCES ON TYPE::[dbo].[it_type] TO [$login];", $grants);
+            $this->assertContains("REVOKE SELECT ([bio]) ON [dbo].[authors] FROM [$login];", $grants);
+            $this->assertNotContains("GRANT CONTROL TO [$login];", $grants);
+            $this->assertCount(1, preg_grep('/^-- GRANT CONTROL on symmetric_keys #\d+;$/', $grants));
+        } finally {
+            $d->dropUser($login, null);
+            $d->pdo()->exec('DROP SYMMETRIC KEY it_key; DROP TYPE it_type; DROP ROLE it_role');
+        }
     }
 
     public function testSqlExportOrdersByForeignKeysAndUsesNationalLiterals(): void
@@ -556,5 +652,48 @@ final class SqlSrvDriverTest extends TestCase
             $pdo->exec('DROP TABLE dbo.ins_parent');
             $pdo->exec('DROP TABLE dbo.ins_nopk');
         }
+    }
+
+    public function testExplainNeverChangesData(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec('CREATE TABLE explained (id int); INSERT INTO explained VALUES (1)');
+        foreach (["SELECT 1\nDELETE FROM explained", "EXEC('SET SHOWPLAN_TEXT OFF'); DELETE FROM explained", "SET SHOWPLAN_TEXT OFF\nDELETE FROM explained"] as $sql) {
+            try {
+                $d->explain($sql);
+            } catch (\PDOException $e) {
+                $this->assertStringContainsString('SHOWPLAN', $e->getMessage());
+            }
+        }
+        $this->assertSame(1, (int) $d->fetchValue('SELECT COUNT(*) FROM explained'));
+    }
+
+    public function testTableBehindABareName(): void
+    {
+        $d = self::$d;
+        $this->assertTrue($d->readsCurrentTable('books'));
+        $d->pdo()->exec('CREATE SCHEMA bare');
+        $d->pdo()->exec('CREATE TABLE bare.books (id int PRIMARY KEY)');
+        try {
+            $d->select(self::$db, 'bare');
+            $this->assertFalse($d->readsCurrentTable('books'), 'the server reads dbo.books');
+            $d->select(self::$db, 'dbo');
+            $d->pdo()->exec('USE master');
+            $this->assertFalse($d->readsCurrentTable('books'));
+        } finally {
+            $d->pdo()->exec('USE ' . $d->quoteIdentifier(self::$db));
+            $d->select(self::$db, 'dbo');
+            $d->pdo()->exec('DROP TABLE bare.books; DROP SCHEMA bare');
+        }
+    }
+
+    public function testErrorAfterAProcedureCallStopsTheBatch(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec('CREATE TABLE after_call (id int)');
+        $res = (new ScriptRunner($d))->run(["EXEC sp_executesql N'SELECT 1'\nINSERT INTO after_call VALUES (1/0)\nINSERT INTO after_call VALUES (2);"]);
+        $this->assertNotNull(end($res['results'])['error']);
+        $this->assertSame(0, (int) $d->fetchValue('SELECT COUNT(*) FROM after_call'));
+        $d->pdo()->exec('DROP TABLE after_call');
     }
 }

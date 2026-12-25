@@ -16,7 +16,7 @@ import { t, LOCALES, locale } from '../i18n/index.js';
 import { api } from '../api.js';
 import { appStore, storage } from '../store.js';
 import { setAuth, changeLocale } from '../session.js';
-import { sanitizeNext, swapConn, serverHint } from '../share.js';
+import { sanitizeNext, swapConn, serverHint, withParams } from '../share.js';
 import { navigate, href } from '../router.js';
 import { themeIcon, themeItems } from '../ui/theme.js';
 import { createCodeStep } from './_login-code-step.js';
@@ -219,13 +219,15 @@ export default {
       sync();
     });
 
+    let presetDatabase = ''; // filled in from the chosen preset
     function applyPreset() {
       const p = presets.find((x) => x.id === state.preset);
       if (!p) return;
       state.driver = p.driver;
       hostIn.value = p.host || '';
       portIn.value = p.port ? String(p.port) : '';
-      if (p.database) dbIn.value = p.database;
+      if (p.database || dbIn.value === presetDatabase) dbIn.value = p.database || '';
+      presetDatabase = p.database || '';
     }
 
     const serverRow = h('div', { class: 'grid grid-cols-[1fr_6.5rem] gap-3' }, field(t('login.host'), hostIn), field(t('login.port'), portIn));
@@ -331,7 +333,7 @@ export default {
     function finish(res) {
       setAuth(res);
       const newConn = res.conn ?? res.connections?.[res.connections.length - 1]?.id;
-      if (res.twofa_enroll) navigate(href.security(newConn));
+      if (res.twofa_enroll) navigate(withParams(href.security(newConn), { next }));
       else navigate((next && swapConn(next, newConn)) || href.server(newConn));
     }
 

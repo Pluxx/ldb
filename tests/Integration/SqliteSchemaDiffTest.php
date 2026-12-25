@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Ldb\Tests\Integration;
 
 use Ldb\Db\SqliteDriver;
+use Ldb\Diff\SchemaComparer;
+use Ldb\Diff\SchemaReader;
 use PHPUnit\Framework\TestCase;
 
 /** Schema diff round trip on two temporary SQLite files (always runs when pdo_sqlite exists). */
@@ -101,5 +103,53 @@ final class SqliteSchemaDiffTest extends TestCase
         $this->assertSame(['column_added:t:full_name', 'column_removed:t:name'], array_column($plain, 'id'));
         $this->roundTrip($src, $tgt, ['column_renamed:t:full_name'], 'atomic', [], ['detect_renames' => true]);
         $this->assertSame('x', (string) $tgt->pdo()->query('SELECT full_name FROM t')->fetchColumn(), 'renamed, not dropped');
+    }
+
+    public function testRenamedColumnMovesAndForeignKeysComeBackAfterAnError(): void
+    {
+        $src = $this->open(['CREATE TABLE t (c INT, d INT, renamed DATE, e INT, a INT, b INT)']);
+        $tgt = $this->open(['CREATE TABLE t (a INT, b INT, old_name DATE, c INT, d INT, e INT)', "INSERT INTO t VALUES (1, 2, 'x', 3, 4, 5)"]);
+        $this->roundTrip($src, $tgt, ['column_renamed:t:renamed'], 'none', [], ['detect_renames' => true]);
+        $this->assertSame('3,4,x,5,1,2', implode(',', $tgt->pdo()->query('SELECT * FROM t')->fetch(\PDO::FETCH_NUM)));
+
+        \Ldb\Diff\PlanExecutor::run($tgt, [['sql' => 'PRAGMA foreign_keys = OFF'], ['sql' => 'SELECT * FROM missing'], ['sql' => 'PRAGMA foreign_keys = ON']], 'none');
+        $this->assertSame('1', (string) $tgt->pdo()->query('PRAGMA foreign_keys')->fetchColumn());
+    }
+
+    public function testConstraintsOnlySqliteTextShows(): void
+    {
+        $strict = version_compare((string) (new \PDO('sqlite::memory:'))->query('SELECT sqlite_version()')->fetchColumn(), '3.37', '>=') ? 'STRICT' : '';
+        $src = $this->open([
+            'CREATE TABLE p (id INTEGER PRIMARY KEY)',
+            "CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, amount INT CHECK (amount > 0), p INT REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED, CONSTRAINT named CHECK (amount < 9 -- high\n))",
+            'CREATE TABLE w (a TEXT, b INT, PRIMARY KEY (a)) WITHOUT ROWID',
+            "CREATE TABLE n (id INTEGER PRIMARY KEY AUTOINCREMENT, v INT UNIQUE ON CONFLICT REPLACE CHECK (v <> 1)) $strict",
+            'CREATE INDEX n_v ON n (v)',
+            'CREATE TRIGGER t1 AFTER INSERT ON t BEGIN SELECT 2; END',
+        ]);
+        $tgt = $this->open([
+            'CREATE TABLE p (id INTEGER PRIMARY KEY)',
+            'CREATE TABLE t (id INTEGER PRIMARY KEY, qty INT CHECK (qty > 0), p INT REFERENCES p(id), CHECK (qty <> 5))',
+            'CREATE TABLE w (a TEXT, b INT, PRIMARY KEY (a))',
+            'CREATE TRIGGER t1 AFTER INSERT ON t BEGIN SELECT 1; END',
+            'CREATE TRIGGER t2 AFTER INSERT ON t BEGIN SELECT 1; END',
+            'INSERT INTO p VALUES (1)', 'INSERT INTO t VALUES (3, 4, 1)',
+        ]);
+        $this->roundTrip($src, $tgt, [
+            'column_renamed:t:amount', 'column_changed:t:id', 'check_added:t:(amount>0)', 'check_added:t:named', 'check_removed:t:(qty<>5)',
+            'fk_added:t:fk_p', 'fk_removed:t:fk_p', 'option_changed:w:w', 'table_added:n:n', 'trigger_changed:t.t1', 'trigger_removed:t.t2',
+        ], 'atomic', [], ['detect_renames' => true]);
+        $this->assertSame([3, 4, 1], array_map('intval', $tgt->pdo()->query('SELECT id, amount, p FROM t')->fetch(\PDO::FETCH_NUM)));
+        $this->assertStringContainsString('ON CONFLICT REPLACE', $tgt->createStatement('n'));
+        $this->assertSame([], SchemaComparer::notCompared((new SchemaReader($src))->read(), (new SchemaReader($tgt))->read()));
+    }
+
+    public function testSaysWhatItDoesNotCompare(): void
+    {
+        $src = $this->open(['CREATE TABLE t (a INT UNIQUE ON CONFLICT IGNORE)', 'CREATE VIRTUAL TABLE f USING fts5(a)', 'CREATE TABLE f_archive (id INT)']);
+        $tgt = $this->open(['CREATE TABLE t (a INT UNIQUE)']);
+        $this->assertSame(['table_added:f_archive:f_archive'], array_column($this->diff($src, $tgt), 'id'));
+        $notes = SchemaComparer::notCompared((new SchemaReader($src))->read(), (new SchemaReader($tgt))->read());
+        $this->assertSame(['CREATE VIRTUAL TABLE f USING fts5(a)', 'a UNIQUE ON CONFLICT IGNORE'], array_column(array_column($notes, 'params'), 'source'));
     }
 }

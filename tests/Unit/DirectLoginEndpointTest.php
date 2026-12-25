@@ -7,6 +7,8 @@ namespace Ldb\Tests\Unit;
 use Ldb\Auth\DirectLoginEndpoint;
 use Ldb\Auth\LoginService;
 use Ldb\Auth\SessionManager;
+use Ldb\Auth\Sso;
+use Ldb\Auth\SsoEndpoint;
 use Ldb\Auth\Totp;
 use Ldb\Auth\TwoFactor;
 use Ldb\Config;
@@ -335,5 +337,14 @@ final class DirectLoginEndpointTest extends TestCase
         $this->assertStringContainsString('rate limited', $log);
         $this->assertStringNotContainsString($secretish, $log);
         $this->assertStringNotContainsString(self::SQLITE_PASSWORD, $log);
+    }
+
+    public function testSsoOpensASqliteFileUnderItsName(): void
+    {
+        $secret = str_repeat('s', 40);
+        $config = $this->config(['sso_secret' => $secret, 'sso_nonce_dir' => $this->dir . '/nonces']);
+        $token = Sso::createToken(['preset' => 'lite', 'password' => self::SQLITE_PASSWORD, 'database' => $this->db], $secret);
+        $r = (new SsoEndpoint($config))->handle(new Request('POST', [], ['token' => $token], [], [], ['REMOTE_ADDR' => self::IP]));
+        $this->assertStringEndsWith('/db/app.sqlite', self::location($r), $this->log());
     }
 }

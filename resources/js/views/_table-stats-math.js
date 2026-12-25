@@ -17,7 +17,9 @@ export function shouldAutoProfile(health) {
   if (!health || health.is_view) return false;
   const rows = health.rows?.exact ?? health.rows?.estimate;
   if (typeof rows !== 'number' || rows >= AUTO_PROFILE_MAX_ROWS) return false;
-  const bytes = (health.size?.data ?? 0) + (health.size?.index ?? 0);
+  const data = health.size?.data;
+  if (typeof data !== 'number') return typeof health.rows.exact === 'number'; // an estimate alone may be a never-analyzed table
+  const bytes = data + (health.size.index ?? 0);
   return bytes < AUTO_PROFILE_MAX_BYTES;
 }
 

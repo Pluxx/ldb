@@ -47,7 +47,7 @@ export function createSavedQueries({ conn, tabs, getText, onListChange, onTabsCh
       }
       if (list.length >= MAX_SAVED) { limitReached(); return; }
       const name = await promptDialog({ title: t('savedQueries.save'), label: t('savedQueries.name'), value: sql.split('\n')[0].slice(0, 40) });
-      if (!name) return;
+      if (!name?.trim()) return;
       list = loadSaved(storage);
       const res = addEntry(list, { name, sql: getText(), db: tb.db || undefined, conn: connLabel() || undefined });
       if (!res) { limitReached(); return; }
@@ -61,9 +61,11 @@ export function createSavedQueries({ conn, tabs, getText, onListChange, onTabsCh
 
     async rename(e) {
       const name = await promptDialog({ title: t('savedQueries.rename'), label: t('savedQueries.name'), value: e.name });
-      if (!name) return;
-      commit(updateEntry(loadSaved(storage), e.id, { name }));
-      tabs.all().forEach((tb) => { if (tb.savedId === e.id) tb.title = name.trim(); });
+      if (!name?.trim()) return;
+      const list = updateEntry(loadSaved(storage), e.id, { name });
+      const renamed = list.find((x) => x.id === e.id);
+      if (!renamed || !commit(list)) return;
+      tabs.all().forEach((tb) => { if (tb.savedId === e.id) tb.title = renamed.name; });
       tabs.save();
       onTabsChange();
     },
@@ -71,7 +73,8 @@ export function createSavedQueries({ conn, tabs, getText, onListChange, onTabsCh
     async remove(e) {
       const ok = await confirmDialog({ title: t('savedQueries.deleteTitle'), message: t('savedQueries.deleteMessage', { name: e.name }), danger: true, confirmLabel: t('common.delete') });
       if (!ok) return;
-      if (commit(removeEntry(loadSaved(storage), e.id))) toast.success(t('savedQueries.deleted'));
+      if (!commit(removeEntry(loadSaved(storage), e.id))) return;
+      toast.success(t('savedQueries.deleted'));
       tabs.all().forEach((tb) => { if (tb.savedId === e.id) delete tb.savedId; });
       tabs.save();
     },

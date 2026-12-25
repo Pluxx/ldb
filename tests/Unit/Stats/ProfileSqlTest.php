@@ -63,7 +63,7 @@ final class ProfileSqlTest extends TestCase
         );
         $ntext = ColumnKinds::classify('sqlsrv', ['type' => 'ntext']);
         $this->assertSame(
-            'SELECT COUNT_BIG(*) AS n, COUNT_BIG([n]) AS c0_nn FROM [t]',
+            'SELECT COUNT_BIG(*) AS n, COUNT_BIG(CASE WHEN [n] IS NOT NULL THEN 1 END) AS c0_nn FROM [t]',
             ProfileSql::aggregate('sqlsrv', '[t]', [['[n]', $ntext]]),
         );
         $money = ColumnKinds::classify('sqlsrv', ['type' => 'money']);
@@ -130,6 +130,7 @@ final class ProfileSqlTest extends TestCase
         $this->assertSame('string', $k('sqlite', 'VARCHAR')['kind']);
         $this->assertSame('other', $k('sqlite', '')['kind']);
         $this->assertSame('number', $k('sqlite', 'DECIMAL')['kind']);
+        $this->assertSame(['json', null, null], [$k('sqlite', 'JSON')['kind'], $k('sqlite', 'JSON')['avg'], $k('sqlite', 'UUID')['avg']]);
     }
 
     public function testHistogramPlan(): void

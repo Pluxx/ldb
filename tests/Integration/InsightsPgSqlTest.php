@@ -97,6 +97,29 @@ final class InsightsPgSqlTest extends TestCase
         $this->assertSame([['name' => 'child_parent_id_fkey', 'columns' => ['parent_id'], 'ref_table' => 'parent']], $catalog['child']['foreign_keys']);
     }
 
+    /** Indexes for other queries or with another rule are no duplicates. */
+    public function testIndexesThatOnlyLookAlike(): void
+    {
+        $s = '"' . $this->schema . '"';
+        $pdo = $this->d->pdo();
+        $pdo->exec("CREATE TABLE $s.alike (a text, b int);
+            CREATE INDEX a1 ON $s.alike (a); CREATE INDEX a2 ON $s.alike (a text_pattern_ops); CREATE INDEX a3 ON $s.alike (a COLLATE \"C\");
+            CREATE INDEX a4 ON $s.alike (a NULLS FIRST); CREATE INDEX a5 ON $s.alike (a text_pattern_ops);
+            INSERT INTO $s.alike VALUES ('x', 1), ('x', 1)");
+        try {
+            $pdo->exec("CREATE UNIQUE INDEX CONCURRENTLY a0_broken ON $s.alike (a)");
+            $this->fail('the rows are not unique');
+        } catch (\PDOException $e) {
+            $pdo->exec("TRUNCATE $s.alike"); // leaves the index behind, invalid
+        }
+        if (version_compare($this->d->serverVersion(), '15', '>=')) {
+            $pdo->exec("CREATE UNIQUE INDEX b1 ON $s.alike (b); CREATE UNIQUE INDEX b2 ON $s.alike (b) NULLS NOT DISTINCT");
+        }
+        $duplicates = array_filter($this->health()['duplicates'], static fn(array $x): bool => $x['table'] === 'alike');
+        $this->assertSame(['a5' => 'a2'], array_column($duplicates, 'duplicate_of', 'index'));
+        $this->assertSame(['a text_pattern_ops'], array_values($duplicates)[0]['columns']);
+    }
+
     public function testIndexHealth(): void
     {
         $h = $this->health();

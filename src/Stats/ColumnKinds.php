@@ -194,6 +194,12 @@ final class ColumnKinds
         if (strpos($type, 'real') !== false || strpos($type, 'floa') !== false || strpos($type, 'doub') !== false) {
             return self::number(false);
         }
-        return self::number(false); // NUMERIC affinity (numeric, decimal, …)
+        foreach (['num', 'dec', 'money'] as $word) {
+            if (strpos($type, $word) !== false) {
+                return self::number(false);
+            }
+        }
+        // NUMERIC affinity too, but the name (json, uuid, string, …) does not promise numbers
+        return self::make(strpos($type, 'json') !== false ? 'json' : 'other');
     }
 }

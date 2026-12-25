@@ -203,6 +203,58 @@ final class PgSqlDriverTest extends TestCase
         $d->dropTable('kinds');
     }
 
+    public function testTextArraysAndForeignTables(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec("CREATE TABLE tagged (id int PRIMARY KEY, tags text[], codes varchar(5)[]);
+            INSERT INTO tagged VALUES (1, '{red,blue}', '{a1}'), (2, '{green}', NULL);
+            CREATE FOREIGN DATA WRAPPER nothing; CREATE SERVER nowhere FOREIGN DATA WRAPPER nothing; CREATE FOREIGN TABLE away (id int) SERVER nowhere");
+        $this->assertSame(1, $d->browse('tagged', ['search' => 'blue'])['total']);
+        $this->assertSame(1, $d->browse('tagged', ['filters' => [['column' => 'codes', 'op' => 'contains', 'value' => 'a1']]])['total']);
+        $d->dropTable('tagged');
+        $d->dropTable('away');
+        $this->assertNotContains('away', array_column($d->listTables(), 'name'));
+    }
+
+    /** The server also stores a foreign key per partition of the referenced table; those belong to the first one. */
+    public function testForeignKeyToPartitionedTableIsListedOnce(): void
+    {
+        $d = self::$d;
+        if (version_compare($d->serverVersion(), '12', '<')) {
+            $this->markTestSkipped('needs PostgreSQL 12');
+        }
+        $d->pdo()->exec('CREATE TABLE parts (id int PRIMARY KEY) PARTITION BY RANGE (id);
+            CREATE TABLE parts_1 PARTITION OF parts FOR VALUES FROM (0) TO (10);
+            CREATE TABLE part_user (part_id int CONSTRAINT part_fk REFERENCES parts)');
+        $this->assertSame(['part_fk'], array_column($d->tableInfo('part_user')['foreign_keys'], 'name'));
+        $this->assertSame(['part_fk'], array_column(array_column($d->indexCatalog(), 'foreign_keys', 'name')['part_user'], 'name'));
+        $this->assertSame(['part_user'], array_column($d->tableInfo('parts_1')['referenced_by'], 'table'));
+        $d->pdo()->exec('DROP TABLE part_user, parts');
+    }
+
+    /** @dataProvider databaseCollations */
+    public function testCreateDatabaseWithListedCollation(string $collation, string $provider, int $fromVersion): void
+    {
+        $d = self::$d;
+        if ((int) $d->serverVersion() < $fromVersion || !in_array($collation, array_column($d->collations(), 'name'), true)) {
+            $this->markTestSkipped('the server does not offer ' . $collation);
+        }
+        $name = self::$db . '_locale';
+        $d->createDatabase($name, $collation);
+        try {
+            $query = $d->pdo()->prepare('SELECT datlocprovider FROM pg_database WHERE datname = ?');
+            $query->execute([$name]);
+            $this->assertSame($provider, $query->fetchColumn());
+        } finally {
+            $d->dropDatabase($name);
+        }
+    }
+
+    public static function databaseCollations(): array
+    {
+        return ['libc' => ['C', 'c', 15], 'ICU' => ['de-DE-x-icu', 'i', 15], 'builtin' => ['pg_c_utf8', 'b', 17], 'server default' => ['default', 'c', 15]];
+    }
+
     public function testQueryAndExplain(): void
     {
         $d = self::$d;
@@ -254,6 +306,72 @@ final class PgSqlDriverTest extends TestCase
         $this->assertSame('Books', $info['options']['comment']);
     }
 
+    public function testChangedTypeWithDefaultAndUnchangedAttributes(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec("CREATE SEQUENCE shared_seq; CREATE TABLE keep_pg (flag integer DEFAULT 1, i interval(2), n integer DEFAULT nextval('shared_seq'), s serial)");
+        $columns = static fn(): array => array_column($d->tableInfo('keep_pg')['columns'], null, 'name');
+        $before = $columns();
+        $this->assertSame([false, true, true], [$before['n']['auto_increment'], $before['n']['nullable'], $before['s']['auto_increment']]);
+        $formFields = array_flip(['name', 'type', 'length', 'unsigned', 'nullable', 'default_kind', 'default', 'auto_increment', 'comment', 'collation', 'generated', 'extra']);
+        $modify = static fn(string $name, array $changes): array => ['column' => $name, 'definition' => $changes + array_intersect_key($before[$name], $formFields)];
+        $sqls = $d->buildAlterTable('keep_pg', ['modify' => [
+            $modify('flag', ['type' => 'boolean', 'default' => 'true']), $modify('i', ['comment' => 'x']), $modify('n', ['comment' => 'x']), $modify('s', ['comment' => 'x']),
+        ]]);
+        foreach ($sqls as $sql) {
+            $d->pdo()->exec($sql);
+        }
+        $after = $columns();
+        $this->assertSame(['boolean', 'true'], [$after['flag']['full_type'], (string) $after['flag']['default']]);
+        foreach (['i', 'n', 's'] as $name) {
+            $this->assertSame(['comment' => 'x'] + $before[$name], ['comment' => 'x'] + $after[$name]);
+        }
+        $d->dropTable('keep_pg');
+        $d->pdo()->exec('DROP SEQUENCE shared_seq');
+    }
+
+    /** The sequence follows the type of its serial column and goes with it. */
+    public function testSerialColumnChanges(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec('CREATE TABLE ser_t (id serial, n integer)');
+        $modify = static function (string $column, array $definition) use ($d): array {
+            foreach ($d->buildAlterTable('ser_t', ['modify' => [['column' => $column, 'definition' => ['nullable' => false, 'default_kind' => 'none'] + $definition]]]) as $sql) {
+                $d->pdo()->exec($sql);
+            }
+            return array_column($d->tableInfo('ser_t')['columns'], null, 'name')[$column];
+        };
+        $sequenceType = "SELECT format_type(seqtypid, NULL) FROM pg_sequence WHERE seqrelid = 'ser_t_id_seq'::regclass";
+        $this->assertTrue($modify('id', ['type' => 'int8', 'auto_increment' => true])['auto_increment']);
+        $this->assertSame('bigint', $d->fetchValue($sequenceType));
+        $this->assertFalse($modify('id', ['type' => 'bigint', 'auto_increment' => false])['auto_increment']);
+        $this->assertNull($d->fetchValue("SELECT to_regclass('ser_t_id_seq')"));
+        $this->assertTrue($modify('n', ['type' => 'serial', 'auto_increment' => false])['auto_increment']);
+        $d->dropTable('ser_t');
+    }
+
+    public function testDefinitionsKeepOptionsAndSkipAggregates(): void
+    {
+        $d = self::$d;
+        $pdo = $d->pdo();
+        $pdo->exec("CREATE VIEW opt_v WITH (security_barrier = true) AS SELECT 1 AS n WHERE true");
+        $this->assertStringContainsString('WITH (security_barrier=true) AS', $d->createStatement('opt_v', 'view'));
+        $pdo->exec($d->createStatement('opt_v', 'view'));
+
+        $pdo->exec("CREATE FUNCTION mixed(text) RETURNS text LANGUAGE sql AS 'SELECT \$1'");
+        $pdo->exec('CREATE AGGREGATE mixed(integer) (SFUNC = int4pl, STYPE = integer)');
+        $pdo->exec("CREATE PROCEDURE mixed(boolean) LANGUAGE sql AS ''");
+        $this->assertSame(1, substr_count($d->createStatement('mixed', 'function'), 'CREATE OR REPLACE'));
+        $this->assertStringContainsString('CREATE OR REPLACE PROCEDURE', $d->createStatement('mixed', 'procedure'));
+
+        $pdo->exec("CREATE FOREIGN DATA WRAPPER fdw_x; CREATE SERVER srv_x FOREIGN DATA WRAPPER fdw_x; CREATE FOREIGN TABLE far (i integer) SERVER srv_x OPTIONS (path 'it''s')");
+        $ddl = $d->createStatement('far', 'table');
+        $pdo->exec('DROP FOREIGN TABLE far');
+        $pdo->exec($ddl);
+        $this->assertSame($ddl, $d->createStatement('far', 'table'));
+        $pdo->exec('DROP FOREIGN DATA WRAPPER fdw_x CASCADE; DROP ROUTINE mixed(text), mixed(boolean); DROP AGGREGATE mixed(integer); DROP VIEW opt_v');
+    }
+
     public function testInvalidTypeIsRejected(): void
     {
         $this->expectException(ApiException::class);
@@ -302,5 +420,72 @@ final class PgSqlDriverTest extends TestCase
             $d->dropUser($role, null);
         }
         $this->assertNotContains($role, array_column($d->users(), 'user'));
+    }
+
+    public function testOperatorsWithQuestionMarks(): void
+    {
+        $sql = <<<'SQL'
+            SELECT '{"a":1}'::jsonb ? 'a', '{"a":1}'::jsonb ?| array['b'], '?', "?", $a$ '? $a$, E'\'?' -- it's ?
+            /* /* */ ? */ FROM (SELECT 1 AS "?") x
+            SQL;
+        $this->assertSame(['true', 'false', '?', 1, " '? ", "'?"], self::$d->query($sql, 1)['rows'][0]);
+        $this->assertTrue(self::$d->explain("SELECT '{}'::jsonb ? 'a'")['is_result_set']);
+    }
+
+    public function testArraysAndGeometricValues(): void
+    {
+        self::$d->query("CREATE TEMP TABLE shapes AS SELECT 1 AS id, point '(1,2)' AS place, ARRAY['red', 'blue'] AS tags, '\\x41'::bytea AS raw", 0);
+        $row = self::$d->query('SELECT * FROM shapes', 1)['rows'][0];
+        $this->assertSame([1, '(1,2)', '{red,blue}', ['$binary' => 'QQ==', 'length' => 1]], $row);
+        $this->assertFalse(self::$d->isTextType('text[]'));
+    }
+
+    public function testCopyWithTheClientIsRefused(): void
+    {
+        foreach (['COPY t FROM STDIN', "COPY (SELECT 'x') TO STDOUT WITH (FORMAT csv)"] as $sql) {
+            try {
+                self::$d->query($sql, 1);
+                $this->fail($sql);
+            } catch (ApiException $e) {
+                $this->assertSame('unsupported', $e->getErrorCode());
+            }
+        }
+        $this->assertSame([[1]], self::$d->query('SELECT 1', 1)['rows']);
+    }
+
+    public function testExplainNeverChangesData(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec('CREATE TABLE explained AS SELECT 1 AS id');
+        $d->pdo()->exec('CREATE SEQUENCE explained_seq');
+        $d->pdo()->exec("CREATE FUNCTION explained_next() RETURNS bigint LANGUAGE sql IMMUTABLE AS $$ SELECT nextval('explained_seq') $$");
+        foreach ([
+            'ANALYZE DELETE FROM explained', '(ANALYZE) DELETE FROM explained', '/**/ ANALYZE DELETE FROM explained',
+            'EXPLAIN ANALYZE DELETE FROM explained', 'EXPLAIN /**/ ANALYZE DELETE FROM explained', "-- c\nEXPLAIN (ANALYZE) DELETE FROM explained",
+            '/* /* */ EXPLAIN */ DELETE FROM explained', 'SELECT 1; DELETE FROM explained',
+            "EXPLAIN ANALYZE SELECT nextval('explained_seq')", 'SELECT * FROM explained WHERE id = explained_next()',
+        ] as $sql) {
+            try {
+                $d->explain($sql);
+                $this->fail($sql);
+            } catch (\PDOException $e) {
+                $this->assertFalse($d->pdo()->inTransaction());
+            }
+        }
+        $this->assertSame([[1, 'false']], $d->query('SELECT count(*), (SELECT is_called FROM explained_seq) FROM explained', 1)['rows']);
+        foreach (['DELETE FROM explained', '(SELECT 1)', 'EXPLAIN ANALYZE SELECT 1', 'EXPLAIN (FORMAT json) SELECT 1'] as $sql) {
+            $this->assertNotEmpty($d->explain($sql)['rows'], $sql);
+        }
+    }
+
+    public function testTableBehindABareName(): void
+    {
+        $d = self::$d;
+        $this->assertTrue($d->readsCurrentTable('books'));
+        $d->pdo()->exec('BEGIN; CREATE LOCAL TEMPORARY TABLE books (id int)');
+        $this->assertFalse($d->readsCurrentTable('books'));
+        $d->pdo()->exec('ROLLBACK; BEGIN; CREATE SCHEMA other; CREATE TABLE other.books (id int); SET LOCAL search_path TO other, public');
+        $this->assertFalse($d->readsCurrentTable('books'));
+        $d->pdo()->exec('ROLLBACK');
     }
 }

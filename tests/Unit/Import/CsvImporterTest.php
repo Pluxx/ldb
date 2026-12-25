@@ -86,7 +86,44 @@ final class CsvImporterTest extends TestCase
         }
         $r = $this->imp($csv, ['truncate_first' => true, 'batch_size' => 7]);
         $this->assertSame(25, $r['rows']);
+        $this->assertSame('deleted', $r['old_rows']);
         $this->assertSame(25, (int) $this->db->pdo()->query('SELECT COUNT(*) FROM t')->fetchColumn());
+    }
+
+    /** @dataProvider failingReplacements */
+    public function testFailedReplacementKeepsTheOldRows(string $csv, int $expectedErrors): void
+    {
+        $this->db->pdo()->exec("INSERT INTO t VALUES (99,'old',NULL)");
+        $r = $this->imp($csv, ['truncate_first' => true, 'batch_size' => 2]);
+        $this->assertSame([0, 'kept', $expectedErrors], [$r['rows'], $r['old_rows'], count($r['errors'])]);
+        $this->assertSame(['old'], $this->names());
+    }
+
+    /** @return array<string,array{0:string,1:int}> */
+    public function failingReplacements(): array
+    {
+        return ['some rows fail' => ["id,name\n1,a\n1,b\n2,c\nx,d\n3,e\n", 2], 'no rows' => ["id,name\n", 0]];
+    }
+
+    /** @dataProvider delimiters */
+    public function testDetectsTheDelimiter(string $delimiter): void
+    {
+        $csv = str_replace('|', $delimiter, "id|name|note\n1|\"a,b;c,\nd,e\"|x\n2|\"q\"\"|\t\"|y,z\n");
+        $r = $this->imp((string) gzencode($csv), ['delimiter' => 'auto']);
+        $this->assertSame([2, []], [$r['rows'], $r['errors']]);
+        $this->assertSame("a,b;c,\nd,e", $this->names()[0]);
+    }
+
+    /** @return array<int,array{0:string}> */
+    public function delimiters(): array
+    {
+        return [[';'], ["\t"], ['|']];
+    }
+
+    public function testZippedCsvIsRefused(): void
+    {
+        $this->expectExceptionMessage('gzip');
+        $this->imp("PK\x03\x04\x14\0\0\0");
     }
 
     public function testShiftJis(): void

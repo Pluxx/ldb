@@ -2,15 +2,16 @@
  * Server administration, tab Users: dialogs for grants, new accounts and roles, passwords.
  * @module views/_admin-user-dialogs
  */
-import { h, setChildren, copyText, uid } from '../ui/dom.js';
+import { h, copyText, uid } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
-import { openModal, formDialog } from '../ui/modal.js';
-import { toast } from '../ui/toast.js';
+import { formDialog, formSubmission, openModal } from '../ui/modal.js';
+import { copyWithToast, toast } from '../ui/toast.js';
 import { skeleton, errorState, callout } from '../ui/feedback.js';
 import { t } from '../i18n/index.js';
 import { api } from '../api.js';
 import { getDatabases } from '../data.js';
 import { highlightSql } from '../sql/highlight.js';
+import { grantSql } from './_admin-grant-presets.js';
 
 export const accountName = (u) => (u.host === null || u.host === undefined ? u.user : `${u.user}@${u.host}`);
 
@@ -22,30 +23,6 @@ function generatePassword(len = 20) {
   return Array.from(buf, (n) => chars[n % chars.length]).join('');
 }
 
-/** GRANT statements of a preset (all / read) on one database. */
-function grantSql(driver, preset, user, host, db) {
-  if (!preset || !db) return [];
-  if (driver === 'pgsql') {
-    const qi = (s) => `"${String(s).replace(/"/g, '""')}"`;
-    if (preset === 'all') return [`GRANT ALL PRIVILEGES ON DATABASE ${qi(db)} TO ${qi(user)};`];
-    return [`GRANT CONNECT ON DATABASE ${qi(db)} TO ${qi(user)};`, `GRANT USAGE ON SCHEMA public TO ${qi(user)};`, `GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${qi(user)};`];
-  }
-  if (driver === 'sqlsrv') { // rights belong to the login's user in the database
-    const qi = (s) => `[${String(s).replace(/]/g, ']]')}]`;
-    const name = `N'${String(user).replace(/'/g, "''")}'`;
-    return [
-      `USE ${qi(db)};`,
-      `IF DATABASE_PRINCIPAL_ID(${name}) IS NULL CREATE USER ${qi(user)} FOR LOGIN ${qi(user)};`,
-      `ALTER ROLE ${preset === 'all' ? 'db_owner' : 'db_datareader'} ADD MEMBER ${qi(user)};`,
-    ];
-  }
-  const ql = (s) => `'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
-  const acct = `${ql(user)}@${ql(host || '%')}`;
-  const ident = `\`${String(db).replace(/`/g, '``')}\``;
-  if (preset === 'all') return [`GRANT ALL PRIVILEGES ON ${ident}.* TO ${acct};`];
-  return [`GRANT SELECT, SHOW VIEW ON ${ident}.* TO ${acct};`];
-}
-
 /** Password input with buttons to reveal it and to generate one. */
 function passwordField(id) {
   const input = h('input', { id, type: 'password', class: 'input font-mono', dir: 'ltr', autocomplete: 'new-password', spellcheck: 'false' });
@@ -55,7 +32,7 @@ function passwordField(id) {
   }, icon('eye'));
   const gen = h('button', {
     type: 'button', class: 'btn shrink-0', title: t('admin.user.generate'),
-    onClick: () => { input.value = generatePassword(); input.type = 'text'; reveal.setAttribute('aria-pressed', 'true'); reveal.replaceChildren(icon('eye-off')); copyText(input.value).then((ok) => ok && toast.info(t('admin.user.generatedCopied'))); },
+    onClick: () => { input.value = generatePassword(); input.dispatchEvent(new Event('input')); input.type = 'text'; reveal.setAttribute('aria-pressed', 'true'); reveal.replaceChildren(icon('eye-off')); copyText(input.value).then((ok) => ok && toast.info(t('admin.user.generatedCopied'))); },
   }, icon('wand'), h('span', { class: 'max-sm:sr-only' }, t('admin.user.generate')));
   return { input, el: h('div', { class: 'flex gap-2' }, input, reveal, gen) };
 }
@@ -66,7 +43,7 @@ export async function showGrants(conn, u) {
   const m = openModal({
     title: t('admin.user.grantsFor', { name: accountName(u) }), size: 'lg', body: pre,
     actions: [
-      h('button', { type: 'button', class: 'btn btn-ghost', onClick: () => copyText(text).then(() => toast.success(t('common.copied'))) }, icon('copy'), t('common.copy')),
+      h('button', { type: 'button', class: 'btn btn-ghost', onClick: () => copyWithToast(text) }, icon('copy'), t('common.copy')),
       h('button', { type: 'button', class: 'btn btn-primary', onClick: () => m.close() }, t('common.close')),
     ],
   });
@@ -83,14 +60,13 @@ export function changePassword(conn, u) {
   const id = uid('pw');
   const pw = passwordField(id);
   const err = h('div', { class: 'mt-3', hidden: true });
-  const save = h('button', { type: 'button', class: 'btn btn-primary', onClick: async () => {
+  const save = h('button', { type: 'button', class: 'btn btn-primary', onClick: () => {
     if (!pw.input.value) { pw.input.focus(); return; }
-    save.disabled = true;
-    try {
+    submission.send(async () => {
       await api('server.userSave', { conn, user: u.user, host: u.host ?? undefined, password: pw.input.value, grants: [], is_new: false });
       toast.success(t('admin.user.passwordChanged', { name: accountName(u) }));
-      m.close(true);
-    } catch (e) { err.hidden = false; setChildren(err, callout('danger', e.message)); } finally { save.disabled = false; }
+      return true;
+    });
   } }, t('common.save'));
   const m = openModal({
     title: t('admin.user.changePasswordFor', { name: accountName(u) }), size: 'md',
@@ -98,6 +74,7 @@ export function changePassword(conn, u) {
     actions: [h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, t('common.cancel')), save],
     initialFocus: pw.input,
   });
+  const submission = formSubmission(m, err, save, (e) => callout('danger', e.message));
 }
 
 /** @param {() => void} onCreated  after the account was saved */
@@ -116,24 +93,26 @@ export async function createUser({ conn, driver }, onCreated) {
   let touched = false;
   grantsTa.addEventListener('input', () => { touched = true; });
   const dbField = h('div', { class: 'min-w-0 flex-1' }, h('label', { class: 'label', for: ids.db }, t('admin.user.onDatabase')), dbSel);
+  const noPassword = driver === 'mysql' ? callout('warning', t('admin.user.noPassword')) : null;
+  pw.input.addEventListener('input', () => sync());
   function sync() {
+    if (noPassword) noPassword.hidden = pw.input.value !== '';
     dbField.hidden = !presetSel.value;
-    if (!touched) grantsTa.value = grantSql(driver, presetSel.value, userIn.value || 'user', hostIn.value, dbSel.value).join('\n');
+    if (!touched) grantsTa.value = grantSql(driver, presetSel.value, userIn.value.trim() || 'user', hostIn.value.trim(), dbSel.value).join('\n');
   }
   sync();
   const err = h('div', { hidden: true });
-  const save = h('button', { type: 'button', class: 'btn btn-primary', onClick: async () => {
+  const save = h('button', { type: 'button', class: 'btn btn-primary', onClick: () => {
     const user = userIn.value.trim();
     if (!user) { userIn.setAttribute('aria-invalid', 'true'); userIn.focus(); return; }
-    if (!touched) grantsTa.value = grantSql(driver, presetSel.value, user, hostIn.value, dbSel.value).join('\n');
+    if (!touched) grantsTa.value = grantSql(driver, presetSel.value, user, hostIn.value.trim(), dbSel.value).join('\n');
     const grants = grantsTa.value.split('\n').map((s) => s.trim().replace(/;+$/, '')).filter(Boolean);
-    save.disabled = true;
-    try {
-      await api('server.userSave', { conn, user, host: !hasHost ? undefined : (hostIn.value.trim() || '%'), password: pw.input.value || undefined, grants, is_new: true });
+    submission.send(async () => {
+      await api('server.userSave', { conn, user, host: !hasHost ? undefined : (hostIn.value.trim() || '%'), password: pw.input.value || undefined, grants, is_new: true, db: hasHost ? undefined : (presetSel.value && dbSel.value) || undefined });
       toast.success(t('admin.user.created', { name: user }));
-      m.close(true);
       onCreated();
-    } catch (e) { err.hidden = false; setChildren(err, callout('danger', h('div', {}, e.message, e.sql ? h('pre', { class: 'mt-1 font-mono text-xs', dir: 'ltr' }, e.sql) : null))); } finally { save.disabled = false; }
+      return true;
+    });
   } }, t('common.create'));
   const lbl = (id, text) => h('label', { class: 'label', for: id }, text);
   const m = openModal({
@@ -142,7 +121,7 @@ export async function createUser({ conn, driver }, onCreated) {
       h('div', { class: 'flex flex-wrap gap-3' },
         h('div', { class: 'min-w-0 flex-1 basis-48' }, lbl(ids.user, t('admin.user.user')), userIn),
         !hasHost ? null : h('div', { class: 'min-w-0 flex-1 basis-32' }, lbl(ids.host, t('admin.user.host')), hostIn, h('p', { class: 'help' }, t('admin.user.hostHelp')))),
-      h('div', {}, lbl(ids.pw, t('login.password')), pw.el),
+      h('div', {}, lbl(ids.pw, t('login.password')), pw.el, noPassword),
       h('div', { class: 'flex flex-wrap gap-3' },
         h('div', { class: 'min-w-0 flex-1 basis-48' }, lbl(ids.preset, t('admin.user.privileges')), presetSel),
         dbField),
@@ -151,6 +130,8 @@ export async function createUser({ conn, driver }, onCreated) {
     actions: [h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, t('common.cancel')), save],
     initialFocus: userIn,
   });
+  const submission = formSubmission(m, err, save, (e) => callout('danger',
+    h('div', {}, e.message, e.sql ? h('pre', { class: 'mt-1 font-mono text-xs', dir: 'ltr' }, e.sql) : null)));
 }
 
 /**

@@ -7,7 +7,7 @@ namespace Ldb\Db;
 /** Reads tables, indexes, foreign keys and triggers of the open file from sqlite_master and the PRAGMAs. */
 final class SqliteCatalog
 {
-    /** Above this file size listTables() does not COUNT(*) every table. */
+    /** Above this file size rows are not counted: every COUNT(*) reads a whole table or index. */
     private const COUNT_ROWS_MAX_FILESIZE = 268435456;
 
     private SqliteDriver $db;
@@ -20,9 +20,7 @@ final class SqliteCatalog
     public function listTables(): array
     {
         $rows = $this->db->fetchAll("SELECT name, type, tbl_name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name");
-        $file = $this->db->databaseFile();
-        clearstatcache(true, $file);
-        $count = is_file($file) && filesize($file) <= self::COUNT_ROWS_MAX_FILESIZE;
+        $count = $this->countsRows();
         [$sizes, $idxSizes] = $this->storageSizes();
         $seq = [];
         if ($this->hasTable('sqlite_sequence')) {
@@ -56,6 +54,13 @@ final class SqliteCatalog
             ];
         }
         return $out;
+    }
+
+    private function countsRows(): bool
+    {
+        $file = $this->db->databaseFile();
+        clearstatcache(true, $file);
+        return !is_file($file) || filesize($file) <= self::COUNT_ROWS_MAX_FILESIZE;
     }
 
     /** @return array{0:array<string,int>,1:array<string,int>} bytes per table: its rows, its indexes (empty without dbstat) */
@@ -145,14 +150,14 @@ final class SqliteCatalog
             'type' => $isView ? 'view' : 'table',
             'columns' => self::columns($pragmaColumns, $primaryKey, $parsed),
             'indexes' => $isView ? [] : $this->indexes($table, $primaryKey),
-            'foreign_keys' => $isView ? [] : $this->foreignKeysOf($table),
+            'foreign_keys' => $isView ? [] : $this->foreignKeysOf($table, SqliteCreateTableParser::foreignKeys($parsed)),
             'referenced_by' => $this->referencedBy($table),
             'triggers' => $this->triggersOf($table),
             'options' => [
                 'engine' => null,
                 'collation' => null,
                 'comment' => null,
-                'rows' => $isView ? null : $this->countRows($table),
+                'rows' => $isView || !$this->countsRows() ? null : $this->countRows($table),
                 'auto_increment' => $isView ? null : $this->autoIncrementValue($table),
                 'without_rowid' => $parsed['without_rowid'],
                 'strict' => $parsed['strict'],
@@ -333,7 +338,8 @@ final class SqliteCatalog
         return $out;
     }
 
-    private function foreignKeysOf(string $table): array
+    /** @param string[] $definitions SqliteCreateTableParser::foreignKeys(), for what the PRAGMA leaves out */
+    private function foreignKeysOf(string $table, array $definitions = []): array
     {
         $groups = [];
         foreach ($this->db->fetchAll('PRAGMA foreign_key_list(' . $this->db->quoteLiteral($table) . ')') as $r) {
@@ -347,7 +353,7 @@ final class SqliteCatalog
         ksort($groups);
         $out = [];
         $used = [];
-        foreach (array_reverse($groups) as $g) {
+        foreach (array_reverse($groups) as $i => $g) {
             if (in_array(null, $g['ref_columns'], true)) {
                 // REFERENCES t without column list → primary key of t
                 try {
@@ -358,9 +364,9 @@ final class SqliteCatalog
             }
             $name = 'fk_' . implode('_', $g['columns']);
             $base = $name;
-            $i = 2;
+            $suffix = 2;
             while (isset($used[$name])) {
-                $name = $base . '_' . $i++;
+                $name = $base . '_' . $suffix++;
             }
             $used[$name] = true;
             $out[] = [
@@ -371,6 +377,7 @@ final class SqliteCatalog
                 'ref_columns' => $g['ref_columns'],
                 'on_delete' => $g['on_delete'],
                 'on_update' => $g['on_update'],
+                'deferrable' => preg_match('/(?<!NOT )\bDEFERRABLE\s+INITIALLY\s+DEFERRED\b/i', (string) preg_replace('/\s+/', ' ', $definitions[$i] ?? '')) ? 'DEFERRABLE INITIALLY DEFERRED' : null,
             ];
         }
         return $out;
@@ -410,11 +417,7 @@ final class SqliteCatalog
             $timing = $m[1] !== '' ? strtoupper(preg_replace('/\s+/', ' ', $m[1])) : 'BEFORE';
             $event = strtoupper($m[2]);
         }
-        $stmt = $sql;
-        if (preg_match('/\bBEGIN\b(.*)\bEND\s*;?\s*$/is', $sql, $m)) {
-            $stmt = trim($m[1]);
-        }
-        return ['timing' => $timing, 'event' => $event, 'statement' => $stmt];
+        return ['timing' => $timing, 'event' => $event, 'statement' => SqliteCreateTableParser::triggerBody($sql) ?? $sql];
     }
 
     public function hasTable(string $name): bool

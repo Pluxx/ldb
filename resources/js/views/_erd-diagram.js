@@ -11,7 +11,8 @@ import { autoLayout, GAP_Y } from './_erd-layout.js';
 
 /** Height of a card's title bar. */
 export const HEAD = 30;
-const ROW = 22;
+/** Height of a column row. */
+export const ROW = 22;
 const PAD = 10;
 const MIN_W = 168;
 const MAX_W = 300;
@@ -236,6 +237,10 @@ export function createDiagram({ tables, rels, canFk, keysOnly }) {
 
   /** Full reroute (side choice, spreading, nudging). */
   function routeEdges() {
+    cancelAnimationFrame(raf); // its simpler routes would replace these
+    raf = 0;
+    dirty.forEach(moveCard);
+    dirty.clear();
     edges.forEach(setAnchors);
     routeAll([...nodes.values()], edges).forEach((r, i) => paint(edges[i], r));
   }
@@ -246,11 +251,12 @@ export function createDiagram({ tables, rels, canFk, keysOnly }) {
   // rAF-batched: only the moved cards and their edges are rerouted
   const dirty = new Set();
   let raf = 0;
+  const moveCard = (n) => n.g.setAttribute('transform', `translate(${n.x} ${n.y})`);
   const flush = () => {
     raf = 0;
     const boxes = [...nodes.values()];
     dirty.forEach((n) => {
-      n.g.setAttribute('transform', `translate(${n.x} ${n.y})`);
+      moveCard(n);
       n.edges.forEach((e) => { setAnchors(e); paint(e, routeEdge(boxes, { ...e, sa: 0 })); });
     });
     dirty.clear();

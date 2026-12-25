@@ -11,7 +11,12 @@ use Ldb\Http\Request;
  * PHP session wrapper holding several database connections per user.
  *
  * Credentials are stored AES-256-GCM encrypted in $_SESSION; the key lives only in a separate
- * HttpOnly, SameSite=Strict cookie, so a leaked session file alone cannot reveal passwords.
+ * HttpOnly, SameSite=Strict cookie, so a leaked session file alone cannot reveal passwords. A session
+ * only accepts the key it was given (it knows its hash): a cookie planted in the browser never becomes the key.
+ *
+ * A login gives the session a new id and deletes the old one. A request that was already on its way
+ * with the old id would get an empty session, and its cookie would replace the one of the login: so
+ * the cookie of a session that replaces an unknown one is only sent when there is something to store.
  */
 final class SessionManager
 {
@@ -22,6 +27,8 @@ final class SessionManager
     private Request $request;
     private ?string $key = null;
     private bool $started = false;
+    /** The browser sent an unknown session id and was not told the new one yet. */
+    private bool $isUnannounced = false;
     private ?Csrf $csrf = null;
 
     public function __construct(Config $config, Request $request)
@@ -44,8 +51,13 @@ final class SessionManager
             $opts = $this->cookieOptions();
             unset($opts['expires']);
             session_set_cookie_params(['lifetime' => 0] + $opts);
+            $sent = $_COOKIE[session_name()] ?? '';
             if (!session_start()) {
                 throw new \RuntimeException('Could not start session');
+            }
+            if ($sent !== '' && $sent !== session_id() && !headers_sent()) {
+                header_remove('Set-Cookie'); // nothing else sets one before
+                $this->isUnannounced = true;
             }
         }
         $this->started = true;
@@ -80,14 +92,23 @@ final class SessionManager
     public function addConnection(array $params, array $meta): string
     {
         $this->start();
-        session_regenerate_id(true);
+        $this->renewId();
         $id = substr(Crypto::randomToken(9), 0, 12);
-        $json = (string) json_encode($params, JSON_UNESCAPED_UNICODE);
         $_SESSION[self::SLOT]['connections'][$id] = [
             'meta' => ['id' => $id] + $meta,
-            'secret' => Crypto::encrypt($json, $this->key(), $id),
+            'secret' => $this->seal($params, $id),
         ];
         return $id;
+    }
+
+    /** A new session id, whose cookie is sent. */
+    private function renewId(): void
+    {
+        session_regenerate_id(true);
+        if ($this->isUnannounced) {
+            $this->isUnannounced = false;
+            $this->sendKey();
+        }
     }
 
     /** @return array<string,mixed>|null decrypted connection params */
@@ -98,14 +119,11 @@ final class SessionManager
         if (!is_array($entry) || !isset($entry['secret'])) {
             return null;
         }
-        $plain = Crypto::decrypt((string) $entry['secret'], $this->key(), $id);
-        if ($plain === null) {
-            // Key cookie lost or rotated: the stored credentials are useless now.
-            $this->removeConnection($id);
-            return null;
+        $params = $this->unseal((string) $entry['secret'], $id);
+        if ($params === null) {
+            $this->removeConnection($id); // useless
         }
-        $params = json_decode($plain, true);
-        return is_array($params) ? $params : null;
+        return $params;
     }
 
     /** @return array<int,array<string,mixed>> public metadata of all connections */
@@ -165,9 +183,11 @@ final class SessionManager
     public function putTransient(string $slot, array $data, int $ttl): void
     {
         $this->start();
-        $json = (string) json_encode($data, JSON_UNESCAPED_UNICODE);
+        if ($this->isUnannounced) {
+            $this->renewId();
+        }
         $_SESSION[self::SLOT]['transient'][$slot] = [
-            'secret' => Crypto::encrypt($json, $this->key(), 'transient|' . $slot),
+            'secret' => $this->seal($data, 'transient|' . $slot),
             'expires' => time() + max(1, $ttl),
             'attempts' => 0,
         ];
@@ -188,9 +208,8 @@ final class SessionManager
             $this->forgetTransient($slot);
             return null;
         }
-        $plain = Crypto::decrypt((string) $entry['secret'], $this->key(), 'transient|' . $slot);
-        $data = $plain === null ? null : json_decode($plain, true);
-        if (!is_array($data)) {
+        $data = $this->unseal((string) $entry['secret'], 'transient|' . $slot);
+        if ($data === null) {
             $this->forgetTransient($slot);
             return null;
         }
@@ -220,7 +239,7 @@ final class SessionManager
         $this->start();
         $_SESSION[self::SLOT]['connections'] = [];
         $_SESSION[self::SLOT]['transient'] = [];
-        session_regenerate_id(true);
+        $this->renewId();
         $this->csrf()->regenerate();
         // New key cookie: anything encrypted under the old key (copies of the session) is dead.
         $this->issueKey();
@@ -244,6 +263,20 @@ final class SessionManager
         }
     }
 
+    /** Encrypt under the key cookie. Not JSON: passwords and file names need not be UTF-8. */
+    private function seal(array $data, string $purpose): string
+    {
+        return Crypto::encrypt(serialize($data), $this->key(), $purpose);
+    }
+
+    /** @return array<string,mixed>|null null: not encrypted with this key for this purpose */
+    private function unseal(string $secret, string $purpose): ?array
+    {
+        $plain = Crypto::decrypt($secret, $this->key(), $purpose);
+        $data = $plain === null ? null : @unserialize($plain, ['allowed_classes' => false]);
+        return is_array($data) ? $data : null;
+    }
+
     private function key(): string
     {
         if ($this->key === null) {
@@ -256,11 +289,12 @@ final class SessionManager
     {
         $cookie = $_COOKIE[self::KEY_COOKIE] ?? '';
         $raw = is_string($cookie) ? base64_decode(strtr($cookie, '-_', '+/'), true) : false;
-        if ($raw !== false && strlen($raw) === Crypto::KEY_BYTES) {
+        $known = (string) ($_SESSION[self::SLOT]['key_hash'] ?? '');
+        if ($raw !== false && $known !== '' && hash_equals($known, hash('sha256', $raw))) {
             $this->key = $raw;
             return;
         }
-        // New key: anything encrypted with an older key is unrecoverable, so drop it.
+        // New session, or its key is lost: what was encrypted with it is unrecoverable, so drop it.
         $_SESSION[self::SLOT]['connections'] = [];
         $_SESSION[self::SLOT]['transient'] = [];
         $this->issueKey();
@@ -269,11 +303,18 @@ final class SessionManager
     private function issueKey(): void
     {
         $this->key = Crypto::generateKey();
-        $encoded = rtrim(strtr(base64_encode($this->key), '+/', '-_'), '=');
-        if (!headers_sent()) {
-            setcookie(self::KEY_COOKIE, $encoded, $this->cookieOptions());
+        $_SESSION[self::SLOT]['key_hash'] = hash('sha256', $this->key);
+        $_COOKIE[self::KEY_COOKIE] = rtrim(strtr(base64_encode($this->key), '+/', '-_'), '=');
+        if (!$this->isUnannounced) {
+            $this->sendKey();
         }
-        $_COOKIE[self::KEY_COOKIE] = $encoded;
+    }
+
+    private function sendKey(): void
+    {
+        if (!headers_sent()) {
+            setcookie(self::KEY_COOKIE, (string) $_COOKIE[self::KEY_COOKIE], $this->cookieOptions());
+        }
     }
 
     private function enforceIdleTimeout(): void

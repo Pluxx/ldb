@@ -11,6 +11,8 @@ test('columnKind from the type, else from the values', () => {
   assert.equal(columnKind('timestamp with time zone'), 'date');
   assert.equal(columnKind('date'), 'date');
   assert.equal(columnKind('interval'), 'text');
+  assert.equal(columnKind('longlong'), 'number'); // result sets of MySQL
+  assert.equal(columnKind('longtext'), 'text');
   assert.equal(columnKind('varchar(20)'), 'text');
   assert.equal(columnKind('bit(1)'), 'text');
   assert.equal(columnKind('longlong'), 'number');

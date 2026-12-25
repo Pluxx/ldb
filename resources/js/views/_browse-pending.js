@@ -49,6 +49,7 @@ export function createPendingChanges({ state, base, readOnly, grid, onChange, re
   const { pending } = state;
   let batch = storage.get(MODE_KEY) !== 'immediate';
   let announced = 0;
+  let reviewing = null; // one at a time: the same changes must not be applied twice
   const bar = h('div', { 'data-toast-avoid': true, class: 'reveal reveal-up border-t border-border bg-surface px-3 py-2 sm:px-4', role: 'region', 'aria-label': t('browse.pending.label'), hidden: true });
 
   const hasPending = () => batch && !readOnly && pending.count() > 0;
@@ -106,14 +107,24 @@ export function createPendingChanges({ state, base, readOnly, grid, onChange, re
     grid.redraw();
   }
 
+  /** What is typed in an open cell editor counts, too: losing the focus stages it. */
+  function commitOpenEditor() {
+    if (document.activeElement?.classList?.contains('dg-editor')) document.activeElement.blur();
+  }
+
   /**
    * Preview the batch, show the SQL review dialog and apply on confirm.
    * @param {{reload?: boolean}} [opts]  reload=false when the caller loads anyway (paging …)
    * @returns {Promise<boolean>} true when applied
    */
-  async function review(opts = {}) {
+  function review(opts) {
+    reviewing ??= previewAndApply(opts).finally(() => { reviewing = null; });
+    return reviewing;
+  }
+
+  async function previewAndApply(opts = {}) {
+    commitOpenEditor();
     if (!hasPending()) return false;
-    if (document.activeElement?.classList?.contains('dg-editor')) document.activeElement.blur(); // commit the open cell editor first
     const { changes, rows } = pending.toChanges();
     let prev;
     try {
@@ -123,6 +134,8 @@ export function createPendingChanges({ state, base, readOnly, grid, onChange, re
       toastError(e, t('browse.pending.previewFailed'));
       return false;
     }
+    commitOpenEditor();
+    if (JSON.stringify(pending.toChanges().changes) !== JSON.stringify(changes)) return previewAndApply(opts); // edited meanwhile
     pending.setFailed(null);
     grid.redraw();
     const res = await reviewSqlDialog({
@@ -255,26 +268,27 @@ export function createPendingChanges({ state, base, readOnly, grid, onChange, re
     ],
 
     /**
-     * Guard pending changes on reload / close tab and in-app navigation; Ctrl/Cmd+S reviews them.
+     * Ask about pending changes before the page is left; Ctrl/Cmd+S reviews them.
      * @param {HTMLElement} view
-     * @returns {() => void} remove the guards
+     * @returns {() => void} remove the shortcut
      */
     installGuards(view) {
-      const onBeforeUnload = (e) => { if (hasPending()) { e.preventDefault(); e.returnValue = ''; } };
       const onKey = (e) => {
         if (!modKey(e) || e.altKey || (e.key !== 's' && e.key !== 'S') || readOnly || !view.isConnected) return;
         e.preventDefault();
         if (document.querySelector('dialog[open]')) return;
         review();
       };
-      window.addEventListener('beforeunload', onBeforeUnload);
       window.addEventListener('keydown', onKey, true);
-      setLeaveGuard(() => resolve());
-      return () => {
-        window.removeEventListener('beforeunload', onBeforeUnload);
-        window.removeEventListener('keydown', onKey, true);
-        setLeaveGuard(null);
-      };
+      setLeaveGuard(view, {
+        dirty: () => { commitOpenEditor(); return hasPending(); },
+        confirm: async () => {
+          const leave = await resolve();
+          if (!leave && document.activeElement === document.body) grid.focus(); // the cell editor is gone
+          return leave;
+        },
+      });
+      return () => window.removeEventListener('keydown', onKey, true);
     },
   };
 }

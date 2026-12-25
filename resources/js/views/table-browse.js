@@ -176,7 +176,7 @@ export default {
         onSelectionChange: (sel) => { state.selection = sel; toolbar.update(); },
         onFkClick: (col, value) => navigate(href.table(conn, db, schema, col.fk.table, 'browse', { where: JSON.stringify([{ column: col.fk.column, op: '=', value }]) })),
         onDeleteKey: (idx) => deleteRows(idx),
-        onRowOpen: (di) => { if (ro) return; grid.clearSelection(); state.selection = [di]; rowForm('edit'); },
+        onRowOpen: (di) => { if (!ro) rowForm('edit', di); },
         rowMenu: (idx, ci, value) => [...filterMenuItems(ci, value), ...referenceMenuItems(idx), ...(ro ? [] : [{ separator: true }, ...rowMenuItems(idx, ci, value)])],
         className: 'min-h-0 flex-1',
       });
@@ -279,11 +279,10 @@ export default {
       } catch (e) { toastError(e); } finally { isFormOpen = false; }
     }
 
-    const rowForm = (mode) => withTableInfo((info) => openRow(mode, info));
+    const rowForm = (mode, di = state.selection[0]) => withTableInfo((info) => openRow(mode, info, di));
     const setInRows = (rows, ci, value) => withTableInfo((info) => openSetInRows(info, rows, ci, value));
 
-    async function openRow(mode, info) {
-      const di = state.selection[0];
+    async function openRow(mode, info, di) {
       const row = mode === 'insert' ? null : state.rows()[di];
       if (mode !== 'insert' && !row) return;
       if (mode === 'edit' && edits.isDeleted(di)) { toast.warning(t('browse.pending.rowDeleted')); return; }
@@ -331,7 +330,7 @@ export default {
 
     async function deleteRows(idx) {
       if (!idx.length || ro) return;
-      if (!state.canWrite()) { toast.warning(t('browse.noPrimaryKey')); return; }
+      if (!state.canChange(idx)) { toast.warning(t('browse.noPrimaryKey')); return; }
       if (edits.isBatch()) { edits.toggleDelete(idx); return; }
       const ok = await confirmDialog({ title: plural('browse.deleteRows', idx.length), message: plural('browse.deleteConfirm', idx.length), danger: true, confirmLabel: t('common.delete') });
       if (!ok) return;
@@ -351,12 +350,12 @@ export default {
       const single = idx.length === 1;
       const allDeleted = idx.length > 0 && idx.every((di) => edits.isDeleted(di));
       return [
-        { label: t('browse.editRow'), icon: 'pencil', disabled: !state.canWrite() || !single, onSelect: () => { state.selection = idx; rowForm('edit'); } },
-        { label: t('browse.duplicate'), icon: 'copy-plus', disabled: !single, onSelect: () => { state.selection = idx; rowForm('duplicate'); } },
+        { label: t('browse.editRow'), icon: 'pencil', disabled: !state.canChange(idx) || !single, onSelect: () => rowForm('edit', idx[0]) },
+        { label: t('browse.duplicate'), icon: 'copy-plus', disabled: !single, onSelect: () => rowForm('duplicate', idx[0]) },
         ...(canSetInRows ? [{ label: t('browse.setSelected', { column: column.name }), icon: 'rows', dir: 'auto', onSelect: () => setInRows(settable, ci, value) }] : []),
         allDeleted
           ? { label: plural('browse.pending.restoreRows', idx.length), icon: 'history', onSelect: () => deleteRows(idx) }
-          : { label: plural('browse.deleteRows', idx.length), icon: 'trash', danger: true, disabled: !state.canWrite(), onSelect: () => deleteRows(idx) },
+          : { label: plural('browse.deleteRows', idx.length), icon: 'trash', danger: true, disabled: !state.canChange(idx), onSelect: () => deleteRows(idx) },
         ...edits.revertMenuItems(idx, ci),
       ];
     }
@@ -380,6 +379,7 @@ export default {
      *   lastPage: the server counts the rows and answers with the last page
      */
     async function load(opts = {}) {
+      if (myGen !== gen) return; // left, e.g. while a row was being saved
       abort?.abort();
       abort = new AbortController();
       const my = abort;
@@ -409,7 +409,7 @@ export default {
 
     function showResult(res, { selectKeys, quiet }) {
       state.result = res;
-      const moved = !!shown && shown.page !== state.page; // another page starts at its first row
+      const moved = !!shown && ['page', 'perPage', 'order', 'filters', 'search'].some((k) => shown[k] !== state[k]); // other rows start at the first one
       shown = { page: state.page, perPage: state.perPage, order: state.order, filters: state.filters, search: state.search };
       state.selection = [];
       grid.setEmptyMessage(null);

@@ -35,7 +35,7 @@ final class AuthController extends AbstractController
                 'theme_default' => (string) $this->config->get('theme_default', 'system'),
                 'max_rows_browse' => $this->config->int('max_rows_browse', 1000),
                 'upload_max' => $this->uploadMax(),
-                'twofa_available' => TwoFactorStore::secretKey($this->config) !== null,
+                'twofa_available' => TwoFactorStore::fromConfig($this->config) !== null,
             ],
         ];
     }

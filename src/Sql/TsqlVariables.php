@@ -11,7 +11,8 @@ namespace Ldb\Sql;
 final class TsqlVariables
 {
     /** A literal, quoted name or comment, or (as "name") a word or variable. */
-    private const TOKEN = '/\'(?:[^\']++|\'\')*+\'|"(?:[^"]++|"")*+"|\[(?:[^\]]++|\]\])*+\]|--[^\n]*+|\/\*.*?\*\/'
+    private const TOKEN = '/\'(?:[^\']++|\'\')*+\'|"(?:[^"]++|"")*+"|\[(?:[^\]]++|\]\])*+\]|--[^\n]*+'
+        . '|(?<comment>\/\*(?:[^*\/]++|(?&comment)|\*(?!\/)|\/(?!\*))*+\*\/)'
         . '|(?<name>[@\w#$\x80-\xFF]++)/s';
 
     /** These must be the first statement of a batch, so nothing can be put in front of them. */

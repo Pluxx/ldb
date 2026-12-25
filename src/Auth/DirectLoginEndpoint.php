@@ -122,11 +122,11 @@ final class DirectLoginEndpoint
 
     /**
      * For SQLite, `database` is the file path, while the app names the database after the file
-     * (basename): open that one.
+     * (basename): open that one (also used by SsoEndpoint).
      * @param array<string,mixed> $target
      * @return array<string,mixed>
      */
-    private static function sqliteTarget(array $target, SessionManager $session, string $conn): array
+    public static function sqliteTarget(array $target, SessionManager $session, string $conn): array
     {
         if (!isset($target['database'])) {
             return $target;

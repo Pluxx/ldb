@@ -15,20 +15,35 @@ import { newRunId, cancelRun } from './_run-cancel.js';
  * @param {boolean} o.canCancel
  * @param {ReturnType<typeof import('./_sql-results.js').createResultsPane>} o.results
  * @param {() => void} o.onRun  Run was clicked
+ * @param {() => boolean} o.hasSelection  Run takes the selection, else the whole script
  */
-export function createRunControl({ conn, canCancel, results, onRun }) {
+export function createRunControl({ conn, canCancel, results, onRun, hasSelection }) {
   /** @type {null|{tabId: string, runId: string, started: number, stopping: boolean}} */
   let current = null;
   const mod = isMac() ? '⌘' : 'Ctrl';
-  const idle = [icon('play'), h('span', {}, t('sql.run')), h('kbd', { class: 'kbd hidden lg:inline-flex' }, `${mod}↵`)];
+  const label = h('span', {});
+  const keys = h('kbd', { class: 'kbd tb-label tb-label-low hidden lg:inline-flex', 'aria-hidden': 'true' }); // announced through aria-keyshortcuts
+  const idle = [icon('play'), label, keys];
   const button = h('button', { type: 'button', onClick: () => (current ? stop() : onRun()) });
+
+  /** The button says what it will run, with the shortcut that does the same. */
+  function showScope() {
+    if (current) return;
+    const selection = hasSelection();
+    const text = t(selection ? 'sql.runSelection' : 'sql.runAll');
+    if (label.textContent === text) return;
+    label.textContent = text;
+    keys.textContent = selection ? `${mod}↵` : `${mod}⇧↵`;
+    button.setAttribute('aria-keyshortcuts', `${isMac() ? 'Meta' : 'Control'}+${selection ? '' : 'Shift+'}Enter`);
+  }
 
   function update() {
     if (!current) {
       button.className = 'btn btn-primary btn-sm';
       button.disabled = false;
       button.title = t('sql.runTitle', { one: `${mod}+Enter`, all: `${mod}+Shift+Enter` });
-      button.setAttribute('aria-keyshortcuts', isMac() ? 'Meta+Enter' : 'Control+Enter');
+      label.textContent = '';
+      showScope();
       setChildren(button, ...idle);
       return;
     }
@@ -70,6 +85,7 @@ export function createRunControl({ conn, canCancel, results, onRun }) {
   return {
     button,
     stop,
+    showScope,
     isRunning: () => !!current,
     /** @param {string} tabId  editor tab the run belongs to */
     begin(tabId) {

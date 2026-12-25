@@ -88,16 +88,22 @@ final class PgSqlDump
                     . $this->db->quoteTable($table) . '.' . $this->db->quoteIdentifier($column) . ';';
             }
         }
-        return $this->showCreate->tableForDump($table, $serial, $identity) . $ownership;
+        return $this->showCreate->tableForDump($table, $serial, $identity) . $ownership . rtrim("\n" . $this->indexComments($this->oid($table)));
     }
 
     /** CREATE TABLE … PARTITION OF for all levels below a table. Created after the parent's indexes, which they inherit. */
-    public function partitions(string $table, bool $ifNotExists): string
+    public function partitions(string $table): string
     {
-        return $this->partitionsOf($this->oid($table), $this->db->quoteTable($table), 'CREATE TABLE ' . ($ifNotExists ? 'IF NOT EXISTS ' : ''));
+        return $this->partitionsOf($this->oid($table), $this->db->quoteTable($table));
     }
 
-    private function partitionsOf(int $parentOid, string $parent, string $create): string
+    /** IF NOT EXISTS would skip only the table, and its indexes and constraints would fail. */
+    public function unlessExists(string $table, string $sql): string
+    {
+        return self::doBlock('IF to_regclass(' . $this->db->quoteLiteral($this->db->quoteTable($table)) . ") IS NULL THEN\n" . $sql . 'END IF;');
+    }
+
+    private function partitionsOf(int $parentOid, string $parent): string
     {
         $sql = '';
         foreach ($this->db->fetchAll(
@@ -112,11 +118,11 @@ final class PgSqlDump
                 $sql .= '-- Not included: partition ' . self::oneLine($partition['relname']) . " is a foreign table\n";
                 continue;
             }
-            $sql .= $create . $name . ' PARTITION OF ' . $parent . ' ' . $partition['bound']
+            $sql .= 'CREATE TABLE ' . $name . ' PARTITION OF ' . $parent . ' ' . $partition['bound']
                 . ($partition['partition_key'] === null ? '' : ' PARTITION BY ' . $partition['partition_key']) . ";\n"
                 . $this->ownPartitionParts((int) $partition['oid'], $name)
                 . ($partition['comment'] === null ? '' : 'COMMENT ON TABLE ' . $name . ' IS ' . $this->db->quoteLiteral($partition['comment']) . ";\n")
-                . $this->partitionsOf((int) $partition['oid'], $name, $create);
+                . $this->partitionsOf((int) $partition['oid'], $name);
         }
         return $sql;
     }
@@ -126,8 +132,8 @@ final class PgSqlDump
     {
         $sql = '';
         foreach ($this->db->fetchAll(
-            "SELECT conname, pg_get_constraintdef(oid, true) AS def FROM pg_constraint
-             WHERE conrelid = ? AND contype IN ('p','u','c','x','f') AND coninhcount = 0 ORDER BY contype = 'f', conname",
+            "SELECT conname, pg_get_constraintdef(oid, true) AS def FROM pg_constraint c
+             WHERE conrelid = ? AND contype IN ('p','u','c','x','f') AND coninhcount = 0 AND " . PgSqlCatalog::IS_OWN_CONSTRAINT . " ORDER BY contype = 'f', conname",
             [$oid],
         ) as $constraint) {
             $sql .= 'ALTER TABLE ' . $name . ' ADD CONSTRAINT ' . $this->db->quoteIdentifier($constraint['conname']) . ' ' . $constraint['def'] . ";\n";
@@ -147,6 +153,22 @@ final class PgSqlDump
             [$oid],
         ) as $index) {
             $sql .= $index['def'] . ";\n";
+        }
+        return $sql . $this->indexComments($oid);
+    }
+
+    /** Comments of the indexes that belong to this table alone, those of constraints included. */
+    private function indexComments(int $oid): string
+    {
+        $sql = '';
+        foreach ($this->db->fetchAll(
+            "SELECT n.nspname, i.relname, obj_description(i.oid, 'pg_class') AS comment
+             FROM pg_index ix JOIN pg_class i ON i.oid = ix.indexrelid JOIN pg_namespace n ON n.oid = i.relnamespace
+             WHERE ix.indrelid = ? AND NOT i.relispartition AND obj_description(i.oid, 'pg_class') IS NOT NULL ORDER BY i.relname",
+            [$oid],
+        ) as $index) {
+            $sql .= 'COMMENT ON INDEX ' . $this->db->quoteIdentifier($index['nspname']) . '.' . $this->db->quoteIdentifier($index['relname'])
+                . ' IS ' . $this->db->quoteLiteral($index['comment']) . ";\n";
         }
         return $sql;
     }
@@ -231,11 +253,15 @@ final class PgSqlDump
                 UNION SELECT i.inhrelid FROM pg_inherits i JOIN rel ON rel.oid = i.inhparent
                       JOIN pg_class p ON p.oid = i.inhrelid AND p.relispartition AND p.relkind <> 'f'
              )
-             SELECT t.tgname, pg_get_triggerdef(t.oid, true) AS def FROM pg_trigger t JOIN rel ON rel.oid = t.tgrelid
+             SELECT t.tgname, t.tgenabled, t.tgrelid::regclass::text AS rel, pg_get_triggerdef(t.oid, true) AS def FROM pg_trigger t JOIN rel ON rel.oid = t.tgrelid
              WHERE NOT t.tgisinternal AND NOT ($isCopy) ORDER BY t.tgrelid::regclass::text, t.tgname",
             [$this->db->schemaName(), json_encode($this->tables)],
         ) as $trigger) {
             $sql .= "\n-- Trigger " . self::oneLine($trigger['tgname']) . "\n" . $trigger['def'] . ";\n";
+            $state = ['D' => 'DISABLE', 'R' => 'ENABLE REPLICA', 'A' => 'ENABLE ALWAYS'][$trigger['tgenabled']] ?? null;
+            if ($state !== null) {
+                $sql .= 'ALTER TABLE ' . $trigger['rel'] . ' ' . $state . ' TRIGGER ' . $this->db->quoteIdentifier($trigger['tgname']) . ";\n";
+            }
         }
         return $sql;
     }
@@ -290,10 +316,10 @@ final class PgSqlDump
         return array_intersect($tables, $this->tables) !== [];
     }
 
-    /** Whether "serial" in the CREATE TABLE creates exactly this sequence. */
+    /** Whether "serial" in the CREATE TABLE creates exactly this sequence and column (serial means NOT NULL, too). */
     private static function isPlainSerial(array $sequence): bool
     {
-        return $sequence['table'] !== null && !$sequence['identity']
+        return $sequence['table'] !== null && !$sequence['identity'] && $sequence['notnull']
             && $sequence['name'] === $sequence['table'] . '_' . $sequence['column'] . '_seq'
             && in_array($sequence['table'], $sequence['used_by'], true)
             && self::hasDefaultOptions($sequence);

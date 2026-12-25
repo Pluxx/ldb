@@ -59,7 +59,7 @@ How LDB deals with versions:
   the server has it. Otherwise the option is hidden or LDB uses a fallback. Examples:
   - MySQL 8.0.11 to 8.0.15 accept `CHECK` constraints but do not store them, so the schema diff
     does not compare them. `EXPLAIN FORMAT=TREE` needs 8.0.16, `EXPLAIN ANALYZE` 8.0.18 and
-    functional index parts 8.0.13.
+    functional index parts and expressions as default value 8.0.13.
   - MariaDB before 10.4 has no account locking and no password expiry; the privileges editor hides
     both options.
   - PostgreSQL before 12 has no generated columns, and before 14 a trigger is replaced by drop and
@@ -75,6 +75,8 @@ How LDB deals with versions:
 ### Requirements
 
 - PHP 7.4 to 8.5 with `pdo`, `json`, `openssl` and `mbstring`.
+  With PHP before 8.1, the SQL editor and the export of a query result show SQLite `REAL` values with 15
+  digits only. Browsing, editing and exporting tables keep all digits.
 - The PDO driver for each engine you want to use (table above).
 - Optional extensions: `zlib` (gzip import and export), `zip` (zip import and export),
   `bz2` (bzip2 import), `iconv` (CSV import in non-UTF-8 encodings).
@@ -247,8 +249,9 @@ LDB uses `pdo_sqlsrv` (needs the Microsoft ODBC Driver 17 or 18 for SQL Server) 
 fallback, `pdo_dblib` (FreeTDS). To force FreeTDS for a preset, add `'options' => ['pdo_driver' => 'dblib']`
 to that preset. With ODBC Driver 18 encryption is on by default, and LDB sets
 `TrustServerCertificate=1` unless the preset option `trust_server_certificate` is `false`.
-`pdo_dblib` has one known limitation: an error raised while rows are being returned (for example a division by zero
-or a failed conversion in the select list) gives an empty result instead of an error message.
+`pdo_dblib` has two known limitations: an error raised while rows are being returned (for example a division by zero
+or a failed conversion in the select list) gives an empty result instead of an error message, and `datetime` values are
+read without their fractions of a second, also in exports (`datetime2` is not affected).
 
 On Debian or Ubuntu: install `msodbcsql18` and `unixodbc-dev` from `packages.microsoft.com`, then
 `pecl install sqlsrv pdo_sqlsrv` and enable both extensions. The extension version depends on PHP: 5.10.1 for
@@ -399,7 +402,7 @@ is missing, defaults are used.
 | `secret_key` | `''` | Key (at least 32 bytes) for the encrypted two-factor records. Empty means two-factor authentication is unavailable. |
 | `data_dir` | `null` | Persistent private directory for two-factor records (stored in `<data_dir>/twofa`). Two-factor authentication needs an explicit value. |
 | `twofa_required` | `false` | `true` (every login) or a list of preset ids: logins must set up two-factor authentication before they can use anything. |
-| `sso_bypass_2fa` | `false` | Let SSO links log in to logins that have two-factor authentication enabled. |
+| `sso_bypass_2fa` | `false` | Let SSO links log in to logins that have two-factor authentication enabled, and skip the setup `twofa_required` asks for. |
 | `twofa_max_failures` | `10` | Wrong second-factor codes per login before a lockout. |
 | `twofa_window` | `900` | The lockout window, in seconds. |
 
@@ -548,7 +551,14 @@ and a **Back** link. The switcher lists all connections; select one to jump to i
 - **Disconnect** (connection switcher) ends only the current connection.
 - **Log out** (the icon at the right end of the top bar) ends all connections.
 - After `session_idle_timeout` seconds without activity (default 30 minutes), LDB drops the
-  connections. The next action shows **Your session has expired. Please log in again.**
+  connections. The next action shows **Your session has expired. Please log in again.** After logging in you are back on
+  the page you were on. If the page holds input that is not saved (pending changes, a new table, an open form), LDB asks
+  for the password in a dialog instead: the page and your input stay, and you repeat the last action. After **Cancel** the
+  input also stays, and the next request asks again. For SQLite the dialog also asks for the database file and refuses another
+  file of the same name. If the login must set up two-factor authentication first, that opens in a new tab.
+- Leaving a page with unsaved input asks first, whether by a link, Back or Forward, the command palette, a change of
+  language or logging out: pending row, structure and privilege changes, a new table that is not created yet, a
+  filled-in row form, and the editor for routines, triggers and events. Reloading or closing the browser tab shows the browser's own warning.
 
 ### 4.6 Links and reconnecting
 
@@ -777,9 +787,12 @@ value. **Set to NULL** (context menu) writes NULL for nullable columns.
 **Row form.** **Insert** opens a form with a field per column: `auto` for auto-increment
 columns, `DEFAULT`, a NULL checkbox (**Set {column} to NULL**), true/false for booleans, and for
 foreign-key columns a suggestion list from the referenced table (**Suggestions from {table}**).
+Types with a time zone have a text field, so that the offset can be entered. In an existing row, clearing a number, date or
+another value that is not text writes NULL if the column allows it.
 **Edit** (or **Edit row…** in the row menu) opens the same form for
 the selected row; **Duplicate** opens it prefilled with the row's values. The **Insert** tab of
-the table opens the insert form directly.
+the table opens the insert form directly. Once something is entered, closing the form with Esc, the X or a
+click beside it, and leaving the page, ask first; **Cancel** closes it at once.
 
 **Selecting rows.** Click the checkbox of a row, or use Space. Shift+click selects a range,
 Ctrl+click toggles one row, Ctrl+A selects all rows on the page.
@@ -836,7 +849,8 @@ value**.
 **Copy as SQL INSERT** builds one multi-row `INSERT` (SQL Server: one statement per 1,000 rows)
 with string literals in the connection's dialect: MySQL/MariaDB escape backslashes, SQL Server
 uses `N'…'` for non-ASCII text, PostgreSQL writes booleans as `TRUE`/`FALSE`. Big integers and
-decimals of numeric columns stay unquoted. Binary values become `NULL` (they are not loaded).
+decimals of numeric columns stay unquoted. Binary values become `NULL` (they are not loaded). Computed columns are left
+out; identity values are kept (SQL Server: with `SET IDENTITY_INSERT`).
 
 **Copy as SQL UPDATE** writes one `UPDATE` per row and **Copy as SQL WHERE** a condition that finds the rows, both by primary
 key (only offered when the table has one). Binary, generated and auto-increment columns are left out.
@@ -884,14 +898,15 @@ table.
 ### 7.1 Editor and toolbar
 
 - **Database** selector: the database the statements run against (**(no database)** if none).
-- **Run**: runs the selection, or the whole editor content when nothing is selected.
+- **Run all** runs the whole editor content; with a selection the button reads **Run selection** and runs only that.
 - **Transaction mode** (see [7.4](#74-transaction-modes)).
 - **Explain**, **Format**, **Save current query** (the bookmark button), **Copy link to query**, **Row limit** (**Limit 100 / 1,000 / 5,000 / 10,000**).
 - **History** and **Saved queries** open side panels.
 - The gear (**Editor settings**) offers **Save query**, **Copy link to query** and the toggle
   **Confirm risky statements**.
-- Query tabs: **New tab** adds one; double-click a tab to rename it; the x closes it. The tabs and
-  their text are kept in the browser. Drag the divider between editor and results to resize it, or click it to
+- Query tabs: **New tab** adds one; double-click a tab to rename it; the x closes it (**Undo** in the message brings a
+  tab with text back). The tabs and their text are kept in the browser, separately for each server (driver, host and
+  port). Several windows on the same server share them. Drag the divider between editor and results to resize it, or click it to
   step through four sizes.
 
 The editor highlights SQL, closes brackets and quotes automatically, and works with IME input.
@@ -902,7 +917,7 @@ Procedure and trigger bodies with `BEGIN … END` need no `DELIMITER` command; a
 
 - **Ctrl+Enter** runs the selection, or the statement under the cursor when nothing is selected.
 - **Ctrl+Shift+Enter** runs the whole script.
-- The **Run** button runs the selection, or everything when nothing is selected.
+- The button runs the selection (**Run selection**), or everything when nothing is selected (**Run all**).
 
 You can run several statements at once, separated by `;`. Each statement's outcome appears as a
 tab in the results (**Result 1**, **Result 2**, …; failures show **Error N**). A header shows the
@@ -910,12 +925,13 @@ number of rows (or **N rows affected**), the duration, an **Insert ID** where th
 one, and the SQL. **Truncated** means the row limit was hit; raise **Row limit** or add `LIMIT`.
 Statements that return several result sets (for example procedure calls) show **N result sets**
 as separate result sets, each with its own **Export** menu (**Copy as TSV**, **Copy as JSON**,
-**Download CSV**, **Download JSON**, **Download TSV**) in the set's header, so every set can be exported. The first
+**Download CSV**, **Download JSON**, **Download TSV**) in the set's header, so every set can be exported. CSV and TSV files get an
+apostrophe before text that a spreadsheet would run as a formula; copied text is exact. The first
 set's menu also has **Export result…** (there is no separate **Export** in the result header then).
 
 If you switch to another browser tab, the title of the LDB tab shows when the query is done (`✓ 12 rows`).
 
-While a query runs the **Run** button turns into **Stop** and a timer is shown. See
+While a query runs the button turns into **Stop** and a timer is shown. See
 [7.5](#75-stopping-queries).
 
 **Results menu.** **Export** in the result header offers **Copy as TSV**, **Copy as JSON**,
@@ -959,8 +975,18 @@ Limits you must know:
   SQL Server run DDL inside the transaction.
 - Procedure calls (`CALL` on MySQL, `EXEC` on SQL Server) produce a warning: the procedure may
   commit by itself.
+- `EXECUTE` on MySQL and MariaDB runs a text LDB cannot check beforehand, which may be DDL. It is refused in
+  Dry run and gives a warning in Atomic mode.
 - Changes to non-transactional tables (such as MyISAM) and sequence or auto-increment counters
   are not rolled back.
+
+**SQL Server batches.** Statements that share a variable (`DECLARE @x …`) are sent together, from the declaration
+to the last use, also when you run only one of them with Ctrl/Cmd+Enter. With `GO` lines, each part between them is one batch;
+`GO 5` runs it five times (at most 1,000; imports refuse a count). A run stops at the first error inside a batch
+too; what the batch did before it stays saved in Auto-commit mode, but its results are not shown. Batches with `TRY … CATCH` or
+`SET XACT_ABORT` and plain procedure calls keep the behaviour their author chose, and `RAISERROR` does not stop a batch.
+
+One statement or batch shows at most 100 results; a warning tells how many more there were.
 
 ### 7.5 Stopping queries
 
@@ -975,7 +1001,8 @@ Stop ends the whole session (`KILL`), which needs the `ALTER ANY CONNECTION` per
 
 Before running, LDB checks the SQL for statements that can destroy data and asks **Run risky
 statements?** with the reasons: `DELETE` without `WHERE`, `UPDATE` without `WHERE`, `DROP`,
-`TRUNCATE`, and `ALTER TABLE … DROP`. Choose **Run anyway** to continue. The check is skipped in
+`TRUNCATE`, and `ALTER TABLE … DROP`. This includes the statement behind an
+`EXPLAIN ANALYZE`, which really runs. Choose **Run anyway** to continue. The check is skipped in
 Dry run mode. Switch it off with the gear → **Confirm risky statements**.
 
 ### 7.7 History
@@ -1012,9 +1039,11 @@ query in a new tab. It is never run automatically.
 
 ### 7.10 EXPLAIN
 
-**Explain** shows the execution plan of the selection, or of the statement under the cursor (the
-first statement if there are several), in a result tab labelled **Explain**. The statement itself
+**Explain** shows the execution plan of the selection, or of the statement under the cursor, in a result
+tab labelled **Explain**. Several statements at once are refused. The statement itself
 is not executed. On read-only connections the same read-only checks as for the SQL editor apply.
+On PostgreSQL you can also select a whole `EXPLAIN (…)`: with `ANALYZE` it runs the statement, but in a read-only
+transaction, so only for statements that read. To measure an `UPDATE` or `DELETE`, use **Run** in Dry run mode.
 
 ### 7.11 Editable results
 
@@ -1036,7 +1065,10 @@ Every change is *staged*, not executed. A bar appears with **N pending changes**
 and **Review & apply**. **Review & apply** shows the generated SQL in **Review changes to
 {table}**; **Execute** runs it, **Copy SQL** copies it. A warning is shown when columns, indexes or
 constraints are dropped (**Data in dropped columns is lost.**). Staged changes can be undone
-individually (**Undo**).
+individually (**Undo**). New indexes, foreign keys and positions follow a column you rename; if you drop the column,
+its staged indexes and foreign keys go with it and LDB names them. If a statement fails, nothing is applied. Only MySQL and MariaDB commit each
+statement at once: when foreign keys and other changes are applied together, LDB tells how many
+statements stay applied (**Applied before the error**) and keeps the rest staged.
 
 **Columns.**
 - **Add column** adds a row; the pencil (**Edit column**) opens the full column form. Fields:
@@ -1048,6 +1080,12 @@ individually (**Undo**).
   **Copy name** and **Drop column**.
 - Renaming a column is done by changing its **Name** in the edit form.
 - Generated columns keep their expression unchanged.
+- What the form does not show (display widths, `ZEROFILL`, the precision of an `interval`, …) stays as it is
+  unless you change the type.
+- PostgreSQL: the sequence of a `serial` column follows a change of its type and is dropped with **Auto increment**.
+- SQLite changes most things only by copying the table. Constraints, comments, indexes, triggers and the
+  `AUTOINCREMENT` counter are taken over as they were written. Virtual tables cannot be changed, and before
+  SQLite 3.25 a column that views, triggers or other tables use cannot be renamed.
 
 **Indexes.** **Add index**: **Name**, **Kind** (**Index**, **Unique**, **Primary key**,
 **Full-text**, **Spatial**, depending on the engine), **Columns** (with **Add column…**), and an
@@ -1067,7 +1105,7 @@ keys in other tables that point to this table.
 
 **New table** (database overview, sidebar menu, or **Create table in {db}** in the palette)
 opens a form: **Table name**, the column editor (tick **PK** for primary key columns; the sliders
-button opens collation and more options), indexes, foreign keys and options. The **SQL preview**
+button opens collation and more options; on phones tap a column to edit it, with **Primary key**), indexes, foreign keys and options. The **SQL preview**
 updates as you type. **Create table** runs it and opens the new table's structure. Engine
 specific options (for example SQLite `WITHOUT ROWID` and `STRICT`) appear where supported.
 
@@ -1077,9 +1115,13 @@ The **Operations** tab (not shown for views) contains:
 
 - **Rename table**.
 - **Copy table**: **Structure only** or **Structure and data**, optionally into another database
-  or schema (**Target database** / **Target schema**).
-- **Move table**: copies structure and data to the target, then drops this table. Foreign keys
-  pointing to it and triggers are not moved.
+  or schema (**Target database** / **Target schema**). Indexes, checks and the table's own foreign keys
+  are copied; the names of constraints can differ. What the copy cannot have (triggers, PostgreSQL and SQL
+  Server partitioning, policies, data masks …) is listed before anything is created.
+- **Move table**: moves the table itself to another database (MySQL/MariaDB) or schema (PostgreSQL, SQL
+  Server), with indexes, constraints and foreign keys in both directions. MySQL and MariaDB refuse to move a
+  table that has triggers: drop them first and create them again afterwards. Privileges on the table do not
+  follow it on MySQL/MariaDB, and SQL Server removes them. PostgreSQL leaves partitions in their schema.
 - **Comment, engine and collation**: **Review & save** shows the SQL first.
 - **Maintenance**: MySQL/MariaDB **Optimize**, **Analyze**, **Check**, **Repair** (repair only
   helps MyISAM and Aria tables); PostgreSQL **Vacuum**, **Analyze**, **Optimize**; SQLite
@@ -1087,7 +1129,10 @@ The **Operations** tab (not shown for views) contains:
   **Check**. The result appears in a grid.
 - **Danger zone**: **Empty table** (`DELETE` of all rows; triggers fire and auto-increment
   counters are kept), **Truncate table** (fast removal, resets counters) and **Drop table**.
-  Each asks you to type the table name to confirm.
+  Each asks you to type the table name to confirm. Several tables chosen in the table list are
+  handled in the order their foreign keys need; if one fails, nothing is changed (MySQL/MariaDB:
+  tables already dropped stay dropped). SQLite has no `TRUNCATE`: LDB deletes the rows, so delete
+  triggers fire, and refuses if rows of another table would be deleted or changed with them (`ON DELETE`).
 
 ### 8.4 DDL
 
@@ -1116,15 +1161,22 @@ The editor has a form for the header and an SQL editor for the **Body**:
   events do not run until it is enabled.
 
 The body is sent to the server exactly as written. Buttons: **Save** (Ctrl+S), **Execute**
-(routines), **Copy as SQL**, **Open in SQL editor** and **Drop**.
+(routines), **Copy as SQL**, **Open in SQL editor** and **Drop**. For an existing object the script is what **Save**
+would run: it replaces the object (on MySQL and older MariaDB versions by dropping it first).
 
 **Saving** shows the SQL for review (**Create {name}** / **Save {name}**) before running it.
 Warnings may appear: on engines that cannot replace an object in one step, the object is
 dropped and recreated, which loses privileges granted on it (**The object is dropped and created
 again…**); if creating the new version fails, LDB recreates the previous definition.
+Properties the form does not show are kept: transition tables (`REFERENCING`; if PostgreSQL does not allow them with the
+new timing or events they are removed, and the review says so), disabled / `ALWAYS` / `REPLICA`
+and the comment of PostgreSQL triggers; `EXECUTE AS`, `NOT FOR REPLICATION`, first / last order and the disabled
+state of SQL Server triggers, and `WITH` options of its routines. On MySQL and MariaDB a trigger keeps its place among the
+others of the same event unless you choose another **Order**.
+Error messages of MySQL, MariaDB and PostgreSQL count the lines of the whole statement; LDB adds the line of the body.
 
 **Execute** asks for the input parameters (**Values are sent as bound parameters.**; **Default**
-uses the parameter default), runs the routine and shows its result sets and **Output
+uses the parameter default; numbers and dates need a value or **NULL**), runs the routine and shows its result sets and **Output
 parameters**. **Copy call** copies the call statement. Execution uses the saved version, not
 unsaved edits. Read-only connections can view everything and still execute functions, but cannot
 call procedures.
@@ -1163,7 +1215,7 @@ the NULL count (and the average length), SQL Server `text`/`ntext`/`image` canno
   rows are analyzed as soon as you open the tab; larger tables and views only on request.
 - Tables with more estimated rows than `stats_sample_rows` (default 100,000) are **sampled**:
   PostgreSQL and SQL Server read random pages (`TABLESAMPLE`), MySQL/MariaDB and SQLite the first
-  rows. SQL Server tables smaller than 1,000 data pages (8 MB) also use the first rows, because
+  rows. PostgreSQL and SQL Server tables smaller than 1,000 data pages (8 MB) also use the first rows, because
   sampling whole pages of a small table would return all rows or none. Views always use their first rows. The badge **Sampled (≈ N rows)** says so, and counts
   refer to the sample. **Profile full table** reads every row.
 - The queries are bound by `query_timeout`. **Stop** cancels a running analysis like the SQL
@@ -1193,8 +1245,10 @@ and links use `db@schema`.
 On the server overview, **New database** asks for a **Database name** and, where supported, a
 collation (default **Server default**). Dropping a database (**Drop database**) requires typing its
 name; it is not offered for the system databases of MySQL, MariaDB and SQL Server. SQLite has no server-level database list: to create a new SQLite database, log in with a new
-file name inside an allowed directory (the file is created if its directory exists); there is no
-create or drop action for SQLite files in the interface.
+file name inside an allowed directory. The file is created if its directory exists, its name ends in `.sqlite`,
+`.sqlite3`, `.db` or `.db3`, and the login is not read-only. There is no create or drop action for SQLite files in the interface.
+On PostgreSQL the collation can also be an ICU collation such as `de-DE-x-icu` (PostgreSQL 15 or newer) or a built-in
+one such as `pg_c_utf8` (17 or newer).
 
 ### 9.3 Database settings
 
@@ -1209,9 +1263,12 @@ review before it runs; read-only connections see only the overview.
   block writes on large data; views are skipped. Make a backup first.
 - **Copy database**: creates a new database and copies all tables with data, then views,
   routines, triggers and events (events are disabled in the copy). User privileges are not
-  copied. Objects that could not be copied are listed.
+  copied. Objects that could not be copied are listed. Rows with id 0, zero dates and the `sql_mode` of
+  routines, triggers and events are kept.
 - **Rename database**: MySQL cannot rename a database, so LDB copies it to the new name and then
-  drops the old one, only when everything was copied. Privileges for the old name are not moved.
+  drops the old one, only when everything was copied (not the case for MariaDB sequences and the row history
+  of system-versioned tables). If the old one stays, the events are disabled in the new one. Privileges for the old name are not moved. LDB can only copy what your account
+  sees: the server hides triggers, events and routines from accounts without privileges on them.
 
 **PostgreSQL**
 - **Owner, comment & connection limit** (`-1` means unlimited). Encoding and locale are fixed at
@@ -1242,7 +1299,8 @@ key, foreign key and nullable markers, and the foreign-key relations between the
 - **Navigation**: drag the background to pan; scroll or pinch to zoom; **Zoom in**, **Zoom out**
   and **Fit to screen** are in the toolbar. **Find table…** locates a table. **Keys only** shows
   only key columns. **Highlight relations** emphasises a table's connections (also on hover or
-  focus). **Auto-arrange** discards manual positions and lays tables out automatically.
+  focus). **Auto-arrange** lays tables out automatically; **Undo** in the message brings manual
+  positions back.
 - Drag a table card to move it, or choose **Move table…** in its menu and click the new place. Positions and the view are remembered per connection and database
   in the browser.
 - Click a table (or press Enter) for its menu: **Browse**, **Structure**, **Search**, **DDL**,
@@ -1254,9 +1312,10 @@ key, foreign key and nullable markers, and the foreign-key relations between the
 **Editing relations** (writable connections, engines with foreign keys): drag the handle of a
 column onto a column of another table (**Drag onto a column of another table to create a
 relation**), or use **Link mode**: tap the column that should reference another table, then the
-referenced column or table header. A dialog (**New relation from {table}**) lets you adjust names
+referenced column or table header; where the columns are too small for a finger, the first tap zooms in.
+A dialog (**New relation from {table}**) lets you adjust names
 and actions; a warning appears when the column types differ. Every structural change is shown as
-SQL for review before it runs, and the diagram reloads keeping card positions. Dropping a relation
+SQL for review before it runs; **Cancel** there, also after an error, goes back to the form. The diagram reloads keeping card positions. Dropping a relation
 removes only the foreign key, not data.
 
 ### 9.5 Search in a database
@@ -1286,11 +1345,16 @@ the script but not apply it.
 2. Click **Compare**. LDB reads both schemas and reports **N differences found** (or **No
    differences**). Changes are grouped by object type; expand an object to see each change, and
    **Show definition** to see a side-by-side or unified diff of the DDL (**Diff layout**).
-3. Tick the changes to include. **Select all**, **Select none** and **Deselect destructive**
+   What LDB cannot compare is never counted as equal: a warning **Not compared in …** names it if the two sides
+   differ. On PostgreSQL these are `UNLOGGED`, storage options, partitions, `INHERITS`, `EXCLUDE` constraints, row
+   security and policies, rules, disabled triggers, foreign tables, indexes of materialized views, standalone
+   sequences, domains, types, aggregates and extensions; on SQLite `ON CONFLICT` clauses, descending primary keys and
+   virtual tables; on MariaDB sequences; on MySQL and MariaDB the order of existing triggers.
+3. Tick the changes to include; destructive ones are not ticked at first. **Select all**, **Select none** and **Deselect destructive**
    help. Destructive changes (dropped tables or columns, narrower types, `NOT NULL` on columns
    that contain NULLs) are flagged, with warnings.
 4. Click **Generate script**. The **Migration script** appears in dependency-correct order. You can
-   copy it, **Download .sql**, or **Open in SQL editor**.
+   copy it, **Download .sql**, or **Open in SQL editor**. Ticking other changes removes the script; generate it again.
 5. **Apply to target…** runs it: you choose **All or nothing** (one transaction) or **Statement
    by statement**, then confirm. The script is generated again from the current schemas and
    must match what you reviewed; if the schemas changed, LDB asks you to compare again. MySQL
@@ -1298,6 +1362,15 @@ the script but not apply it.
    before it. Results are listed per statement. Make a backup before applying destructive changes.
 
 SQLite tables that cannot be altered in place are rebuilt by copying the data to a new table.
+
+Good to know:
+- Views, routines and triggers are moved to the name of the target database or schema. Text in quotes is not
+  changed, so check routines that name the source database in dynamic SQL.
+- PostgreSQL routines whose result, argument names or defaults change are dropped and created again, with a warning:
+  privileges granted on them are lost.
+- An object whose source definition you may not read is left as it is in the target.
+- PostgreSQL index and constraint names that look generated (`{table}_…_key`, `_idx`, `_fkey`, `_check`) are not
+  compared, only what they define.
 
 ### 9.7 Insights: sizes, growth and index health
 
@@ -1322,7 +1395,7 @@ users do not see it, and clearing the browser's site data removes it. When stora
 older snapshots are dropped.
 
 **Index health** lists findings, each with an explanation and a **Structure** link to the table:
-- **Duplicate indexes**: identical indexes (same columns, order, direction, type, included
+- **Duplicate indexes**: identical indexes (same columns, order, direction, collation, operator class, type, included
   columns and filter). The strongest one is kept (primary key, then unique constraint, then
   unique index), so dropping the duplicate never removes a constraint.
 - **Redundant indexes**: a plain (non-unique) B-tree index whose columns are the leading columns of
@@ -1359,9 +1432,11 @@ command palette. Both stream data, so large files do not need to fit in memory.
 ### 10.1 Export
 
 **Source**
-- **Whole database**: all tables and views.
+- **Whole database**: all tables and views; as SQL also routines, triggers and events. The page tells what
+  is included.
 - **Selected tables**: a checklist with search, **Select all** and **Select none**, and row counts.
-- **SQL query**: the result of one `SELECT` statement.
+- **SQL query**: the result of one statement that only reads. Statements that write are refused, also
+  inside `WITH` or `EXPLAIN ANALYZE`; they would run again with every download.
 
 **Format** (options appear below the format):
 
@@ -1383,9 +1458,18 @@ prepared the file. Your last options per format are remembered in the browser.
 - **Order**: tables with their data, then routines and views in the order they need each other, then
   triggers and events. Triggers therefore do not fire for imported rows. They are written only with
   **Include routines, triggers and events**; without it, a comment in the dump says that they are missing.
+- **Add IF NOT EXISTS to CREATE TABLE** leaves a table that already exists as it is, with its indexes and partitions.
+  PostgreSQL and SQL Server dumps then check for the table first and run its statements together.
+- **Disable foreign key checks** off: tables and rows are written in the order their foreign keys need (SQL Server and
+  PostgreSQL: always). Tables that refer to each other in a circle still need the checks off.
 - **Columns the server fills itself** (generated, computed, `rowversion`) are left out of the `INSERT`
   statements and computed again by the import.
 - **Binary data** is written as hexadecimal literals, chosen by column type.
+- **MySQL and MariaDB** dumps keep the `sql_mode` of each routine, trigger and event.
+- **SQL Server** dumps create the schema if it is missing and keep disabled triggers and constraints disabled.
+  Not included: sequences, synonyms, user-defined types, XML indexes, partitioning, compression, data masks,
+  system versioning and the type of each value in `sql_variant` columns. Comments (`-- Not included: …`) in the
+  dump name them; create the types and sequences first if tables need them.
 - **PostgreSQL** dumps also contain the schema (created if it is missing), enum types, sequences with their
   current values, and partitions. The import always goes into the schema the dump was made from,
   whatever schema you choose on the import page. An existing enum type or standalone sequence is kept.
@@ -1405,7 +1489,9 @@ Files exported by LDB can be imported again without changes to the data:
   `excel_safe: false`, for files whose text really starts like that.
 - Binary values that are not valid text are written as `base64:` followed by the Base64 data (in SQLite, every
   blob). The import decodes them in binary columns. LDB versions up to 0.2 wrote Base64 without this
-  prefix; such values are imported as text.
+  prefix; such values are imported as text. In SQLite a blob stored in a text column (`TEXT`, `VARCHAR` …) also
+  comes back as that text, and a text starting with `base64:` in a column of another type comes back as a blob:
+  use an SQL export for such tables.
 - Generated columns are exported, but ignored by the import.
 - Text that equals the NULL marker (`\N`) is read as NULL. Choose another marker if your data contains it.
 
@@ -1421,19 +1507,20 @@ check the end of important dumps. If nothing was written yet, you get a normal e
 Import needs a writable connection. The page **Import** has:
 
 **Target**: **Database** (**Choose a target database**; and **Schema** where applicable). For CSV
-files you also pick the existing **Target table**.
+files you also pick the existing **Target table**; until you do, it is the one named like the file.
 
 **File**: drop a file onto the area or click it to choose one. Accepted: `.sql`, `.gz`, `.zip`,
 `.bz2`, `.csv`, `.tsv` and `.txt`. The limit shown is the smaller of `upload_max` and PHP's
 `upload_max_filesize` / `post_max_size`; larger files are rejected (**The file exceeds the upload
 limit of …**). Archives are decompressed as a stream and never extracted to disk. Compressed
-files need the matching PHP extension (`zlib`, `zip`, `bz2`).
+files need the matching PHP extension (`zlib`, `zip`, `bz2`). CSV files can only be compressed with gzip.
 
 **Format**: **SQL** or **CSV**, detected from the file name. You can change it.
 
 **SQL options**
 - **Stop on first error**: otherwise failing statements are reported and the import continues.
-- **Skip statements**: resume an interrupted import: the first N statements are not executed.
+- **Skip statements**: resume an interrupted import: the first N statements are not executed. Choosing
+  another file sets it back to 0, except after **Resume** and **Retry**, see below.
 
 **CSV options**
 - **Encoding**: UTF-8 by default. For files in other encodings, LDB offers Unicode (UTF-8 and
@@ -1441,11 +1528,17 @@ files need the matching PHP extension (`zlib`, `zip`, `bz2`).
   CP949), Vietnamese (Windows-1258), Cyrillic (Windows-1251, KOI8-R, KOI8-U), Arabic, Hebrew,
   Greek, Turkish, Baltic and Central European Windows code pages, and ISO-8859-1 to -15. Converting
   non-UTF-8 files needs the PHP `iconv` extension. When a file is not valid UTF-8 LDB tries
-  encodings that fit your interface language.
+  the encodings of your interface language (for example Shift_JIS in Japanese), then Windows-1252; check
+  the preview.
 - **Delimiter**: **Detect automatically** (shows **Detected: …**), comma, semicolon, tab or pipe.
-  `.tsv` files select tab.
+  `.tsv` files select tab. In compressed files the server detects it.
 - **Enclosure**, **NULL marker** (fields with exactly this text become NULL; default `\N`),
-  **First row contains column names**, **Empty fields become NULL**, **Empty the table first**.
+  **First row contains column names**, **Empty fields become NULL**.
+- **Empty the table first**: replaces all rows, after a confirmation. If any row of the file cannot be
+  imported, or it has none, nothing changes and the old rows stay. MySQL and MariaDB tables without transactions
+  (for example MyISAM) are the exception: they are emptied at once, and the confirmation says so. On MySQL and
+  MariaDB the auto-increment counter continues and delete triggers run. Refused when foreign keys of other tables would
+  delete or change their rows.
 - **Preview and column mapping**: the first rows, decoded in your browser, with a **Table column
   for file column N** selector per file column (or the skip entry). Columns are matched by header
   names automatically when the first row contains names. At least one column must be mapped,
@@ -1456,9 +1549,9 @@ Click **Import**. A progress bar shows the upload, then **Upload complete, the s
 importing…**. The result shows statements or rows, skipped statements, errors and time, with
 messages like **Line 12: …**. You can then **Open database** or **Browse table**.
 
-**Resuming.** If an SQL import stops, LDB tells you **The import stopped after statement N** and
+**Resuming.** If an SQL import stops, LDB tells you **The import stopped because statement N failed** and
 offers **Resume after statement N** or **Retry the failed statement**. Both set **Skip statements**;
-choose the corrected file again if needed and start the import. A CSV import stops when there are
+choose the corrected file again if needed and start the import (**Import the whole file instead** sets it back). A CSV import stops when there are
 too many errors.
 
 Statements run with your own database privileges. A single statement larger than PHP's
@@ -1522,10 +1615,10 @@ counters in your browser.
 
 | Engine | Source | What to enable |
 |---|---|---|
-| MySQL / MariaDB | **Slow query log (recent)** | `slow_query_log = ON` with `log_output = 'TABLE'` (the statistics come from `mysql.slow_log`). |
+| MySQL / MariaDB | **Slow query log (recent)** | `slow_query_log = ON` with `log_output = 'TABLE'` (the statistics come from `mysql.slow_log`, so the user needs `SELECT` on it; without it the performance schema is used). |
 | MySQL / MariaDB | **Performance schema (statement digests)** | `performance_schema = ON` in the server configuration (needs a restart). |
 | PostgreSQL | **pg_stat_statements** | Add `pg_stat_statements` to `shared_preload_libraries` in `postgresql.conf`, restart the server, then run `CREATE EXTENSION pg_stat_statements;` in a database. |
-| SQL Server | **Query statistics (plan cache)** | Nothing to enable; it reads `sys.dm_exec_query_stats`. |
+| SQL Server | **Query statistics (plan cache)** | Nothing to enable; it reads `sys.dm_exec_query_stats` (needs `VIEW SERVER STATE`). |
 
 Example for MySQL or MariaDB:
 
@@ -1549,29 +1642,44 @@ creates a role that can log in) asks for the name, host (MySQL; `%` allows any h
 (**Generate** creates one and copies it to the clipboard) and a privilege preset:
 **None (login only)**, **All privileges on a database** or **Read-only on a database**. The
 resulting **GRANT statements** are shown, one per line, and you can edit them before creating the
-user. **New role** creates a role where the engine supports roles; on PostgreSQL the button next to it
+user. On PostgreSQL and SQL Server they run in the chosen database; the PostgreSQL presets cover the
+schema `public` with the objects that exist at that time. If a statement fails, the account is not
+created. **New role** creates a role where the engine supports roles; on PostgreSQL the button next to it
 is **New group role**, a role without login that other roles can be members of.
 
 **Account actions.** Per account: **Show grants**, **Change password…** and **Drop user** (you
-must type the account name). Selecting an account opens the **Privileges** editor.
+must type the account name). Dropping also removes the account's privileges (PostgreSQL) and its
+users (SQL Server) in all databases. It is refused, and nothing is changed, while the account owns
+objects or, on these two servers, others hold privileges it passed on; the message names them. Selecting an account opens the **Privileges** editor.
 
 **Privileges editor.** Section tabs depend on the engine:
 
 - **Overview**: account options (authentication plugin, password expiry, **Account locked**,
   **Require TLS**, resource limits such as **Queries per hour**; PostgreSQL role attributes such as
   **Superuser**, **Create databases**, **Can log in**, **Connection limit**, **Password valid until**).
-  Actions: **Rename…** and **Copy privileges from…** (adds everything the other account has;
-  removes nothing).
+  Actions: **Rename…** (not for MariaDB roles) and **Copy privileges from…** (adds what the other account has and removes
+  nothing; not on SQL Server). What cannot be copied exactly, such as privileges on routines, `WITH GRANT
+  OPTION` for single privileges, default roles or partial revokes, is left out and listed under
+  **Not copied** before you apply.
 - **Global**: server-wide privileges, grouped as **Data**, **Structure** and **Administration**.
 - **Databases**: privileges per database, with **Add a database** (or a wildcard pattern such as
   `app\_%`).
 - **Tables & columns**: privileges per table; expand a table to grant on single columns.
 - **Roles**: roles granted to the account and **Default role**.
-- **Raw**: the reconstructed `GRANT` statements (output of `SHOW GRANTS` on MySQL).
+- **Raw**: the reconstructed `GRANT` statements (output of `SHOW GRANTS` on MySQL); on PostgreSQL and SQL Server
+  those of the chosen database.
 
 Tick or clear privileges; changes are **staged** in a bar (**N pending changes**, **Discard**,
 **Review & apply**). **Review & apply** shows the SQL in **Privilege changes for {name}**;
 **Apply** runs it. If some statements fail, **Some statements failed** shows how many succeeded.
+
+The preview also shows what happens beyond the account itself. Privileges the account passed on to others
+can only be revoked together with theirs (`CASCADE`; PostgreSQL, SQL Server); a red note names these
+accounts. A privilege that somebody other than the owner granted is revoked in that grantor's name
+(`SET ROLE`, `GRANTED BY`, `AS`), because the server would otherwise ignore the `REVOKE`. If a change of a
+table would also delete privileges on its columns, those are granted or denied again. Only what
+was granted directly to the account is revoked: what it has through roles, `PUBLIC` or a higher level stays.
+If the privileges changed after the preview, **Apply** is refused and you review them again.
 
 LDB never accepts SQL from the browser for this editor: the browser sends a description of the
 change, and the server validates privilege names, quotes identifiers and generates the
@@ -1653,7 +1761,7 @@ Without `secret_key` the page says **Two-factor authentication is not configured
 server.**
 
 **Enforcement.** Set `twofa_required` to `true` (all logins) or a list of preset ids, for example
-`['prod']` (a listed preset also covers free host entry to the same host and port). Logins
+`['prod']` (a listed preset also covers free host entry to the same host and port; a SQLite preset covers all SQLite files). Logins
 without two-factor authentication are sent to **Account security** right after logging in and
 can do nothing else until they finish the setup (**Your administrator requires two-factor
 authentication for this login. Set it up to continue.**). Users cannot disable a required second

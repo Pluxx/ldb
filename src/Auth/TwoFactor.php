@@ -81,7 +81,7 @@ final class TwoFactor
     public static function server(array $p): array
     {
         $driver = (string) ($p['driver'] ?? 'mysql');
-        $host = strtolower(trim((string) ($p['host'] ?? '')));
+        $host = rtrim(strtolower(trim((string) ($p['host'] ?? ''))), '.'); // "db." is the same host as "db"
         $port = isset($p['port']) && is_numeric($p['port']) && (int) $p['port'] > 0 ? (int) $p['port'] : (self::DEFAULT_PORTS[$driver] ?? 0);
         return [$driver, $host === '' ? 'localhost' : $host, $port];
     }
@@ -117,11 +117,8 @@ final class TwoFactor
     {
         $req = $this->config->get('twofa_required', false);
         if (is_array($req)) {
-            if (($params['driver'] ?? '') === 'sqlite') {
-                return false;
-            }
             // By preset id, or by the server address of a listed preset (free host entry to
-            // the same host:port does not escape the policy).
+            // the same host:port does not escape the policy; a SQLite preset covers all SQLite files).
             $ids = array_map('strval', $req);
             $preset = isset($params['preset']) && $params['preset'] !== null ? (string) $params['preset'] : null;
             if ($preset !== null && in_array($preset, $ids, true)) {
@@ -148,9 +145,7 @@ final class TwoFactor
     {
         $identity = self::identity($params);
         try {
-            $exists = $this->store !== null
-                ? $this->store->exists($identity)
-                : TwoFactorStore::recordExists(TwoFactorStore::recordDir($this->config), $identity);
+            $exists = $this->recordExists($identity) || $this->adoptFormerRecord($identity);
         } catch (\RuntimeException $e) {
             error_log('[ldb] 2FA: ' . $e->getMessage());
             throw self::unavailable();
@@ -172,6 +167,41 @@ final class TwoFactor
         return self::OFF;
     }
 
+    /** @throws \RuntimeException when the store is not private */
+    private function recordExists(string $identity): bool
+    {
+        return $this->store !== null
+            ? $this->store->exists($identity)
+            : TwoFactorStore::recordExists(TwoFactorStore::recordDir($this->config), $identity);
+    }
+
+    /**
+     * A host written with a final dot used to be an identity of its own (more dots never reached a server).
+     * Null for SQLite.
+     */
+    public static function formerIdentity(string $identity): ?string
+    {
+        $parts = json_decode($identity, true);
+        if (!is_array($parts) || ($parts[0] ?? null) !== 'server') {
+            return null;
+        }
+        $parts[2] .= '.';
+        return (string) json_encode($parts, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    /** The former record must keep protecting the login. */
+    private function adoptFormerRecord(string $identity): bool
+    {
+        $former = self::formerIdentity($identity);
+        if ($former === null || !$this->recordExists($former)) {
+            return false;
+        }
+        if ($this->store !== null) {
+            $this->store->move($former, $identity);
+        }
+        return true;
+    }
+
     public static function unavailable(): ApiException
     {
         return new ApiException('Two-factor authentication is not available on this server (see the server log)', 'twofa_unavailable', 503);
@@ -179,7 +209,7 @@ final class TwoFactor
 
     public function enabled(string $identity): bool
     {
-        return $this->store !== null && $this->store->exists($identity);
+        return $this->store !== null && ($this->store->exists($identity) || $this->adoptFormerRecord($identity));
     }
 
     /**
@@ -285,7 +315,12 @@ final class TwoFactor
 
     public function disable(string $identity): bool
     {
-        return $this->requireStore()->delete($identity);
+        $store = $this->requireStore();
+        $former = self::formerIdentity($identity);
+        if ($former !== null) {
+            $store->delete($former); // or the next login would ask for its codes
+        }
+        return $store->delete($identity);
     }
 
     /** Normalise a typed recovery code: lower case, without spaces and dashes. */

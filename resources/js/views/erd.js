@@ -43,7 +43,7 @@ let cleanup = [];
 /** Card positions (once the user moved something) and viewport, kept per connection / database. */
 function createLayoutStore(key, diagram, viewport) {
   const saved = storage.get(key, {}) || {};
-  let userMoved = !!(saved.pos && Object.keys(saved.pos).length);
+  let userMoved = !!(saved.pos && Object.keys(saved.pos).length) && !saved.auto;
   let timer = 0;
   const { view } = viewport;
   /** @param {string[]} [renamed]  [old, new] table name */
@@ -56,18 +56,21 @@ function createLayoutStore(key, diagram, viewport) {
     saved,
     get userMoved() { return userMoved; },
     markMoved() { userMoved = true; },
-    /** Back to the automatic layout. */
-    forgetPositions() { userMoved = false; },
+    /** Back to the automatic layout. @returns {object|null} the positions chosen by the user, for place() */
+    forgetPositions() {
+      const moved = userMoved ? positions() : null;
+      userMoved = false;
+      return moved;
+    },
     /** Store soon (debounced). */
     save() {
       clearTimeout(timer);
       timer = setTimeout(() => storage.set(key, { pos: userMoved ? positions() : undefined, view: { ...view } }), 250);
     },
-    /** Store all current positions now, so they survive a reload of the diagram. */
+    /** Store all current positions now, also automatic ones, so they survive a reload of the diagram. */
     saveNow(renamed) {
       clearTimeout(timer);
-      userMoved = true;
-      storage.set(key, { pos: positions(renamed), view: { ...view } });
+      storage.set(key, { pos: positions(renamed), auto: !userMoved, view: { ...view } });
     },
     cancel: () => clearTimeout(timer),
   };
@@ -221,7 +224,12 @@ function toolbarControls(ctx, { diagram, viewport, link, highlight, layout }, { 
 
   const zoomOut = () => viewport.zoomBy(1 / 1.25);
   const zoomIn = () => viewport.zoomBy(1.25);
-  const arrange = () => { layout.forgetPositions(); diagram.place(); redraw(); viewport.fit(); };
+  const placeAll = (positions) => { diagram.place(positions); redraw(); viewport.fit(); };
+  const arrange = () => {
+    const moved = layout.forgetPositions();
+    placeAll();
+    if (moved) toast.info(t('erd.arranged'), { action: { label: t('structure.undo'), onClick: () => { layout.markMoved(); placeAll(moved); } } });
+  };
 
   const fileBase = `${ctx.db}${ctx.schema ? `.${ctx.schema}` : ''}-erd`;
   const exportItems = () => [
@@ -238,10 +246,10 @@ function toolbarControls(ctx, { diagram, viewport, link, highlight, layout }, { 
   const moreBtn = h('button', { type: 'button', class: 'btn btn-sm btn-icon sm:hidden', 'aria-label': t('common.more') }, icon('ellipsis'));
   bindMenu(moreBtn, () => [
     ...(canEdit ? [{ label: t('db.createTable'), icon: 'plus', onSelect: () => { keepLayout(); navigate(createTableLink(ctx)); } }, { separator: true }] : []),
-    { label: t('erd.keysOnly'), icon: 'key-round', checked: diagram.keysOnly, onSelect: toggleKeysOnly },
-    { label: t('erd.zoomIn'), icon: 'zoom-in', checked: false, onSelect: zoomIn },
-    { label: t('erd.zoomOut'), icon: 'zoom-out', checked: false, onSelect: zoomOut },
-    { label: t('erd.arrange'), icon: 'wand', checked: false, onSelect: arrange },
+    { label: t('erd.keysOnly'), icon: 'key-round', checked: diagram.keysOnly, toggle: true, onSelect: toggleKeysOnly },
+    { label: t('erd.zoomIn'), icon: 'zoom-in', onSelect: zoomIn },
+    { label: t('erd.zoomOut'), icon: 'zoom-out', onSelect: zoomOut },
+    { label: t('erd.arrange'), icon: 'wand', onSelect: arrange },
     { separator: true },
     ...exportItems(),
   ], { align: 'end' });

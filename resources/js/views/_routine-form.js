@@ -47,7 +47,14 @@ export function createRoutineForm(o) {
   const el = h('fieldset', { class: 'min-w-0 space-y-5', disabled: o.readOnly }, form);
   const build = { routine: routineForm, trigger: triggerForm, event: eventForm }[o.kind];
   const fields = createFields(o.def, o.onChange);
-  const draw = () => { setChildren(form, ...build(o, fields, draw)); };
+  const controls = () => [...form.querySelectorAll('input, select, textarea, button')];
+  const draw = () => {
+    const focused = document.activeElement;
+    const index = controls().indexOf(focused);
+    setChildren(form, ...build(o, fields, draw));
+    const same = controls()[index];
+    if (same && same.type === focused.type) same.focus(); // also keeps a list usable with the arrow keys
+  };
   return { el, draw, focus: () => form.querySelector('[data-autofocus]')?.focus() };
 }
 
@@ -204,7 +211,7 @@ function triggerForm(o, fields, redraw) {
   const profile = DRIVERS[driver];
   const tables = [...(o.objects.tables || []).filter((x) => x.type !== 'view'), ...(o.objects.views || []), ...(o.objects.tables || []).filter((x) => x.type === 'view')].map((x) => x.name);
   const names = [...new Set([def.table, ...tables].filter(Boolean))];
-  const tableSel = select(def.table, [{ value: '', label: t('routines.trigger.chooseTable') }, ...names], (v) => { def.table = v; });
+  const tableSel = select(def.table, [{ value: '', label: t('routines.trigger.chooseTable') }, ...names], (v) => { def.table = v; delete def.order; redraw(); });
   const timingSel = select(def.timing, profile.timings, (v) => { def.timing = v; });
   const more = [
     profile.levels ? field(t('routines.trigger.level'), select(def.level || 'ROW', [{ value: 'ROW', label: 'FOR EACH ROW' }, { value: 'STATEMENT', label: 'FOR EACH STATEMENT' }], (v) => { def.level = v; })) : null,

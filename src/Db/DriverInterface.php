@@ -193,9 +193,19 @@ interface DriverInterface
 
     public function truncateTable(string $table): void;
 
+    /** Truncates tables that may refer to each other. @param string[] $tables referencing tables first */
+    public function truncateTables(array $tables): void;
+
     public function renameTable(string $table, string $newName): void;
 
+    /** $targetDb: a database (MySQL) or a schema of the current database (PostgreSQL, SQL Server). */
     public function copyTable(string $table, string $newName, bool $withData, ?string $targetDb = null): void;
+
+    /** What copyTable() leaves out. @return array<int,array{type:string,name:string}> */
+    public function copyOmissions(string $table): array;
+
+    /** Moves a table with everything that belongs to it, or throws and leaves it alone. $target as in copyTable(). */
+    public function moveTable(string $table, string $target): void;
 
     /** @return array{columns:array, rows:array} */
     public function maintenance(array $tables, string $op): array;

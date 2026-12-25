@@ -10,10 +10,10 @@
 import { h, cls, setChildren, uid } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { createSegmented } from '../ui/segmented.js';
-import { formDialog } from '../ui/modal.js';
+import { confirmDialog, formDialog } from '../ui/modal.js';
 import { toast, toastError } from '../ui/toast.js';
 import { skeleton, errorState, callout, readOnlyState } from '../ui/feedback.js';
-import { t, plural, fmtNumber, fmtBytes } from '../i18n/index.js';
+import { t, plural, fmtNumber, fmtBytes, locale } from '../i18n/index.js';
 import { api, uploadForm } from '../api.js';
 import { href } from '../router.js';
 import { getDatabases, getObjects, getSchemas, getTableInfo, invalidate } from '../data.js';
@@ -29,6 +29,8 @@ function detectFormat(name) {
   const n = name.toLowerCase().replace(/\.(gz|zip|bz2)$/, '');
   return /\.(csv|tsv|txt)$/.test(n) ? 'csv' : 'sql';
 }
+/** Engines of MySQL that can take back emptying a table; other databases always can. */
+const TRANSACTIONAL = /^(innodb|rocksdb|tokudb|ndb)/i;
 const isCompressed = (name) => /\.(gz|zip|bz2)$/i.test(name);
 
 const field = (label, control, help) => {
@@ -45,7 +47,7 @@ const check = (label, value, onChange, help) => {
 
 /** Label for picking or dropping a file. @returns {{el: HTMLElement, content: HTMLElement}} content: what it shows */
 function createDropZone(onFile) {
-  const input = h('input', { type: 'file', accept: ACCEPT, class: 'sr-only', id: uid('imf'), onChange: () => input.files[0] && onFile(input.files[0]) });
+  const input = h('input', { type: 'file', accept: ACCEPT, class: 'sr-only', id: uid('imf'), onClick: () => { input.value = ''; /* the same file again counts as a choice */ }, onChange: () => input.files[0] && onFile(input.files[0]) });
   const content = h('div', { class: 'min-w-0 text-center' });
   const highlight = (on) => ['border-accent', 'bg-accent-soft'].forEach((c) => el.classList.toggle(c, on));
   const el = h('label', {
@@ -86,6 +88,9 @@ export default {
       bytes: null,       // Uint8Array preview slice
       format: 'sql',
       sql: { stop_on_error: true, skip_statements: 0 },
+      resuming: false,   // skip_statements continues an interrupted import: keep it for the corrected file
+      delimiterFromName: false,
+      tableFromName: false,
       csv: { table: params.table || '', delimiter: 'auto', enclosure: '"', header: true, encoding: 'UTF-8', null_as: '\\N', empty_as_null: false, truncate_first: false },
       tables: [],
       tableCols: [],
@@ -145,6 +150,7 @@ export default {
       if (!state.csv.table && state.file && state.tables.length) {
         const base = state.file.name.replace(/\.(gz|zip|bz2)$/i, '').replace(/\.[^.]+$/, '').toLowerCase();
         state.csv.table = state.tables.find((n) => n.toLowerCase() === base) || '';
+        state.tableFromName = true;
       }
       await loadTableCols();
     }
@@ -184,12 +190,18 @@ export default {
       state.file = f;
       state.result = null;
       state.format = detectFormat(f.name);
-      if (/\.tsv(\.(gz|zip|bz2))?$/i.test(f.name)) state.csv.delimiter = '\t';
+      state.csv.truncate_first = false;
+      if (state.tableFromName) state.csv.table = '';
+      state.tableFromName = false;
+      const isTsv = /\.tsv(\.(gz|zip|bz2))?$/i.test(f.name);
+      if (isTsv || state.delimiterFromName) state.csv.delimiter = isTsv ? '\t' : 'auto';
+      state.delimiterFromName = isTsv;
       state.bytes = null;
+      state.csv.encoding = 'UTF-8';
       if (state.format === 'csv' && !isCompressed(f.name)) {
         try { await readPreviewBytes(); } catch { state.bytes = null; }
       }
-      state.sql.skip_statements = 0;
+      if (!state.resuming) state.sql.skip_statements = 0;
       drawDrop();
       drawFormat();
       if (state.format === 'csv') await loadTables(); else drawOptions();
@@ -198,7 +210,7 @@ export default {
 
     async function readPreviewBytes() {
       state.bytes = new Uint8Array(await state.file.slice(0, PREVIEW_BYTES).arrayBuffer());
-      state.csv.encoding = guessEncoding(state.bytes, encodings) || state.csv.encoding;
+      state.csv.encoding = guessEncoding(state.bytes, encodings, locale()) || state.csv.encoding;
     }
 
     /* -------------------------------------------------------------- format + options */
@@ -221,17 +233,36 @@ export default {
     }
 
     const optionsBox = h('div', { class: 'space-y-4' });
+    const previewBox = h('div');
+    const drawPreview = () => setChildren(previewBox, previewBlock());
 
     function drawOptions() {
-      setChildren(optionsBox, !state.file ? null : state.format === 'sql' ? sqlOptions() : [csvOptions(), previewBlock()]);
+      if (state.file && state.format === 'csv') drawPreview();
+      setChildren(optionsBox, !state.file ? null : state.format === 'sql' ? sqlOptions() : [csvOptions(), previewBox]);
       updateSubmit();
     }
 
     function sqlOptions() {
       const skipIn = h('input', { type: 'number', min: '0', class: 'input w-40 tabular-nums', value: String(state.sql.skip_statements || 0), onInput: () => { state.sql.skip_statements = Math.max(0, Number(skipIn.value) || 0); } });
       return h('div', { class: 'card grid grid-cols-1 gap-4 p-4 sm:grid-cols-2' },
+        state.resuming && state.sql.skip_statements ? h('div', { class: 'sm:col-span-2' }, callout('info', h('div', { class: 'flex flex-wrap items-center gap-x-3 gap-y-1' },
+          t('import.resumeSet', { n: fmtNumber(state.sql.skip_statements) }),
+          h('button', { type: 'button', class: 'link min-h-6', onClick: () => { setSkip(0); optionsBox.querySelector('input[type=number]').focus(); } }, t('import.startOver'))))) : null,
         check(t('import.stopOnError'), state.sql.stop_on_error, (v) => { state.sql.stop_on_error = v; }, t('import.stopOnErrorHelp')),
         field(t('import.skipStatements'), skipIn, t('import.skipStatementsHelp')));
+    }
+
+    /** @param {number} skip  statements to leave out; 0 = import the whole file */
+    function setSkip(skip) {
+      state.sql.skip_statements = skip;
+      state.resuming = skip > 0;
+      drawOptions();
+    }
+
+    function delimiterHelp() {
+      if (state.csv.delimiter !== 'auto') return null;
+      if (!state.bytes) return t('import.delimServer');
+      return state.preview?.delim ? t('import.delimDetected', { d: t(DELIMITER_LABEL[state.preview.delim]) }) : null;
     }
 
     function csvOptions() {
@@ -245,27 +276,27 @@ export default {
         if (fileColumns() === before && state.mapping.length === mapping.length) state.mapping = mapping;
         drawOptions();
       };
-      const tableSel = h('select', { class: 'select', onChange: () => { c.table = tableSel.value; loadTableCols(); } },
+      const tableSel = h('select', { class: 'select', onChange: () => { c.table = tableSel.value; state.tableFromName = false; loadTableCols(); } },
         h('option', { value: '' }, state.tables.length ? t('import.chooseTable') : t('import.noTables')),
         state.tables.map((n) => h('option', { value: n, selected: n === c.table }, n)));
-      const delimSel = h('select', { class: 'select', onChange: () => { c.delimiter = delimSel.value; reparse(); } },
+      const delimSel = h('select', { class: 'select', onChange: () => { c.delimiter = delimSel.value; state.delimiterFromName = false; reparse(); } },
         [['auto', t('import.delimAuto')], ...Object.entries(DELIMITER_LABEL).map(([d, key]) => [d, t(key)])]
           .map(([v, l]) => h('option', { value: v, selected: v === c.delimiter }, l)));
       const encIn = h('input', { class: 'input w-20 font-mono', dir: 'ltr', maxlength: '1', value: c.enclosure, onChange: () => { c.enclosure = encIn.value || '"'; reparse(); } });
       const encodingSel = h('select', { class: 'select', onChange: () => { c.encoding = encodingSel.value; reparse(); } },
         encodings.map((e) => h('option', { value: e.id, selected: e.id === c.encoding }, e.label)));
-      const nullIn = h('input', { class: 'input font-mono', dir: 'ltr', value: c.null_as, onInput: () => { c.null_as = nullIn.value; } });
+      const nullIn = h('input', { class: 'input font-mono', dir: 'ltr', value: c.null_as, onInput: () => { c.null_as = nullIn.value; drawPreview(); } });
 
       return h('div', { class: 'card grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3' },
         field(t('import.targetTable'), tableSel, t('import.targetTableHelp')),
         field(t('import.encoding'), encodingSel),
-        field(t('import.delimiter'), delimSel, c.delimiter === 'auto' && state.preview?.delim ? t('import.delimDetected', { d: t(DELIMITER_LABEL[state.preview.delim]) }) : null),
+        field(t('import.delimiter'), delimSel, delimiterHelp()),
         field(t('import.enclosure'), encIn),
         field(t('import.nullAs'), nullIn, t('import.nullAsHelp')),
         h('div', { class: 'space-y-1' },
           check(t('import.header'), c.header, (v) => { c.header = v; autoMap(); drawOptions(); }),
-          check(t('import.emptyAsNull'), c.empty_as_null, (v) => { c.empty_as_null = v; }),
-          check(t('import.truncateFirst'), c.truncate_first, (v) => { c.truncate_first = v; })));
+          check(t('import.emptyAsNull'), c.empty_as_null, (v) => { c.empty_as_null = v; drawPreview(); }),
+          check(t('import.truncateFirst'), c.truncate_first, (v) => { c.truncate_first = v; }, t('import.truncateFirstHelp'))));
     }
 
     function buildPreview() {
@@ -320,7 +351,7 @@ export default {
         return fields;
       }
       const { table, ...csvParams } = state.csv;
-      const delim = csvParams.delimiter === 'auto' ? (state.preview?.delim || ',') : csvParams.delimiter;
+      const delim = csvParams.delimiter === 'auto' ? (state.preview?.delim || 'auto') : csvParams.delimiter;
       csvParams.delimiter = delim === '\t' ? 'tab' : delim;
       if (state.bytes && state.tableCols.length && state.mapping.length) csvParams.columns = state.mapping.map((m) => m || null);
       fields.table = table;
@@ -328,10 +359,54 @@ export default {
       return fields;
     }
 
+    /** A file that was changed after choosing it can no longer be read: the upload would be a network error. */
+    async function isFileReadable() {
+      try {
+        await state.file.slice(0, 1).arrayBuffer();
+        return true;
+      } catch {
+        toast.error(t('import.fileChanged', { name: state.file.name }));
+        state.file = null;
+        drawDrop();
+        drawFormat();
+        drawOptions();
+        return false;
+      }
+    }
+
+    /** Asks before a CSV file replaces rows of its table. */
+    async function mayReplaceRows({ db, schema, table, csv_options: csv }) {
+      if (!csv?.truncate_first) return true;
+      const [page, info] = await Promise.all([api('table.browse', { conn, db, schema, table, per_page: 1 }), getTableInfo(conn, db, schema, table)]);
+      if (!body.isConnected) return false; // the page was left meanwhile
+      if (page.total === 0) return true;
+      const engine = info.options?.engine;
+      return confirmDialog({
+        title: t('import.replace.title', { table }),
+        message: h('div', { class: 'space-y-2 text-[13.5px] leading-relaxed', dir: 'auto' },
+          h('p', {}, t('import.replace.rows', { n: `${page.total_estimated ? '≈ ' : ''}${fmtNumber(page.total)}`, table, db })),
+          h('p', {}, t(!engine || TRANSACTIONAL.test(engine) ? 'import.replace.safe' : 'import.replace.unsafe'))),
+        confirmLabel: t('import.replace.submit'),
+        danger: true,
+      });
+    }
+
     async function start() {
       if (blocker() || state.busy) return;
-      const fields = uploadFields();
+      const fields = uploadFields(); // what is asked about is what is sent, whatever changes meanwhile
       state.busy = new AbortController();
+      updateSubmit();
+      let isReady = false;
+      try {
+        isReady = await isFileReadable() && await mayReplaceRows(fields) && body.isConnected;
+      } catch (e) {
+        if (body.isConnected) toastError(e, t('import.failed'));
+      }
+      if (!isReady) {
+        state.busy = null;
+        updateSubmit();
+        return;
+      }
       state.result = null;
       drawResult();
       progress.el.hidden = false;
@@ -343,8 +418,11 @@ export default {
         state.result = res;
         invalidate(conn, state.db);
         const n = state.format === 'csv' ? plural('import.rowsImported', res.rows ?? res.statements ?? 0) : plural('import.statementsRun', res.statements ?? 0);
-        if (res.errors?.length) toast.warning(t('import.doneWithErrors', { what: n, n: res.errors.length }));
+        if (res.old_rows === 'kept') toast.warning(t('import.kept', { table: state.csv.table }));
+        else if (state.format === 'sql' && res.aborted) toast.warning(t('import.failedAt', { n: fmtNumber(res.position) }), { detail: n });
+        else if (res.errors?.length) toast.warning(t('import.doneWithErrors', { what: n, n: res.errors.length }));
         else toast.success(t('import.done', { what: n }));
+        if (state.format === 'sql') setSkip(0);
       } catch (e) {
         if (e.code !== 'aborted') toastError(e, t('import.failed'));
         else toast.info(t('import.cancelled'));
@@ -354,7 +432,15 @@ export default {
         cancelBtn.hidden = true;
         updateSubmit();
         drawResult();
+        if (state.result) showResult();
       }
+    }
+
+    /** The result is below the options, often out of sight. The focus only follows if nothing else has it. */
+    function showResult() {
+      const heading = resultBox.querySelector('h2');
+      if (!document.activeElement || document.activeElement === document.body) heading.focus({ preventScroll: true });
+      resultBox.scrollIntoView({ block: 'nearest' });
     }
 
     /* -------------------------------------------------------------- result */
@@ -366,9 +452,10 @@ export default {
         csv: r.rows !== undefined && state.format === 'csv',
         target: { conn, db: state.db, schema: state.schema, table: state.csv.table },
         onResume: (skip) => {
-          state.sql.skip_statements = skip;
-          drawOptions();
-          toast.info(t('import.resumeSet', { n: fmtNumber(skip) }));
+          setSkip(skip);
+          const field = optionsBox.querySelector('input[type=number]');
+          field?.focus();
+          field?.scrollIntoView({ block: 'center' });
         },
       }));
     }
@@ -384,7 +471,7 @@ export default {
       section(t('import.target'), targetBox),
       section(t('import.file'), drop.el, formatBox),
       optionsBox,
-      h('div', { class: 'flex flex-wrap items-center gap-3' }, submitBtn, cancelBtn, submitHint),
+      h('div', { 'data-toast-avoid': true, class: 'flex flex-wrap items-center gap-3' }, submitBtn, cancelBtn, submitHint),
       progress.el,
       resultBox);
 

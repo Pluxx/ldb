@@ -51,9 +51,21 @@ final class SqlSrvDatabaseSettingsTest extends TestCase
         }
     }
 
+    /** The server lists a session for a moment after the client has closed it: that of setUp() must go first. */
+    private function infoWithoutClosedSessions(): array
+    {
+        gc_collect_cycles();
+        $d = $this->driver();
+        $deadline = microtime(true) + 5;
+        do {
+            $info = $d->databaseInfo($this->db);
+        } while ($info['other_connections'] !== 0 && microtime(true) < $deadline && usleep(50000) === null);
+        return $info;
+    }
+
     public function testInfo(): void
     {
-        $info = $this->driver()->databaseInfo($this->db);
+        $info = $this->infoWithoutClosedSessions();
         $this->assertSame('sqlsrv', $info['driver']);
         $s = $info['settings'];
         $this->assertSame('Latin1_General_100_CI_AS_SC_UTF8', $s['collation']);
@@ -64,6 +76,8 @@ final class SqlSrvDatabaseSettingsTest extends TestCase
         $this->assertFalse($s['read_only']);
         $this->assertGreaterThan(0, $info['size']);
         $this->assertSame(0, $info['other_connections']);
+        $other = $this->driver($this->db);
+        $this->assertSame(1, $this->driver()->databaseInfo($this->db)['other_connections'], $other->currentDatabase() . ' is in use');
         $this->expectException(ApiException::class);
         $this->driver()->databaseInfo($this->db . '_missing');
     }

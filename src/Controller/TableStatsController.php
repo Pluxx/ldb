@@ -6,6 +6,7 @@ namespace Ldb\Controller;
 
 use Ldb\Db\DriverInterface;
 use Ldb\Http\ApiException;
+use Ldb\Sql\CancellableRun;
 use Ldb\Stats\TableStats;
 
 /**
@@ -70,11 +71,8 @@ final class TableStatsController extends AbstractController
         };
         $start = microtime(true);
         try {
-            $result = $fn($opts + ['interrupted' => $cancelled]);
+            $result = CancellableRun::run($db, static fn(): array => $fn($opts + ['interrupted' => $cancelled]), $cancelled);
         } catch (\PDOException $e) {
-            if ($cancelled()) {
-                throw new ApiException('Query cancelled', 'cancelled', 409, null, $e);
-            }
             throw ApiException::dbError($e->getMessage(), null, $e);
         } finally {
             $this->endRun($run);

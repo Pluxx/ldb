@@ -137,9 +137,14 @@ final class ConfigValidator
             }
             if ($driver !== 'sqlite') {
                 $host = $p['host'] ?? null;
-                if (!is_string($host) || trim($host) === '') {
+                if (!is_scalar($host) || trim((string) $host) === '') {
                     // Not fatal: the login has always fallen back to localhost for such presets.
                     $warnings[] = "Preset $n has no 'host'; 'localhost' is used.";
+                }
+            }
+            foreach (['host', 'label', 'user', 'database'] as $field) {
+                if (isset($p[$field]) && !is_scalar($p[$field])) {
+                    $errors[] = "Preset $n: '$field' must be a string.";
                 }
             }
             if (isset($p['port']) && (!is_numeric($p['port']) || (int) $p['port'] < 1 || (int) $p['port'] > 65535)) {

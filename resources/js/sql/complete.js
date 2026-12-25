@@ -6,7 +6,7 @@
  * names, join conditions from the foreign keys after ON, keywords first where a value has just ended. Nothing is offered in strings and comments.
  * @module sql/complete
  */
-import { tokenize, KEYWORDS } from './highlight.js';
+import { tokenize, hasEscapes, KEYWORDS } from './highlight.js';
 import { splitStatements } from './split.js';
 
 const WORD = /[\w$\u0080-\uffff]/;
@@ -36,10 +36,10 @@ const RESERVED = words('ADD ALL ALTER AND AS ASC BETWEEN BY CASE CHECK COLUMN CO
   + 'REFERENCES RIGHT SELECT SET TABLE THEN TO TRIGGER UNION UNIQUE UPDATE USER USING VALUES WHEN WHERE WITH');
 
 /** Is a quoted token (string, quoted identifier) terminated? */
-function closed(text) {
+function closed(text, escapes) {
   const q = text[0] === '[' ? ']' : text[0];
   let body = text.slice(1);
-  if (q === "'" || q === '"') body = body.replace(/\\[\s\S]/g, '');
+  if (escapes) body = body.replace(/\\[\s\S]/g, '');
   return body.split(q + q).join('').endsWith(q);
 }
 
@@ -87,14 +87,15 @@ const solid = (tokens) => tokens.filter((x) => x.type !== 'ws' && x.type !== 'cm
  *   start / end: range to replace; null: nothing can be completed here (string, comment, number …)
  */
 function typedToken(sql, from, pos, dialect, o) {
-  const before = tokenize(sql.slice(from, pos));
+  const typed = sql.slice(from, pos);
+  const before = tokenize(typed, dialect);
   const last = before[before.length - 1];
   let start = pos;
   let end = pos;
   let prefix = '';
   let quoted = false;
   if (last?.type === 'cmt' && !(last.text.startsWith('/*') && last.text.length > 3 && last.text.endsWith('*/'))) return null;
-  if ((last?.type === 'str' || last?.type === 'ident') && !closed(last.text)) {
+  if ((last?.type === 'str' || last?.type === 'ident') && !closed(last.text, hasEscapes(typed, typed.length - last.text.length, dialect))) {
     if (last.text[0] === "'" || (last.text[0] === '"' && !o.doubleQuotes)) return null; // inside a string
     quoted = true;
     prefix = last.text.slice(1);
@@ -348,12 +349,12 @@ export function suggest(sql, pos, comp, o = {}) {
   const dialect = o.dialect === 'mariadb' ? 'mysql' : (o.dialect || '');
   const doubleQuotes = dialect === 'pgsql' || dialect === 'sqlite' || dialect === 'sqlsrv'; // "x" is an identifier
 
-  const statement = splitStatements(sql, { dialect }).find((s) => pos >= s.start && pos <= s.end) || { start: pos, end: pos };
+  const statement = splitStatements(sql, { dialect, batches: false }).find((s) => pos >= s.start && pos <= s.end) || { start: pos, end: pos };
   const typed = typedToken(sql, statement.start, pos, dialect, { doubleQuotes, force: o.force });
   if (!typed) return null;
   const { before: head, prefix, end, quoted } = typed;
   const last = head[head.length - 1];
-  const all = head.concat(solid(tokenize(sql.slice(end, Math.max(end, statement.end)))));
+  const all = head.concat(solid(tokenize(sql.slice(end, Math.max(end, statement.end)), dialect)));
 
   /** Identifier text of a token (keywords only when a table has that name). */
   const nameOf = (tok) => {

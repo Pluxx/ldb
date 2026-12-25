@@ -3,9 +3,8 @@
  * Items marked `write: true` are dropped for read-only connections (session.js withoutWrites).
  * @module layout/_tree-menu
  */
-import { copyText } from '../ui/dom.js';
 import { confirmDialog } from '../ui/modal.js';
-import { toast, toastError } from '../ui/toast.js';
+import { copyWithToast, toast, toastError } from '../ui/toast.js';
 import { t } from '../i18n/index.js';
 import { api } from '../api.js';
 import { href, navigate, currentRoute } from '../router.js';
@@ -29,6 +28,7 @@ export function treeMenu(row, data) {
       return databaseMenu(conn, target);
     case 'table':
     case 'view':
+    case 'relation':
       return tableMenu(conn, target);
     case 'group':
       return groupMenu(conn, target, row.dataset.key.split('|').pop());
@@ -41,7 +41,7 @@ export function treeMenu(row, data) {
   }
 }
 
-const copyName = (name) => copyText(name).then(() => toast.success(t('common.copied')));
+const copyName = (name) => copyWithToast(name);
 
 function databaseMenu(conn, { kind, db, schema, name }) {
   return [
@@ -79,9 +79,9 @@ function tableMenu(conn, target) {
     isTablePinned(conn, ref)
       ? { label: t('sidebar.menu.unpin'), icon: 'pin-off', onSelect: () => toggleTablePin(conn, ref) }
       : { label: t('sidebar.menu.pin'), icon: 'pin', onSelect: () => toggleTablePin(conn, ref) },
-    { separator: true },
+    ...(kind === 'relation' ? [] : [{ separator: true }]),
     ...(kind === 'table' ? [{ label: t('db.bulk.empty'), icon: 'eraser', danger: true, write: true, onSelect: () => tableAction(conn, 'table.empty', target) }] : []),
-    { label: kind === 'view' ? t('sidebar.menu.dropView') : t('sidebar.menu.dropTable'), icon: 'trash', danger: true, write: true, onSelect: () => tableAction(conn, 'table.drop', target) },
+    ...(kind === 'relation' ? [] : [{ label: kind === 'view' ? t('sidebar.menu.dropView') : t('sidebar.menu.dropTable'), icon: 'trash', danger: true, write: true, onSelect: () => tableAction(conn, 'table.drop', target) }]),
   ];
 }
 

@@ -11,8 +11,15 @@ import { getDatabases, getObjects, getSchemas, getCaps } from '../data.js';
 
 export const isLoaded = (data) => !!data && data !== 'loading' && !(data instanceof Error);
 
-const schemasKey = (db) => `s|${db}`;
-const objectsKey = (db, schema) => `o|${db}|${schema ?? ''}`;
+/** Key of a row or of loaded data; the names may contain the separator. */
+export const treeKey = (kind, ...names) => [kind, ...names.map((name) => String(name ?? '').replaceAll('%', '%25').replaceAll('|', '%7C'))].join('|');
+const parseKey = (key) => {
+  const [kind, ...names] = key.split('|');
+  return [kind, ...names.map((name) => name.replaceAll('%7C', '|').replaceAll('%25', '%'))];
+};
+
+const schemasKey = (db) => treeKey('s', db);
+const objectsKey = (db, schema) => treeKey('o', db, schema);
 
 export class TreeData {
   /** @param {() => void} onChange  data arrived or a first load started */
@@ -25,6 +32,7 @@ export class TreeData {
     this.nodes = new Map(); // key → data | 'loading' | Error
     this.stale = new Set(); // loaded nodes to fetch again
     this.loads = new Map(); // key → token of the newest load
+    this.databasesLoad = null; // the same for the databases
   }
 
   /** Switch to another connection: forget everything, restore its expanded rows, get its capabilities. */
@@ -58,10 +66,10 @@ export class TreeData {
 
   /** Make sure a database (and schema) is expanded and loaded. */
   reveal(db, schema) {
-    const k = `db|${db}`;
+    const k = treeKey('db', db);
     if (!this.expanded.has(k)) { this.expanded.add(k); this.ensureDb(db); this.saveExpanded(); }
     if (this.caps.schemas && schema) {
-      const sk = `sc|${db}|${schema}`;
+      const sk = treeKey('sc', db, schema);
       if (!this.expanded.has(sk)) { this.expanded.add(sk); this.ensureObjects(db, schema); this.saveExpanded(); }
     }
   }
@@ -71,9 +79,10 @@ export class TreeData {
     if (!this.conn) return;
     const c = this.conn;
     if (!Array.isArray(this.databases)) { this.databases = 'loading'; this.onChange(); }
+    const token = this.databasesLoad = {};
     let res;
     try { res = await getDatabases(c, force); } catch (e) { res = e; }
-    if (c !== this.conn) return; // switched to another connection meanwhile
+    if (c !== this.conn || token !== this.databasesLoad) return; // switched to another connection or loaded again meanwhile
     this.databases = res;
     this.onChange();
   }
@@ -112,7 +121,7 @@ export class TreeData {
   /** Load what the expanded databases / schemas show and is missing or stale. */
   loadExpanded(db) {
     for (const k of [...this.expanded]) {
-      const [kind, d, s] = k.split('|');
+      const [kind, d, s] = parseKey(k);
       if (db !== undefined && d !== db) continue;
       if (kind === 'db') this.ensureDb(d);
       else if (kind === 'sc') this.ensureObjects(d, s);
@@ -121,7 +130,7 @@ export class TreeData {
 
   /** The server's data changed (in one database, or anywhere): fetch what is shown again. */
   refresh(db) {
-    for (const k of this.nodes.keys()) if (db === undefined || k.split('|')[1] === db) this.stale.add(k);
+    for (const k of this.nodes.keys()) if (db === undefined || parseKey(k)[1] === db) this.stale.add(k);
     this.loadDatabases(true);
     this.loadExpanded(db);
   }

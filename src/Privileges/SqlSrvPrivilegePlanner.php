@@ -44,9 +44,9 @@ final class SqlSrvPrivilegePlanner extends AbstractPrivilegePlanner
     {
         return [
             'global' => [],
-            'database' => self::catalogLevel(self::DATABASE),
-            'schema' => self::catalogLevel(self::SCHEMA),
-            'table' => self::catalogLevel(self::TABLE),
+            'database' => self::catalogLevel(self::DATABASE + $this->learnedAt('database')),
+            'schema' => self::catalogLevel(self::SCHEMA + $this->learnedAt('schema')),
+            'table' => self::catalogLevel(self::TABLE + $this->learnedAt('table')),
             'column' => self::catalogLevel(array_fill_keys(self::COLUMN, 'data')),
         ];
     }
@@ -82,10 +82,11 @@ final class SqlSrvPrivilegePlanner extends AbstractPrivilegePlanner
         $this->planServerRoles($plan, $this->section($changes, 'server_roles') + $this->section($changes, 'roles'));
         $this->planNewDbUsers($plan, $user, $changes['create_db_user'] ?? []);
         $this->planDbRoles($plan, $user, $this->entries($changes, 'db_roles'));
+        $changed = [];
         foreach (array_keys(self::PERMISSION_LEVELS) as $key) {
-            $this->planPermissions($plan, $user, $key, $this->entries($changes, $key));
+            $changed = $this->planPermissions($plan, $user, $key, $this->entries($changes, $key));
         }
-        $this->planColumns($plan, $user, $this->entries($changes, 'columns'));
+        $this->planColumns($plan, $user, $this->entries($changes, 'columns'), $changed); // of the tables
         $this->planRename($plan, $user, $this->section($changes, 'rename'));
         return $plan->toArray();
     }
@@ -175,9 +176,13 @@ final class SqlSrvPrivilegePlanner extends AbstractPrivilegePlanner
         }
     }
 
-    /** GRANT / DENY / REVOKE on databases, schemas or tables ($key of PERMISSION_LEVELS). */
-    private function planPermissions(PrivilegePlan $plan, string $user, string $key, array $entries): void
+    /**
+     * GRANT / DENY / REVOKE on databases, schemas or tables ($key of PERMISSION_LEVELS).
+     * @return array<string,array{add:string[],remove:string[],deny:string[]}> object (objectKey) => changes
+     */
+    private function planPermissions(PrivilegePlan $plan, string $user, string $key, array $entries): array
     {
+        $changed = [];
         [$level, $fields] = self::PERMISSION_LEVELS[$key];
         $whitelist = $this->whitelist($level);
         foreach ($entries as $e) {
@@ -195,19 +200,45 @@ final class SqlSrvPrivilegePlanner extends AbstractPrivilegePlanner
             if ($key === 'databases' && (in_array('CONNECT', $ar['remove'], true) || in_array('CONNECT', $ar['deny'], true))) {
                 $plan->lockoutRisk('revoke_connect');
             }
+            $changed[self::objectKey($match, $fields)] = $ar;
             $on = $this->onClause($key, $e);
-            foreach (['remove' => ['REVOKE', ' FROM '], 'deny' => ['DENY', ' TO '], 'add' => ['GRANT', ' TO ']] as $op => [$verb, $prep]) {
-                if ($ar[$op]) {
-                    $plan->add($verb . ' ' . implode(', ', $ar[$op]) . $on . $prep . $dbUser, $db);
-                }
+            $this->revokeOrDeny($plan, $ar, $on, $dbUser, $db, self::findState($plan->current[$key] ?? null, $match), implode('.', array_slice($match, -2)));
+            if ($ar['add']) {
+                $plan->add('GRANT ' . implode(', ', $ar['add']) . $on . ' TO ' . $dbUser, $db);
             }
+        }
+        return $changed;
+    }
+
+    /**
+     * REVOKE and DENY. A permission held WITH GRANT OPTION can only be taken away with CASCADE, i.e. together
+     * with what the account passed on; one granted by somebody else than the owner is only revoked AS that grantor.
+     * @param array $row state row of the object, $label its name in warnings
+     * @param string $columns " ([col])" for column permissions
+     */
+    private function revokeOrDeny(PrivilegePlan $plan, array $ar, string $on, string $dbUser, string $db, array $row, string $label, string $columns = ''): void
+    {
+        self::warnPassedOn($plan, array_merge($ar['remove'], $ar['deny']), $row, $label);
+        $list = static fn(array $names): string => implode(', ', array_map(static fn($p) => $p . $columns, $names));
+        $cascade = static fn(array $names): string => array_intersect($names, $row['grantable'] ?? []) ? ' CASCADE' : '';
+        foreach (self::byGrantor($ar['remove'], $row) as $grantor => $names) {
+            $as = (string) $grantor === '' ? '' : ' AS ' . $this->ident((string) $grantor, 'user name');
+            $plan->add('REVOKE ' . $list($names) . $on . ' FROM ' . $dbUser . $cascade($names) . $as, $db);
+        }
+        if ($ar['deny']) {
+            $plan->add('DENY ' . $list($ar['deny']) . $on . ' TO ' . $dbUser . $cascade($ar['deny']), $db);
         }
     }
 
-    /** Column permissions: one statement per table, state and privilege. */
-    private function planColumns(PrivilegePlan $plan, string $user, array $entries): void
+    /**
+     * Column permissions: one statement per table, state and privilege.
+     * @param array<string,array{add:string[],remove:string[],deny:string[]}> $tables of planPermissions
+     */
+    private function planColumns(PrivilegePlan $plan, string $user, array $entries, array $tables): void
     {
+        $fields = ['db', 'schema', 'table'];
         $byTable = [];
+        $changed = [];
         foreach ($entries as $e) {
             $db = $this->nameField($e, 'db');
             $e = self::withSchema($e);
@@ -217,13 +248,38 @@ final class SqlSrvPrivilegePlanner extends AbstractPrivilegePlanner
             $match = ['db' => $db, 'schema' => $e['schema'], 'table' => $e['table'] ?? '', 'column' => $col];
             $ar = self::effectiveIn($plan->current['columns'] ?? null, $match, $ar);
             $on = $this->objName($e);
-            $k = $db . "\0" . $on;
-            $byTable[$k]['db'] = $db;
-            $byTable[$k]['on'] = $on;
-            $byTable[$k]['user'] = $this->dbUser($plan, $user, $db);
+            $dbUser = $this->dbUser($plan, $user, $db);
+            $k = self::objectKey($match, $fields);
+            foreach (array_merge(...array_values($ar)) as $p) {
+                $changed[$k . "\0" . $col . "\0" . $p] = true;
+            }
+            $row = self::findState($plan->current['columns'] ?? null, $match);
+            if (isset($row['grantable']) || isset($row['grantors'])) {
+                $this->revokeOrDeny($plan, $ar, ' ON OBJECT::' . $on, $dbUser, $db, $row, $match['table'] . '.' . $col, ' (' . $this->ident($col) . ')');
+                $ar['remove'] = $ar['deny'] = [];
+            }
+            $byTable[$k] = ($byTable[$k] ?? []) + ['db' => $db, 'on' => $on, 'user' => $dbUser];
             foreach (['add', 'remove', 'deny'] as $op) {
                 foreach ($ar[$op] as $p) {
                     $byTable[$k][$op][$p][] = $col;
+                }
+            }
+        }
+        $dropped = array_map(static fn(array $ar): array => array_merge(...array_values($ar)), $tables);
+        foreach (self::keptColumns($plan->current['columns'] ?? null, $dropped, $changed, $fields) as $kept) {
+            $row = $kept['row'];
+            $k = self::objectKey($row, $fields);
+            $dbUser = $this->dbUser($plan, $user, $row['db']);
+            $byTable[$k] = ($byTable[$k] ?? []) + ['db' => $row['db'], 'on' => $this->objName($row), 'user' => $dbUser];
+            foreach ($kept['denied'] as $p) {
+                $byTable[$k]['deny'][$p][] = $row['column'];
+            }
+            // a DENY on the table is meant for all columns: a column grant would override it
+            foreach (array_diff($kept['privileges'], $tables[$k]['deny'], $kept['denied']) as $p) {
+                if (in_array($p, $row['grantable'] ?? [], true)) {
+                    $plan->add('GRANT ' . $p . ' (' . $this->ident($row['column']) . ') ON OBJECT::' . $byTable[$k]['on'] . ' TO ' . $dbUser . ' WITH GRANT OPTION', $row['db']);
+                } else {
+                    $byTable[$k]['add'][$p][] = $row['column'];
                 }
             }
         }

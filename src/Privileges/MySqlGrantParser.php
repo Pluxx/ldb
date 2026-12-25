@@ -24,8 +24,8 @@ final class MySqlGrantParser
     /**
      * @return array|null
      *   {type:'privileges', on:{level:'global'|'database'|'table'|'routine', db?, table?, routine_type?},
-     *    privileges:[{name, columns:?string[]}], grant_option:bool}
-     *   | {type:'roles', roles:[{name, host:?string}], admin_option:bool}
+     *    privileges:[{name, columns:?string[]}], grant_option:bool, grantee:string}
+     *   | {type:'roles', roles:[{name, host:?string}], admin_option:bool, grantee:string}
      */
     public static function parse(string $line): ?array
     {
@@ -36,7 +36,12 @@ final class MySqlGrantParser
         $p->pos++;
         if (!$p->atEnd() && $p->tokens[$p->pos]['t'] !== 'word') {
             $roles = $p->roles();
-            return ['type' => 'roles', 'roles' => $roles, 'admin_option' => $p->hasPhrase(['WITH', 'ADMIN', 'OPTION'])];
+            return [
+                'type' => 'roles',
+                'roles' => $roles,
+                'admin_option' => $p->hasPhrase(['WITH', 'ADMIN', 'OPTION']),
+                'grantee' => $p->grantee(),
+            ];
         }
         $privs = $p->privileges();
         if ($p->atEnd()) {
@@ -52,7 +57,14 @@ final class MySqlGrantParser
             'on' => $on,
             'privileges' => $privs,
             'grant_option' => $p->hasPhrase(['WITH', 'GRANT', 'OPTION']),
+            'grantee' => $p->grantee(),
         ];
+    }
+
+    /** User or role name after TO (without host). */
+    private function grantee(): string
+    {
+        return (string) ($this->tokens[$this->pos + 1]['v'] ?? '');
     }
 
     /** Role list up to TO: `r`@`h`, `r2` */

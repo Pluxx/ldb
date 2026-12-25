@@ -8,13 +8,14 @@ import { storage } from '../store.js';
 
 const MIN = 200;
 const MAX = 520;
+const clamp = (w) => Math.max(MIN, Math.min(MAX, w));
 const STOPS = [MIN, 264, 360, MAX]; // a click without dragging steps through these
 
 /** @returns {HTMLElement} */
 export function createSidebarResizer() {
-  let width = Number(storage.get('sidebarWidth', 264)) || 264;
+  let width = clamp(Number(storage.get('sidebarWidth', 264)) || 264);
   const apply = () => document.documentElement.style.setProperty('--o-sidebar-w', `${width}px`);
-  const resize = (w) => { width = Math.max(MIN, Math.min(MAX, w)); apply(); };
+  const resize = (w) => { width = clamp(w); apply(); };
   const save = () => { storage.set('sidebarWidth', width); resizer.setAttribute('aria-valuenow', String(width)); };
   const isRtl = () => document.documentElement.dir === 'rtl';
   apply();

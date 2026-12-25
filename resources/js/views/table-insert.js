@@ -12,19 +12,20 @@ import { api } from '../api.js';
 import { href, navigate } from '../router.js';
 import { getTableInfo } from '../data.js';
 
-let alive = false;
+let gen = 0; // see table-browse.js
 
 export default {
   title: (ctx) => `${ctx.table} · ${t('table.tab.insert')}`,
 
   async render(el, ctx) {
-    alive = true;
+    const myGen = ++gen;
     const { conn, db, schema, table } = ctx;
     const base = { conn, db, schema, table };
     if (ctx.readOnly) { el.replaceChildren(h('div', { class: 'flex flex-1 items-center justify-center' }, readOnlyState())); return; }
     el.replaceChildren(skeleton({ rows: 4 }));
     let info;
     try { info = await getTableInfo(conn, db, schema, table); } catch (e) { el.replaceChildren(errorState(e)); return; }
+    if (myGen !== gen) return; // left while waiting: no form over the next page
 
     const open = async () => {
       const res = await openRowForm({
@@ -43,8 +44,8 @@ export default {
       ],
     })));
     const res = await open();
-    if (res && alive) navigate(href.table(conn, db, schema, table, 'browse'));
+    if (res && myGen === gen) navigate(href.table(conn, db, schema, table, 'browse'));
   },
 
-  destroy() { alive = false; },
+  destroy() { gen++; },
 };

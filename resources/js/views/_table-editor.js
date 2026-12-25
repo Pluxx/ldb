@@ -1,47 +1,24 @@
 /**
  * Shared building blocks of the structure editor, the create-table view and table operations:
- * driver profiles, type traits, ColumnDefinition helpers, the searchable type picker, the column
- * form (dialog; full-screen sheet on phones), inline column rows, index / foreign-key dialogs and
- * the SQL review dialog. Lazily loaded with those views (esbuild puts it in a shared chunk).
+ * the searchable type picker, the column form (dialog; full-screen sheet on phones), inline column
+ * rows, index / foreign-key dialogs and the SQL review dialog; column definitions come from
+ * _column-definition.js. Lazily loaded with those views (esbuild puts it in a shared chunk).
  * @module views/_table-editor
  */
-import { h, cls, uid, copyText, setChildren } from '../ui/dom.js';
+import { h, cls, uid, setChildren } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
-import { openModal } from '../ui/modal.js';
+import { formSubmission, openModal } from '../ui/modal.js';
 import { callout } from '../ui/feedback.js';
-import { toast } from '../ui/toast.js';
+import { copyWithToast } from '../ui/toast.js';
 import { t, plural } from '../i18n/index.js';
 import { api } from '../api.js';
 import { getOverview, getTableInfo } from '../data.js';
 import { highlightSql } from '../sql/highlight.js';
+import { profile, typeTraits, lengthAfterTypeChange, blankColumn, typeLabel, defaultLabel } from './_column-definition.js';
 
-/* ------------------------------------------------------------------ driver profiles */
+export { profile, blankColumn, idColumn, colToDef, toDefinition, typeLabel, defaultLabel } from './_column-definition.js';
 
-const PROFILES = {
-  mysql: { positions: true, engine: true, tableCollation: true, unsigned: true, onUpdate: true, prefix: true, indexKinds: ['index', 'unique', 'primary', 'fulltext', 'spatial'], id: { type: 'INT', unsigned: true }, blank: { type: 'VARCHAR', length: '255' } },
-  pgsql: { indexKinds: ['index', 'unique', 'primary'], id: { type: 'integer' }, blank: { type: 'character varying', length: '255' } },
-  sqlite: { positions: true, sqliteOptions: true, indexKinds: ['index', 'unique', 'primary'], id: { type: 'INTEGER' }, blank: { type: 'TEXT', length: '' } },
-  sqlsrv: { indexKinds: ['index', 'unique', 'primary'], id: { type: 'int' }, blank: { type: 'nvarchar', length: '255' } },
-};
-
-/**
- * Feature profile of a driver, narrowed by the connection capabilities.
- * @param {string} driver  mysql | pgsql | sqlite | sqlsrv
- * @param {object} caps
- */
-export function profile(driver, caps = {}) {
-  const p = { ...(PROFILES[driver] || PROFILES.mysql), driver: PROFILES[driver] ? driver : 'mysql' };
-  p.comments = caps.comments !== false;
-  p.autoIncrement = caps.auto_increment !== false;
-  p.unsigned = !!p.unsigned && caps.unsigned !== false;
-  p.collations = caps.collations !== false;
-  p.engine = !!p.engine && !!caps.engines;
-  p.fks = caps.foreign_keys !== false;
-  p.alterColumn = caps.alter_column !== false;
-  p.dropColumn = caps.drop_column !== false;
-  p.quote = p.driver === 'mysql' ? '`' : '"';
-  return p;
-}
+/* ------------------------------------------------------------------ editor lookups */
 
 const metaCache = new Map();
 
@@ -79,48 +56,6 @@ export const quoteIdent = (prof, name) => {
   return `${q}${String(name).split(q).join(q + q)}${q}`;
 };
 
-/* ------------------------------------------------------------------ type traits */
-
-const RX_LEN = /^(n?(var)?char|(var)?binary|character( varying)?|bit( varying)?|varbit|nvarchar|nchar)$/;
-const RX_PREC = /^(decimal|numeric|dec|fixed)$/;
-const RX_FLOAT = /^(float|double|real|double precision)$/;
-const RX_VALUES = /^(enum|set)$/;
-const RX_FSP = /^(datetime|timestamp|time)( with(out)? time zone)?$|^(datetime2|datetimeoffset)$/;
-const RX_INT = /^((tiny|small|medium|big)?int(eger)?|int[248]|(small|big)?serial[248]?)$/;
-const RX_TEXT = /char|text|^enum$|^set$|clob|citext|^string$|^sysname$/;
-
-/**
- * Which column attributes are meaningful for a type on this driver.
- * @param {string} type
- * @param {object} prof  from profile()
- */
-function typeTraits(type, prof) {
-  const ty = String(type || '').trim().toLowerCase().replace(/(\[\d*\])+$/, '');
-  const isInt = RX_INT.test(ty);
-  let length = null;
-  if (RX_VALUES.test(ty) && prof.driver === 'mysql') length = 'values';
-  else if (RX_PREC.test(ty)) length = 'precision';
-  else if (RX_LEN.test(ty)) length = 'length';
-  else if (RX_FSP.test(ty)) length = 'fsp';
-  return {
-    length,
-    lengthRequired: prof.driver === 'mysql' && (/^var(char|binary)$/.test(ty) || length === 'values'),
-    unsigned: prof.unsigned && (isInt || RX_PREC.test(ty) || RX_FLOAT.test(ty)),
-    collation: prof.collations && RX_TEXT.test(ty) && !/binary|bytea|blob/.test(ty),
-    autoIncrement: prof.autoIncrement && (isInt || (prof.driver === 'sqlsrv' && RX_PREC.test(ty))),
-    serial: /serial/.test(ty),
-    onUpdate: !!prof.onUpdate && /^(datetime|timestamp)$/.test(ty),
-  };
-}
-
-/** Length to use after a type change: kept when the kind of length is unchanged, else reset. */
-function lengthAfterTypeChange(d, oldType, prof) {
-  const before = typeTraits(oldType, prof).length;
-  const tr = typeTraits(d.type, prof);
-  if (before === tr.length && String(d.length ?? '') !== '') return d.length;
-  return tr.lengthRequired && /^var/i.test(d.type) ? '255' : '';
-}
-
 const GROUP_KEYS = {
   numeric: 'structure.typeGroup.numeric', 'date and time': 'structure.typeGroup.datetime', 'date/time': 'structure.typeGroup.datetime',
   string: 'structure.typeGroup.string', spatial: 'structure.typeGroup.spatial', other: 'structure.typeGroup.other',
@@ -130,85 +65,6 @@ const GROUP_KEYS = {
 };
 /** Translated label of a server-provided type group name (unknown names are shown as is). */
 const groupLabel = (g) => (GROUP_KEYS[String(g).toLowerCase()] ? t(GROUP_KEYS[String(g).toLowerCase()]) : g);
-
-/* ------------------------------------------------------------------ column definitions */
-
-let keySeq = 0;
-const nextKey = () => `c${++keySeq}`;
-
-/** A fresh column definition for this driver. */
-export function blankColumn(prof, patch = {}) {
-  return {
-    _key: nextKey(), name: '', type: prof.blank.type, length: prof.blank.length, unsigned: false, nullable: false,
-    default_kind: 'none', default: '', auto_increment: false, comment: '', collation: '', on_update: '', extra: null, generated: null,
-    ...patch,
-  };
-}
-
-/** Starter primary key column (driver-appropriate auto-increment integer). */
-export const idColumn = (prof) => blankColumn(prof, { name: 'id', ...prof.id, length: '', auto_increment: prof.autoIncrement, _pk: true });
-
-/** Editable definition from a TableInfo Column. */
-export function colToDef(col) {
-  const m = /on update ([a-z_]+(?:\(\d*\))?)/i.exec(col.extra || '');
-  return {
-    _key: nextKey(),
-    name: col.name, type: col.type || '', length: col.length ?? '', unsigned: !!col.unsigned, nullable: !!col.nullable,
-    default_kind: col.default_kind || 'none', default: col.default ?? '', auto_increment: !!col.auto_increment,
-    comment: col.comment ?? '', collation: col.collation ?? '', on_update: m ? m[1] : '',
-    extra: col.extra || null, generated: col.generated || null,
-  };
-}
-
-/**
- * Clean ColumnDefinition for the API (drops UI-only keys and attributes the type/driver ignore).
- * @param {object} d  editable definition
- * @param {object} prof
- */
-export function toDefinition(d, prof) {
-  const tr = typeTraits(d.type, prof);
-  const out = {
-    name: String(d.name || '').trim(),
-    type: String(d.type || '').trim(),
-    length: tr.length && String(d.length ?? '').trim() !== '' ? String(d.length).trim() : null,
-    unsigned: tr.unsigned && !!d.unsigned,
-    nullable: !!d.nullable,
-    default_kind: d.default_kind || 'none',
-    default: null,
-    auto_increment: tr.autoIncrement && !!d.auto_increment,
-    comment: prof.comments && String(d.comment ?? '').trim() !== '' ? String(d.comment) : null,
-    collation: tr.collation && d.collation ? d.collation : null,
-  };
-  if (out.default_kind === 'value' || out.default_kind === 'expression') out.default = String(d.default ?? '');
-  if (out.default_kind === 'null' && !out.nullable) out.default_kind = 'none';
-  if (out.auto_increment) { out.default_kind = 'none'; out.default = null; }
-  if (d.generated) { out.generated = d.generated; out.default_kind = 'none'; out.default = null; }
-  if (prof.driver === 'mysql') {
-    // keep generated STORED/VIRTUAL; ON UPDATE comes from the explicit field only
-    const extra = String(d.extra || '').replace(/on update [a-z_]+(\(\d*\))?/ig, '').replace(/auto_increment/ig, '').trim();
-    if (extra) out.extra = extra;
-    if (tr.onUpdate && d.on_update) out.on_update = d.on_update;
-  } else if (d.extra) {
-    out.extra = d.extra;
-  }
-  return out;
-}
-
-/** Display string of a definition's type, e.g. "VARCHAR(255) UNSIGNED". */
-export function typeLabel(d, prof) {
-  const tr = typeTraits(d.type, prof);
-  const len = tr.length && String(d.length ?? '') !== '' ? `(${d.length})` : '';
-  return `${d.type || '?'}${len}${tr.unsigned && d.unsigned ? ' UNSIGNED' : ''}`;
-}
-
-/** Display string of a definition's default. */
-export function defaultLabel(d) {
-  if (d.auto_increment || d.generated) return '';
-  if (d.default_kind === 'null') return 'NULL';
-  if (d.default_kind === 'value') return `'${d.default ?? ''}'`;
-  if (d.default_kind === 'expression') return String(d.default ?? '');
-  return '';
-}
 
 /**
  * Validate a definition. Returns an error message or null.
@@ -426,6 +282,7 @@ const lengthPlaceholder = (kind) => ({ length: '255', precision: '10,2', values:
  * @param {object} o.meta       from loadMeta()
  * @param {string[]} [o.otherNames]  names in use by other columns
  * @param {{value: string, options: {value: string, label: string}[]}} [o.position]  "first" | "after:<col>" | ""
+ * @param {boolean} [o.primary]  new table: offer a primary-key checkbox (`_pk`)
  * @param {string} [o.submitLabel]
  * @returns {Promise<object|null>} the edited definition (with `_position` when a position select was shown)
  */
@@ -446,6 +303,7 @@ export async function openColumnDialog(o) {
   const nullIn = h('input', { type: 'checkbox', class: 'checkbox', checked: d.nullable, onChange: () => { d.nullable = nullIn.checked; sync(); } });
   const aiIn = h('input', { type: 'checkbox', class: 'checkbox', checked: d.auto_increment, onChange: () => { d.auto_increment = aiIn.checked; sync(); } });
   const aiBox = check(t('structure.col.autoIncrement'), aiIn);
+  const pkIn = h('input', { type: 'checkbox', class: 'checkbox', checked: d._pk, onChange: () => { d._pk = pkIn.checked; sync(); } });
   const kindSel = defaultKindSelect(d, { id: id('dk'), onChange: () => { d.default_kind = kindSel.value; sync(); } });
   const defIn = h('input', { class: 'input font-mono', value: d.default ?? '', dir: 'auto', autocomplete: 'off', spellcheck: 'false', 'aria-label': t('structure.col.defaultValue'), onInput: () => { d.default = defIn.value; } });
   const defaultBox = h('div', {},
@@ -477,6 +335,8 @@ export async function openColumnDialog(o) {
     aiBox.hidden = !tr.autoIncrement || !!d.generated;
     onUpdBox.hidden = !tr.onUpdate || !!d.generated;
     collBox.hidden = !tr.collation;
+    nullIn.disabled = !!d._pk;
+    if (d._pk) d.nullable = nullIn.checked = false;
     if (!d.nullable && kindSel.value === 'null') { kindSel.value = 'none'; d.default_kind = 'none'; }
     kindSel.querySelector('option[value=null]').disabled = !d.nullable;
     defaultBox.hidden = (tr.autoIncrement && d.auto_increment) || !!d.generated || tr.serial;
@@ -490,7 +350,7 @@ export async function openColumnDialog(o) {
       field(t('structure.col.type'), picker.el)),
     d.generated ? callout('info', h('span', {}, t('structure.col.generatedNote'), ' ', h('code', { class: 'font-mono text-xs', dir: 'ltr' }, d.generated))) : null,
     h('div', { class: 'grid gap-4 sm:grid-cols-2' }, lenBox, collBox),
-    h('div', { class: 'flex flex-wrap gap-x-5 gap-y-1' }, check(t('structure.col.nullable'), nullIn), unsignedBox, aiBox, onUpdBox),
+    h('div', { class: 'flex flex-wrap gap-x-5 gap-y-1' }, o.primary ? check(t('structure.col.primary'), pkIn) : null, check(t('structure.col.nullable'), nullIn), unsignedBox, aiBox, onUpdBox),
     defaultBox,
     P.comments ? field(t('structure.col.comment'), commentIn) : null,
     posSel ? field(t('structure.col.position'), posSel) : null,
@@ -583,7 +443,7 @@ function columnInputs(d, i, { meta, create, positions, onChange, onSummaryChange
  * @param {() => {value: string, label: string}[]} [o.positionOptions]  add mode + driver supports positions
  * @param {() => void} [o.onChange]
  * @returns {{el: HTMLElement, add: (def?: object) => object, getDefs: () => object[], clear: () => void,
- *   validate: () => string|null, count: () => number, setRows: (rows: object[]) => void}}
+ *   refresh: () => void, validate: () => string|null, count: () => number, setRows: (rows: object[]) => void}}
  */
 export function createColumnRows(o) {
   const P = o.meta.prof;
@@ -644,7 +504,7 @@ export function createColumnRows(o) {
       h('button', { type: 'button', class: 'flex min-h-10 min-w-0 flex-1 flex-col items-start text-start', onClick: () => editInDialog(d) },
         h('span', { class: cls('max-w-full truncate font-mono text-[13px] font-medium', !d.name && 'text-danger'), dir: 'auto' }, d.name || t('structure.col.unnamed', { n: i + 1 })),
         h('span', { class: 'max-w-full truncate font-mono text-xs text-muted', dir: 'ltr' },
-          [typeLabel(d, P), d.nullable ? 'NULL' : 'NOT NULL', d.auto_increment ? 'AUTO_INCREMENT' : '', d._pk ? 'PK' : '', defaultLabel(d) ? `= ${defaultLabel(d)}` : ''].filter(Boolean).join(' · '))),
+          [typeLabel(d, P), d._pk ? 'PK' : '', d.nullable ? 'NULL' : 'NOT NULL', d.auto_increment ? 'AUTO_INCREMENT' : '', defaultLabel(d) ? `= ${defaultLabel(d)}` : ''].filter(Boolean).join(' · '))),
       create ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', disabled: i === 0, 'aria-label': t('structure.moveUp', { name: d.name || i + 1 }), onClick: () => swap(i - 1, i) }, icon('arrow-up')) : null,
       h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('structure.col.removeNamed', { name: d.name || i + 1 }), onClick: () => remove(d) }, icon('x')));
   }
@@ -670,7 +530,7 @@ export function createColumnRows(o) {
   async function editInDialog(d) {
     const res = await openColumnDialog({
       title: d.name ? t('structure.col.editTitle', { name: d.name }) : t('structure.col.newTitle'),
-      def: d, meta: o.meta, otherNames: others(d),
+      def: d, meta: o.meta, otherNames: others(d), primary: create,
       position: positionOptions ? { value: d._position || '', options: positionOptions() } : undefined,
     });
     if (!res) return;
@@ -696,7 +556,7 @@ export function createColumnRows(o) {
     async addViaDialog() {
       const d = blankColumn(P);
       const res = await openColumnDialog({
-        title: t('structure.col.newTitle'), def: d, meta: o.meta, otherNames: others(d), submitLabel: t('structure.col.add'),
+        title: t('structure.col.newTitle'), def: d, meta: o.meta, otherNames: others(d), primary: create, submitLabel: t('structure.col.add'),
         position: positionOptions ? { value: '', options: positionOptions() } : undefined,
       });
       if (!res) return null;
@@ -706,6 +566,8 @@ export function createColumnRows(o) {
       return res;
     },
     getDefs: () => rows,
+    /** Draw again: the names for the position select have changed. */
+    refresh: render,
     setRows(r) { rows = [...r]; render(); },
     clear() { rows = []; render(); },
     count: () => rows.length,
@@ -837,7 +699,8 @@ const FK_ACTIONS = ['RESTRICT', 'CASCADE', 'SET NULL', 'NO ACTION', 'SET DEFAULT
  * @param {string[]} o.columns      local column names
  * @param {string[]} o.tables       candidate referenced tables
  * @param {string[]} [o.names]      constraint names already used
- * @param {string[]} [o.selfColumns]  columns of the table itself when it is not created yet
+ * @param {string[]} [o.selfColumns]  columns of the table itself, when they are not (yet) those on the server
+ * @param {string[]} [o.selfPrimary]  its primary key
  * @param {object} [o.value]        prefill (ForeignKey; ref_columns omitted = referenced primary key)
  * @param {string} [o.title]
  * @param {string} [o.submitLabel]
@@ -850,9 +713,10 @@ export async function openFkDialog(o) {
   let nameTouched = false;
   let refCols = [];
   let refPk = [];
+  let refNotice = null; // instead of the referenced columns: loading or failed
   const pre = o.value || null;
   const nameIn = h('input', { id: ids.name, value: pre?.name || '', class: 'input font-mono', dir: 'auto', autocomplete: 'off', spellcheck: 'false', onInput: () => { nameTouched = true; } });
-  const tables = [...new Set([...(o.selfColumns ? [o.table] : []), ...o.tables])].filter(Boolean);
+  const tables = [...new Set([...(o.selfColumns && !o.tables.includes(o.table) ? [o.table] : []), ...o.tables])].filter(Boolean);
   const tableSel = h('select', { id: ids.table, class: 'select', onChange: () => loadRef() },
     h('option', { value: '' }, t('structure.fk.chooseTable')), tables.map((n) => h('option', { value: n }, n)));
   const mapBox = h('div', { class: 'space-y-1.5' });
@@ -861,6 +725,7 @@ export async function openFkDialog(o) {
   const delSel = actionSel(ids.del, pre?.on_delete);
   const updSel = actionSel(ids.upd, pre?.on_update);
   const mapSels = [];
+  const submitBtn = h('button', { type: 'button', class: 'btn btn-primary', onClick: () => submit() }, o.submitLabel || t('structure.fk.add'));
 
   function suggest() {
     if (nameTouched) return;
@@ -870,6 +735,8 @@ export async function openFkDialog(o) {
   function drawMap() {
     const cols = picker.get();
     mapSels.length = 0;
+    submitBtn.disabled = !!refNotice;
+    if (refNotice) { mapBox.replaceChildren(refNotice); return; }
     if (!tableSel.value || !cols.length) { mapBox.replaceChildren(h('p', { class: 'text-[13px] text-muted' }, t('structure.fk.mapHint'))); return; }
     mapBox.replaceChildren(...cols.map((c, i) => {
       const sel = h('select', { class: 'select input-sm', 'aria-label': t('structure.fk.refColumnFor', { name: c.name }) },
@@ -881,19 +748,23 @@ export async function openFkDialog(o) {
   }
   async function loadRef() {
     const name = tableSel.value;
-    refCols = [];
-    refPk = [];
-    if (name && o.selfColumns && name === o.table) {
-      refCols = o.selfColumns;
-    } else if (name) {
-      mapBox.replaceChildren(h('p', { class: 'text-[13px] text-muted' }, t('common.loading')));
+    const isSelf = !!o.selfColumns && name === o.table;
+    refCols = isSelf ? o.selfColumns : [];
+    refPk = isSelf ? o.selfPrimary || [] : [];
+    refNotice = null;
+    if (name && !isSelf) {
+      const loading = h('p', { class: 'text-[13px] text-muted' }, t('common.loading'));
+      refNotice = loading;
+      drawMap();
       try {
         const info = await getTableInfo(o.base.conn, o.base.db, o.base.schema, name);
+        if (refNotice !== loading) return; // another table was chosen meanwhile
+        refNotice = null;
         refCols = info.columns.map((c) => c.name);
         refPk = (info.indexes.find((x) => x.primary)?.columns || info.columns.filter((c) => c.primary).map((c) => c.name));
       } catch (e) {
-        mapBox.replaceChildren(callout('danger', e.message));
-        return;
+        if (refNotice !== loading) return;
+        refNotice = callout('danger', e.message);
       }
     }
     drawMap();
@@ -930,7 +801,7 @@ export async function openFkDialog(o) {
       errorBox),
     actions: [
       h('button', { type: 'button', class: 'btn', onClick: () => m.close(null) }, t('common.cancel')),
-      h('button', { type: 'button', class: 'btn btn-primary', onClick: submit }, o.submitLabel || t('structure.fk.add')),
+      submitBtn,
     ],
   });
   return (await m.closed) || null;
@@ -962,7 +833,7 @@ export async function reviewSqlDialog(o) {
   const danger = autoDanger ? (o.sql || []).some((s) => /\bDROP\b/i.test(s)) : !!o.danger;
   const errorBox = h('div', { hidden: true });
   const text = (o.sql || []).map((s) => `${String(s).replace(/;\s*$/, '')};`).join('\n\n');
-  const runBtn = h('button', { type: 'button', class: cls('btn', danger ? 'btn-danger' : 'btn-primary'), disabled: !n, onClick: () => run() }, icon('play'), o.confirmLabel || t('structure.review.execute'));
+  const runBtn = h('button', { type: 'button', class: cls('btn', danger ? 'btn-danger' : 'btn-primary'), disabled: !n, onClick: () => submission.send(async () => (await o.execute()) ?? true) }, icon('play'), o.confirmLabel || t('structure.review.execute'));
   const m = openModal({
     title: o.title,
     description: n ? plural('structure.review.statements', n) : t('structure.review.nothing'),
@@ -973,41 +844,37 @@ export async function reviewSqlDialog(o) {
       n ? sqlBlock(o.sql, 'max-h-[55dvh]') : null,
       errorBox),
     actions: [
-      h('button', { type: 'button', class: 'btn btn-ghost me-auto', disabled: !n, onClick: () => copyText(text).then(() => toast.success(t('common.copied'))) }, icon('copy'), h('span', { class: 'max-sm:sr-only' }, t('structure.review.copy'))),
+      h('button', { type: 'button', class: 'btn btn-ghost me-auto', disabled: !n, onClick: () => copyWithToast(text) }, icon('copy'), h('span', { class: 'max-sm:sr-only' }, t('structure.review.copy'))),
       h('button', { type: 'button', class: 'btn', onClick: () => m.close(null) }, t('common.cancel')),
       runBtn,
     ],
     initialFocus: runBtn,
   });
-  async function run() {
-    runBtn.disabled = true;
-    errorBox.hidden = true;
-    try {
-      const res = await o.execute();
-      m.close(res ?? true);
-    } catch (e) {
-      errorBox.replaceChildren(callout('danger', h('div', {}, h('div', { class: 'font-medium' }, t('structure.review.failed')), h('div', { class: 'mt-1 break-words' }, e?.message || String(e)),
-        e?.sql ? h('pre', { class: 'mt-2 overflow-auto font-mono text-xs', dir: 'ltr' }, e.sql) : null)));
-      errorBox.hidden = false;
-      runBtn.disabled = false;
-    }
-  }
-  return (await m.closed) ?? null;
+  const submission = formSubmission(m, errorBox, runBtn, (e) => {
+    const applied = e?.details?.applied || 0;
+    runBtn.hidden = !!applied; // the same statements would fail at the first one now
+    return callout('danger', h('div', {}, h('div', { class: 'font-medium' }, t('structure.review.failed')), h('div', { class: 'mt-1 break-words' }, e?.message || String(e)),
+      e?.sql ? h('pre', { class: 'mt-2 overflow-auto font-mono text-xs', dir: 'ltr' }, e.sql) : null,
+      applied ? h('p', { class: 'mt-2 font-medium' }, t('structure.review.partly', { n: applied, total: e.details.total })) : null));
+  });
+  return submission.result;
 }
 
 /**
  * Preview an AlterSpec (table.alter preview:true), review it and execute on confirm.
  * @param {{conn: string, db: string, schema?: string, table: string}} base
  * @param {object} changes  AlterSpec
- * @param {string} [title]
+ * @param {(applied: number) => void} [onPartial]  after a failure that left the first statements applied (MySQL)
  * @returns {Promise<boolean>} true when executed
  */
-export async function previewAndAlter(base, changes, title) {
+export async function previewAndAlter(base, changes, onPartial) {
   const prev = await api('table.alter', { ...base, changes, preview: true });
+  let applied = 0;
   const res = await reviewSqlDialog({
-    title: title || t('structure.review.title', { table: base.table }),
+    title: t('structure.review.title', { table: base.table }),
     sql: prev.sql || [],
-    execute: () => api('table.alter', { ...base, changes }),
+    execute: () => api('table.alter', { ...base, changes }).catch((e) => { applied = e.details?.applied || 0; throw e; }),
   });
+  if (applied) onPartial?.(applied);
   return !!res;
 }

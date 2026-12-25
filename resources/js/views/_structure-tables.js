@@ -4,10 +4,10 @@
  * in the rows stage a change and call `redraw`.
  * @module views/_structure-tables
  */
-import { h, cls, copyText } from '../ui/dom.js';
+import { h, cls } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { bindMenu } from '../ui/menu.js';
-import { toast } from '../ui/toast.js';
+import { copyWithToast } from '../ui/toast.js';
 import { t } from '../i18n/index.js';
 import { href } from '../router.js';
 import { colToDef, typeLabel, defaultLabel } from './_table-editor.js';
@@ -47,6 +47,12 @@ function unstageCell(list, i, redraw) {
   return h('td', { class: 'w-px text-end' }, h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('structure.col.removeNamed', { name: name || columns.join(', ') }), onClick: () => { list.splice(i, 1); redraw(); } }, icon('x')));
 }
 
+/** Structure of the other table of a foreign key; on MySQL its schema is a database. */
+function otherTableHref({ conn, db, schema }, driver, otherSchema, table) {
+  return driver === 'mysql' ? href.table(conn, otherSchema || db, undefined, table, 'structure')
+    : href.table(conn, db, otherSchema || schema, table, 'structure');
+}
+
 const monoCell = (...content) => h('td', { class: 'font-mono text-[12.5px]', dir: 'ltr' }, ...content);
 
 /** AUTO_INCREMENT / GENERATED / ON UPDATE … as shown in the "Extra" column. */
@@ -83,29 +89,30 @@ export function columnsTable({ ctx, info, P, changes, editable, onEdit, redraw }
     const indexes = info.indexes.filter((ix) => !ix.primary && ix.columns.some((c) => c === col.name || c.startsWith(`${col.name}(`)));
     return [
       col.primary ? h('span', { class: 'badge badge-accent', title: t('structure.badge.pkTitle') }, icon('key'), 'PK') : null,
-      fk ? h('a', { class: 'badge', href: href.table(ctx.conn, ctx.db, ctx.schema, fk.ref_table, 'structure'), title: t('structure.badge.fkTitle', { table: fk.ref_table, column: fk.ref_columns[fk.columns.indexOf(col.name)] || '' }) }, icon('link'), 'FK') : null,
+      fk ? h('a', { class: 'badge', href: otherTableHref(ctx, P.driver, fk.ref_schema, fk.ref_table), title: t('structure.badge.fkTitle', { table: fk.ref_table, column: fk.ref_columns[fk.columns.indexOf(col.name)] || '' }) }, icon('link'), 'FK') : null,
       indexes.length ? h('span', { class: 'badge', title: indexes.map((x) => x.name).join(', ') }, indexes.some((x) => x.unique) ? 'UQ' : 'IDX') : null,
       state ? stateBadge(state) : null,
-      d._position ? h('span', { class: 'badge', dir: 'auto' }, d._position === 'first' ? t('structure.pos.first') : t('structure.pos.after', { name: d._position.slice(6) })) : null,
+      d._position ? h('span', { class: 'badge', dir: 'auto' }, d._position === 'first' ? t('structure.pos.first') : t('structure.pos.after', { name: changes.currentName(d._position.slice(6)) })) : null,
     ];
   }
 
-  function actions(col, i) {
+  function actions(col) {
     if (!editable) return [];
     if (changes.drop.has(col.name)) return [undoButton(col.name, () => { changes.drop.delete(col.name); redraw(); })];
     const more = h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('common.moreActionsFor', { name: col.name }) }, icon('ellipsis'));
-    bindMenu(more, () => menuItems(col, i), { align: 'end' });
+    bindMenu(more, () => menuItems(col), { align: 'end' });
     return [
       P.alterColumn ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', title: t('structure.col.edit'), 'aria-label': t('structure.col.editNamed', { name: col.name }), onClick: () => onEdit(col) }, icon('pencil')) : null,
       more,
     ];
   }
 
-  function menuItems(col, i) {
+  function menuItems(col) {
     const items = [];
     const moveTo = (position) => { changes.moveColumn(col, position); redraw(); };
     if (P.positions && P.alterColumn) {
-      const names = info.columns.map((c) => c.name);
+      const names = info.columns.map((c) => c.name).filter((name) => !changes.drop.has(name));
+      const i = names.indexOf(col.name);
       items.push(
         { label: t('structure.moveUp', { name: col.name }), icon: 'arrow-up', disabled: i === 0, onSelect: () => moveTo(i <= 1 ? 'first' : `after:${names[i - 2]}`) },
         { label: t('structure.moveDown', { name: col.name }), icon: 'arrow-down', disabled: i === names.length - 1, onSelect: () => moveTo(`after:${names[i + 1]}`) },
@@ -114,7 +121,7 @@ export function columnsTable({ ctx, info, P, changes, editable, onEdit, redraw }
       );
     }
     if (changes.modify.has(col.name)) items.push({ label: t('structure.revert'), icon: 'history', onSelect: () => { changes.modify.delete(col.name); redraw(); } });
-    items.push({ label: t('common.copyName'), icon: 'copy', onSelect: () => copyText(col.name).then(() => toast.success(t('common.copied'))) });
+    items.push({ label: t('common.copyName'), icon: 'copy', onSelect: () => copyWithToast(col.name) });
     if (P.dropColumn) {
       items.push({ separator: true }, {
         label: t('structure.col.drop'), icon: 'trash', danger: true,
@@ -142,7 +149,7 @@ export function columnsTable({ ctx, info, P, changes, editable, onEdit, redraw }
       h('td', { class: 'max-w-[12rem] truncate max-md:hidden' }, defaultValue(d)),
       h('td', { class: 'max-w-[14rem] truncate font-mono text-xs text-muted max-md:hidden', title: extra, dir: 'ltr' }, extra),
       h('td', { class: 'max-w-[16rem] truncate text-[12.5px] text-muted max-lg:hidden', dir: 'auto', title: d.comment || '' }, d.comment || ''),
-      h('td', { class: 'w-px whitespace-nowrap text-end' }, actions(col, i)));
+      h('td', { class: 'w-px whitespace-nowrap text-end' }, actions(col)));
   }
 
   return grid([
@@ -165,7 +172,7 @@ export function indexesTable({ info, changes, editable, redraw }) {
     return h('tr', { class: cls(dropped && 'text-muted line-through') },
       nameCell(ix.name, dropped ? 'drop' : null),
       h('td', {}, h('span', { class: cls('badge', ix.primary && 'badge-accent') }, kindOf(ix)), ix.type && !special(ix) ? h('span', { class: 'ms-1.5 text-xs text-muted max-sm:hidden' }, ix.type) : null),
-      monoCell(ix.columns.join(', ')),
+      monoCell(ix.columns.map((c, i) => (ix.desc?.[i] ? `${c} DESC` : c)).join(', '), ix.invisible ? ' INVISIBLE' : '', ix.deferrable ? ` ${ix.deferrable}` : ''),
       editable ? dropCell(ix.name, changes.dropIndex, { title: t('structure.idx.drop'), label: t('structure.idx.dropNamed', { name: ix.name }) }, redraw) : h('td', { class: 'w-px whitespace-nowrap text-end' }));
   });
   const added = changes.addIndex.map((ix, i) => h('tr', { class: 'bg-success/5' },
@@ -176,18 +183,18 @@ export function indexesTable({ info, changes, editable, redraw }) {
   return grid([[t('structure.idx.name')], [t('structure.idx.kind')], [t('structure.idx.columns')]], [...existing, ...added], t('structure.idx.none'));
 }
 
-/** @param {{ctx: object, info: object, changes: object, editable: boolean, redraw: () => void}} o  as in columnsTable() */
-export function foreignKeysTable({ ctx, info, changes, editable, redraw }) {
-  const { conn, db, schema } = ctx;
+/** @param {{ctx: object, info: object, P: object, changes: object, editable: boolean, redraw: () => void}} o  as in columnsTable() */
+export function foreignKeysTable({ ctx, info, P, changes, editable, redraw }) {
+  const { db, schema } = ctx;
   const target = (fk) => `${fk.ref_schema && fk.ref_schema !== (schema || db) ? `${fk.ref_schema}.` : ''}${fk.ref_table}`;
   const actionsCell = (fk) => h('td', { class: 'text-xs text-muted max-md:hidden' },
-    [fk.on_delete ? `ON DELETE ${fk.on_delete}` : null, fk.on_update ? `ON UPDATE ${fk.on_update}` : null].filter(Boolean).join(' · '));
+    [fk.on_delete ? `ON DELETE ${fk.on_delete}` : null, fk.on_update ? `ON UPDATE ${fk.on_update}` : null, fk.deferrable].filter(Boolean).join(' · '));
   const existing = info.foreign_keys.map((fk) => {
     const dropped = changes.dropFk.has(fk.name);
     return h('tr', { class: cls(dropped && 'text-muted line-through') },
       nameCell(fk.name, dropped ? 'drop' : null),
       monoCell(fk.columns.join(', ')),
-      monoCell(h('a', { class: 'link', href: href.table(conn, db, schema, fk.ref_table, 'structure') }, target(fk)), ` (${fk.ref_columns.join(', ')})`),
+      monoCell(h('a', { class: 'link', href: otherTableHref(ctx, P.driver, fk.ref_schema, fk.ref_table) }, target(fk)), ` (${fk.ref_columns.join(', ')})`),
       actionsCell(fk),
       editable ? dropCell(fk.name, changes.dropFk, { title: t('structure.fk.drop'), label: t('structure.fk.dropNamed', { name: fk.name }) }, redraw) : h('td', { class: 'w-px whitespace-nowrap text-end' }));
   });
@@ -214,10 +221,10 @@ export function triggersTable({ ctx, triggers, onShowDdl }) {
 }
 
 /** Foreign keys of other tables that point here. */
-export function referencesList({ conn, db, schema }, references) {
+export function referencesList(ctx, driver, references) {
   return h('ul', { class: 'divide-y divide-border' }, references.map((r) => h('li', { class: 'flex flex-wrap items-center gap-x-2 gap-y-0.5 px-4 py-2 text-[13px]' },
     icon('link', 'text-muted'),
-    h('a', { class: 'link inline-flex min-h-[24px] items-center font-mono font-medium', dir: 'auto', href: href.table(conn, db, r.schema && r.schema !== db ? r.schema : schema, r.table, 'structure') }, r.table),
+    h('a', { class: 'link inline-flex min-h-[24px] items-center font-mono font-medium', dir: 'auto', href: otherTableHref(ctx, driver, r.schema, r.table) }, r.table),
     h('span', { class: 'font-mono text-xs text-muted', dir: 'ltr' }, `(${r.columns.join(', ')}) → (${r.ref_columns.join(', ')})`),
     h('span', { class: 'text-xs text-muted' }, r.name))));
 }

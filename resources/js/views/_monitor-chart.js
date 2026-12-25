@@ -8,7 +8,7 @@
  */
 import { h, s, setChildren } from '../ui/dom.js';
 import { t, fmtDate } from '../i18n/index.js';
-import { niceTicks, extent, stack, scale, nearest, linePath, areaPath, summary } from './_monitor-math.js';
+import { niceTicks, extent, stack, scale, nearest, linePath, areaPath, summary, latest, withMinSpan } from './_monitor-math.js';
 
 const H = 168;
 const MARGIN = { t: 10, r: 12, b: 22 };
@@ -40,7 +40,7 @@ function layoutPlot(o, visible, { t0, t1, width }) {
   let [lo, hi] = ext;
   if (o.max !== undefined) hi = Math.min(o.max, hi);
   // Keep tiny fluctuations (e.g. 99.97 → 99.99 %) from filling the whole plot.
-  if (o.minSpan && hi - lo < o.minSpan) lo = hi - o.minSpan;
+  if (o.minSpan) [lo, hi] = withMinSpan([lo, hi], o.minSpan);
   const yt = niceTicks(lo, hi, 4);
   if (o.max !== undefined) yt.max = Math.min(yt.max, o.max);
   const ticks = yt.ticks.filter((v) => v <= yt.max + 1e-9);
@@ -165,6 +165,7 @@ export function timeChart(o) {
     svg.setAttribute('viewBox', `0 0 ${width} ${H}`);
     if (!plot) {
       setChildren(svg, s('text', { x: width / 2, y: H / 2, 'text-anchor': 'middle', class: 'fill-subtle text-xs' }, t(pts.length > 1 ? 'monitor.chart.noData' : 'monitor.chart.collecting')));
+      drawTip();
       return;
     }
     hover = hoverTs === null ? -1 : nearest(visible, hoverTs);
@@ -239,12 +240,13 @@ export function timeChart(o) {
       t1 = to;
       draw();
       const parts = [];
+      const shown = pts.filter((p) => p.ts >= from);
       for (const ser of o.series) {
-        const sm = summary(pts.filter((p) => p.ts >= from), ser.key);
-        if (legend) ser.valueEl.textContent = sm ? o.fmt(sm.last) : '—';
+        const sm = summary(shown, ser.key);
+        const now = latest(shown, ser.key);
+        (legend ? ser.valueEl : current).textContent = now === null ? '—' : o.fmt(now);
         if (sm) parts.push(t('monitor.chart.summary', { series: ser.label, last: o.fmt(sm.last), min: o.fmt(sm.min), max: o.fmt(sm.max) }));
       }
-      if (single) { const sm = summary(pts, o.series[0].key); current.textContent = sm ? o.fmt(sm.last) : ''; }
       sr.textContent = parts.length ? `${o.title}. ${parts.join(' ')}` : t('monitor.chart.collecting');
     },
     destroy() { ro?.disconnect(); },

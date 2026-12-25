@@ -1,6 +1,6 @@
 // Navigation: command palette (Ctrl+K), jump to a table, pin / unpin, the sidebar's pinned section,
 // sidebar tree and breadcrumbs. Uses the demo database read-only (pins live in localStorage).
-import { test, expect, routes, go, waitForApi, expectToast, isMobile, DEMO_DB } from './fixtures.mjs';
+import { test, expect, routes, go, waitForApi, expectToast, isMobile, loginApi, testDatabase, DEMO_DB } from './fixtures.mjs';
 
 const palette = (page) => page.getByRole('dialog', { name: 'Command palette' });
 
@@ -30,7 +30,7 @@ test.describe('navigation', () => {
     await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('products');
   });
 
-  test('the Back button closes a dialog together with its page', async ({ page, conn }) => {
+  test('the Back button closes an untouched dialog together with its page', async ({ page, conn }) => {
     await go(page, routes.db(conn, DEMO_DB));
     await go(page, routes.table(conn, DEMO_DB, null, 'products', 'insert'));
     await expect(page.getByRole('dialog')).toBeVisible();
@@ -109,6 +109,33 @@ test.describe('navigation', () => {
     await expect(crumbs.getByRole('link', { name: DEMO_DB })).toHaveAttribute('aria-current', 'page');
   });
 
+  test('a pinned view gets the menu of a view @desktop-only', async ({ page, conn }) => {
+    await go(page, routes.db(conn, DEMO_DB));
+    const views = page.locator('#sidebar').getByRole('treeitem', { name: 'v_order_summary' });
+    await views.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Pin', exact: true }).click();
+    await expect(views).toHaveCount(2);
+    await views.first().click({ button: 'right' });
+    await expect(page.getByRole('menuitem', { name: 'Drop view' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Empty' })).toHaveCount(0);
+  });
+
+  test('switching the server removes the rows of the other one at once @desktop-only', async ({ page, conn }) => {
+    await page.goto('about:blank'); // a loaded page does not know the second login
+    const other = await loginApi(page, 'mysql');
+    await go(page, routes.db(conn, DEMO_DB));
+    await page.reload(); // nothing of the other server is cached
+    const row = page.locator('#sidebar').getByRole('treeitem', { name: 'order_items' });
+    await expect(row).toBeVisible();
+    let answer;
+    const held = new Promise((resolve) => { answer = resolve; });
+    await page.route(/action=server\.overview/, async (route) => { await held; await route.continue(); });
+    await go(page, routes.server(other));
+    await expect(row).toHaveCount(0);
+    answer();
+    await expect(page.locator('#sidebar').getByRole('treeitem', { name: DEMO_DB })).toBeVisible();
+  });
+
   test('refreshing the sidebar keeps the expanded tables @desktop-only', async ({ page, conn }) => {
     await go(page, routes.db(conn, DEMO_DB));
     const sidebar = page.locator('#sidebar');
@@ -150,5 +177,32 @@ test.describe('navigation', () => {
     expect(await motion()).toBe(other);
     await page.reload();
     expect(await motion()).toBe(other);
+  });
+});
+
+test.describe('PostgreSQL sidebar @desktop-only', () => {
+  test.use({ preset: 'pgsql' });
+  const db = testDatabase(test, {
+    preset: 'pgsql',
+    setupSql: "CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql AS 'SELECT 11'; CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 22';",
+  });
+
+  test('the overload without parameters is opened, marked and dropped, not another one', async ({ page, conn }) => {
+    await go(page, routes.db(conn, db.name, 'public'));
+    const sidebar = page.locator('#sidebar');
+    const row = sidebar.getByRole('treeitem', { name: 'f()', exact: true });
+    await expect(row).toBeVisible();
+    await expect(sidebar.locator('[aria-current="page"]')).toHaveText(/public/); // not its database as well
+    await row.click();
+    await expect(row).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('main')).toContainText('SELECT 22');
+    await row.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Drop' }).click();
+    await page.getByRole('dialog').getByRole('textbox').fill('f');
+    await page.getByRole('dialog').getByRole('button', { name: 'Drop' }).click();
+    await expect(page).toHaveURL(new RegExp(`/db/${db.name}@public$`));
+    await expect(sidebar.getByRole('treeitem', { name: 'f', exact: true })).toBeVisible();
+    await sidebar.getByRole('treeitem', { name: 'f', exact: true }).click();
+    await expect(page.getByRole('main')).toContainText('SELECT 11');
   });
 });

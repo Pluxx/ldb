@@ -22,9 +22,16 @@ use Ldb\Http\ApiException;
  */
 final class ScriptRunner
 {
+    private const SAVEPOINT = 'ldb_script';
+    /** Reserved words that start a T-SQL statement: unquoted they are no argument of a procedure call. */
+    private const STATEMENT_WORDS = ['ALTER', 'BEGIN', 'CREATE', 'DECLARE', 'DELETE', 'DROP', 'EXEC', 'EXECUTE', 'IF', 'INSERT', 'MERGE',
+        'PRINT', 'RAISERROR', 'SELECT', 'SET', 'TRUNCATE', 'UPDATE', 'WAITFOR', 'WHILE'];
+
     private DriverInterface $db;
     /** @var callable():bool */
     private $isCancelled;
+    /** SET XACT_ABORT of the connection as set by abortOnError() */
+    private bool $abortsOnError = false;
 
     /** @param (callable():bool)|null $isCancelled */
     public function __construct(DriverInterface $db, ?callable $isCancelled = null)
@@ -56,6 +63,10 @@ final class ScriptRunner
         $policy = new TransactionPolicy($db::id());
         $warnings = $policy->check($statements, $tx);
 
+        // The transaction modes undo everything after an error, however far the batch went on.
+        $abortsBatches = $db::id() === 'sqlsrv' && $stopOnError && $tx === TransactionPolicy::NONE
+            && stripos(implode("\n", $statements), 'XACT_ABORT') === false;
+
         $results = [];
         $failed = false;
         $cancelled = false;
@@ -63,6 +74,9 @@ final class ScriptRunner
         try {
             if ($tx !== TransactionPolicy::NONE) {
                 $db->pdo()->beginTransaction();
+                if ($this->needsSavepoint()) {
+                    $db->pdo()->exec('SAVEPOINT ' . self::SAVEPOINT);
+                }
             }
             foreach ($statements as $statement) {
                 if (($this->isCancelled)()) {
@@ -71,7 +85,15 @@ final class ScriptRunner
                 }
                 $start = microtime(true);
                 try {
-                    $results[] = $this->execute($statement, $limit, $readOnly, $onResult);
+                    if ($abortsBatches) {
+                        $this->abortOnError(self::isPlainBatch($statement));
+                    }
+                    $result = $this->execute($statement, $limit, $readOnly, $onResult);
+                    if (isset($result['dropped_results'])) {
+                        $warnings[] = 'Statement ' . (count($results) + 1) . ' returned ' . $result['dropped_results']
+                            . ' more results, which are not shown.';
+                    }
+                    $results[] = $result;
                 } catch (\PDOException | ApiException $e) {
                     $isCancel = $this->isCancellation($e);
                     $results[] = [
@@ -100,9 +122,10 @@ final class ScriptRunner
             // A cancel can also end a statement "successfully" (MySQL: an interrupted SLEEP() returns 1).
             $cancelled = $cancelled || ($this->isCancelled)();
             if ($tx === TransactionPolicy::DRYRUN || ($tx === TransactionPolicy::ATOMIC && ($failed || $cancelled))) {
+                // After an implicit commit (MySQL DDL, also in a procedure) the wrapper transaction is gone: nothing was rolled back.
+                $rolledBack = !$this->implicitCommitRan($policy, $statements, count($results))
+                    && $this->isTransactionOpen();
                 $warnings = array_merge($warnings, $this->rollback());
-                // After an implicit commit (MySQL DDL) the wrapper transaction is gone: nothing was rolled back.
-                $rolledBack = !$this->implicitCommitRan($policy, $statements, count($results));
             } elseif ($tx === TransactionPolicy::ATOMIC) {
                 $pdo = $db->pdo();
                 if ($pdo->inTransaction()) { // false after a MySQL implicit commit (PHP 8)
@@ -114,6 +137,11 @@ final class ScriptRunner
                 $this->rollback(); // never leave the wrapper transaction open
             }
             throw $e;
+        } finally {
+            try {
+                $this->abortOnError(false);
+            } catch (\PDOException $e) { // the connection is gone
+            }
         }
         return [
             'results' => $results,
@@ -122,6 +150,25 @@ final class ScriptRunner
             'cancelled' => $cancelled,
             'warnings' => $warnings,
         ];
+    }
+
+    /** Before PHP 8 PDO does not notice that a MySQL statement or procedure has committed. */
+    private function needsSavepoint(): bool
+    {
+        return PHP_VERSION_ID < 80000 && $this->db::id() === 'mysql';
+    }
+
+    private function isTransactionOpen(): bool
+    {
+        if (!$this->needsSavepoint()) {
+            return $this->db::id() !== 'mysql' || $this->db->pdo()->inTransaction();
+        }
+        try {
+            $this->db->pdo()->exec('ROLLBACK TO SAVEPOINT ' . self::SAVEPOINT);
+            return true;
+        } catch (\PDOException $e) {
+            return (int) ($e->errorInfo[1] ?? 0) !== 1305; // "SAVEPOINT … does not exist"; a lost connection rolls back
+        }
     }
 
     /** QueryResult of a successful statement; throws on failure. */
@@ -137,6 +184,36 @@ final class ScriptRunner
         $result['time_ms'] = self::elapsedMs($start);
         $result += ['error' => null, 'editable' => null];
         return $onResult !== null ? $onResult($result, $statement) : $result;
+    }
+
+    /**
+     * SQL Server goes on with the batch after most errors, so statements sent together (those sharing a
+     * variable, GO batches) would ignore "stop on error".
+     */
+    private function abortOnError(bool $abort): void
+    {
+        if ($abort !== $this->abortsOnError) {
+            $this->db->pdo()->exec('SET XACT_ABORT ' . ($abort ? 'ON' : 'OFF'));
+            $this->abortsOnError = $abort;
+        }
+    }
+
+    /** Not a batch that handles errors itself, and not just a procedure call: its author may count on going on. */
+    private static function isPlainBatch(string $sql): bool
+    {
+        $tokens = (new SqlLexer('sqlsrv'))->tokenizeAll($sql)[0];
+        if (in_array(['w', 'TRY'], $tokens, true)) {
+            return false;
+        }
+        if (!in_array($tokens[0] ?? null, [['w', 'EXEC'], ['w', 'EXECUTE']], true) || in_array(['p', ';'], array_slice($tokens, 0, -1), true)) {
+            return true;
+        }
+        foreach (array_slice($tokens, 1) as [$type, $word]) {
+            if ($type === 'w' && in_array($word, self::STATEMENT_WORDS, true)) {
+                return true; // the ";" between statements is optional
+            }
+        }
+        return false;
     }
 
     /** Whether one of the first $executed statements committed the transaction implicitly. */
@@ -184,10 +261,8 @@ final class ScriptRunner
             $pdo->rollBack();
             if ($this->db::id() === 'mysql') {
                 // 1196: "Some non-transactional changed tables couldn't be rolled back" (MyISAM, …)
-                $stmt = $pdo->query('SHOW WARNINGS');
-                $rows = $stmt !== false ? $stmt->fetchAll(\PDO::FETCH_ASSOC) : [];
-                foreach ($rows as $w) {
-                    if ((int) ($w['Code'] ?? 0) === 1196) {
+                foreach ($this->db->query('SHOW WARNINGS', 1000)['rows'] as [, $code]) {
+                    if ((int) $code === 1196) {
                         return ['Some changed tables are not transactional (e.g. MyISAM): their changes could NOT be rolled back.'];
                     }
                 }

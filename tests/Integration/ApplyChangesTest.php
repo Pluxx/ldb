@@ -241,8 +241,9 @@ final class ApplyChangesTest extends TestCase
         $exact = 0.1234567890123456;
         $res = $d->applyRowChanges($this->table, [['op' => 'update', 'key' => ['id' => 1], 'values' => ['ratio' => $exact]]]);
         $this->assertStringContainsString('0.1234567890123456', $res['sql'][0]);
-        $this->assertSame($exact, (float) $d->fetchValue('SELECT ratio FROM ' . $d->quoteTable($this->table) . ' WHERE id = 1'));
-        $this->assertSame(1, $d->browse($this->table, ['filters' => [['column' => 'ratio', 'op' => '=', 'value' => $exact]]])['total']);
+        $found = $d->browse($this->table, ['filters' => [['column' => 'ratio', 'op' => '=', 'value' => $exact]]]);
+        $this->assertSame(1, $found['total']);
+        $this->assertSame($exact, (float) $found['rows'][0][count($found['columns']) - 1]);
     }
 
     /**

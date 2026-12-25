@@ -40,9 +40,9 @@ export function createSampler({ conn, interval, onSample, onError, onState }) {
       if (stopped || request.signal.aborted) return;
       // Samples closer than 1 s (e.g. right after changing the interval) give noisy rates: skip.
       if (last && snap.ts - last.ts < 1000) { schedule(); return; }
-      const p = derive(last, snap);
-      // A long gap (tab was hidden, network stall) is drawn as a gap, not as an averaged line.
-      if (last && snap.ts - last.ts > interval * 3000) p.reset = true;
+      // After a long gap (paused, tab was hidden, network stall) rates start anew: an average of that time is not the current one.
+      const isGap = last && snap.ts - last.ts > interval * 3000;
+      const p = derive(isGap ? null : last, snap);
       last = snap;
       ring.push(p).prune(snap.ts - MAX_MS);
       failures = 0;

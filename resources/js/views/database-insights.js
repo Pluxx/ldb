@@ -39,7 +39,7 @@ export default {
     async function loadSizes(force) {
       try {
         const objects = await getObjects(conn, db, schema, force);
-        const history = recordSizes(conn, db, schema, objects.tables || []);
+        const history = recordSizes({ conn, db, schema }, objects);
         setChildren(sizeBox, sizeCard(ctx, objects.tables || [], history));
       } catch (e) {
         setChildren(sizeBox, h('section', { class: 'card' }, errorState(e, { onRetry: () => loadSizes(true) })));

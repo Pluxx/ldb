@@ -8,12 +8,14 @@ namespace Ldb\Stats;
 final class PgSqlTableStats extends TableStats
 {
     private const UNKNOWN_BYTES = 1048576;
+    private const PAGE = 8192;
     private const ISO = "'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'";
 
     public function estimate(string $table, bool $isView): array
     {
         $r = $this->row(
-            'SELECT c.reltuples AS reltuples, c.relkind AS relkind, s.n_live_tup AS live, pg_relation_size(c.oid) AS bytes
+            'SELECT c.reltuples AS reltuples, c.relkind AS relkind, s.n_live_tup AS live,
+                    pg_relation_size(c.oid) + COALESCE((SELECT SUM(pg_relation_size(i.inhrelid)) FROM pg_inherits i WHERE i.inhparent = c.oid), 0) AS bytes
              FROM pg_class c LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
              WHERE c.oid = to_regclass(?)',
             [$this->db->quoteTable($table)],
@@ -26,7 +28,8 @@ final class PgSqlTableStats extends TableStats
         if ($est === 0 && (int) ($r['bytes'] ?? 0) > self::UNKNOWN_BYTES) {
             $est = null; // never analyzed and statistics not yet collected, but not small: unknown
         }
-        return ['estimate' => $est, 'tablesample' => in_array($kind, ['r', 'p', 'm'], true)];
+        $isLarge = (int) ($r['bytes'] ?? 0) >= self::MIN_TABLESAMPLE_PAGES * self::PAGE;
+        return ['estimate' => $est, 'tablesample' => $isLarge && in_array($kind, ['r', 'p', 'm'], true)];
     }
 
     /** reltuples is -1 (PG 14+) or 0 before the first ANALYZE; n_live_tup is tracked continuously. */

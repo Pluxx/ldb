@@ -24,6 +24,8 @@ use Ldb\Http\ApiException;
  *                    tables, RENAME, TRUNCATE, GRANT/REVOKE, LOCK/UNLOCK TABLES, ANALYZE/
  *                    OPTIMIZE/REPAIR/CHECK TABLE, FLUSH, …) → refused in dry-run (would persist),
  *                    warning in atomic mode
+ *  - hidden          MySQL/MariaDB EXECUTE [IMMEDIATE]: the text it runs is only known at run time and
+ *                    may be DDL → refused in dry-run, warning in atomic mode
  *  - may_commit      procedure calls (MySQL CALL, SQL Server EXEC) whose body may commit → warning
  *  - ok              everything else (PostgreSQL/SQLite/SQL Server DDL is transactional)
  *
@@ -42,9 +44,10 @@ final class TransactionPolicy
     public const NOT_IN_TX = 'not_in_tx';
     public const IMPLICIT_COMMIT = 'implicit_commit';
     public const MAY_COMMIT = 'may_commit';
+    public const HIDDEN = 'hidden';
 
     private const SEVERITY = [
-        self::OK => 0, self::MAY_COMMIT => 1, self::IMPLICIT_COMMIT => 2, self::NOT_IN_TX => 3, self::TX_CONTROL => 4,
+        self::OK => 0, self::MAY_COMMIT => 1, self::HIDDEN => 2, self::IMPLICIT_COMMIT => 3, self::NOT_IN_TX => 4, self::TX_CONTROL => 5,
     ];
 
     /** MySQL/MariaDB first keywords that cause an implicit commit. */
@@ -141,6 +144,14 @@ final class TransactionPolicy
                         . 'it ends the transaction, so it, the statements before it and the ones after it are committed '
                         . 'and cannot be rolled back.';
                     break;
+                case self::HIDDEN:
+                    if ($mode === self::DRYRUN) {
+                        throw new ApiException('Dry run refused: ' . $what . ' runs a prepared text that may commit (for example CREATE or DROP) '
+                            . 'and could then not be rolled back. Nothing was executed.', 'bad_request', 400, $sql);
+                    }
+                    $warnings[] = 'Statement ' . ($i + 1) . ' (' . $what . ') runs a prepared text that may commit on its own; '
+                        . 'such changes are not rolled back.';
+                    break;
                 case self::MAY_COMMIT:
                     $warnings[] = 'Statement ' . ($i + 1) . ' (' . $what . ') calls a procedure that may commit on its own; '
                         . 'such changes are not rolled back.';
@@ -188,6 +199,9 @@ final class TransactionPolicy
             // MariaDB anonymous compound statement: its statements run now
             return $this->mysqlBlock(array_slice($t, 3));
         }
+        if (in_array($w0, ['IF', 'CASE', 'WHILE', 'LOOP', 'REPEAT', 'FOR'], true)) {
+            return $this->mysqlBlock($t); // MariaDB runs these outside of routines too
+        }
         if (in_array($w0, ['BEGIN', 'COMMIT', 'ROLLBACK', 'SAVEPOINT', 'RELEASE', 'XA'], true)) {
             return self::TX_CONTROL;
         }
@@ -209,13 +223,16 @@ final class TransactionPolicy
         if (in_array($w0, self::MYSQL_IMPLICIT, true)) {
             return self::IMPLICIT_COMMIT;
         }
+        if ($w0 === 'EXECUTE') {
+            return self::HIDDEN;
+        }
         return $w0 === 'CALL' ? self::MAY_COMMIT : self::OK;
     }
 
     /**
      * Strictest kind of the statements inside a MariaDB BEGIN NOT ATOMIC … END block: transaction
-     * control anywhere (also in handlers / IF branches), otherwise each ";"-separated piece by its
-     * first keyword after block words and labels.
+     * control anywhere (also in handlers / IF branches), otherwise each piece between ";", THEN, ELSE
+     * and DO by its first keyword after block words and labels, for a handler by that of its statement.
      * @param array<int,array{0:string,1:string}> $t
      */
     private function mysqlBlock(array $t): string
@@ -232,16 +249,17 @@ final class TransactionPolicy
         $stmt = [];
         $t[] = ['p', ';'];
         foreach ($t as $tok) {
-            if ($tok !== ['p', ';']) {
+            if (!in_array($tok, [['p', ';'], ['w', 'THEN'], ['w', 'ELSE'], ['w', 'DO']], true)) {
                 $stmt[] = $tok;
                 continue;
             }
+            $stmt = self::handlerStatement($stmt);
             while ($stmt !== [] && $stmt[0][0] === 'w'
                 && (in_array($stmt[0][1], ['BEGIN', 'END', 'NOT', 'ATOMIC', 'ELSE', 'LOOP', 'REPEAT', 'DO'], true)
                     || (isset($stmt[1]) && $stmt[1] === ['p', ':']))) {
                 array_splice($stmt, 0, isset($stmt[1]) && $stmt[1] === ['p', ':'] ? 2 : 1);
             }
-            if ($stmt !== [] && !in_array(self::word($stmt, 0), ['IF', 'ELSEIF', 'WHILE', 'UNTIL', 'DECLARE', 'CASE', 'WHEN'], true)) {
+            if ($stmt !== [] && !in_array(self::word($stmt, 0), ['IF', 'ELSEIF', 'WHILE', 'FOR', 'UNTIL', 'DECLARE', 'CASE', 'WHEN'], true)) {
                 $k = $this->mysql($stmt, self::word($stmt, 0), self::word($stmt, 1));
                 if (self::SEVERITY[$k] > self::SEVERITY[$kind]) {
                     $this->hit = self::head($stmt);
@@ -251,6 +269,24 @@ final class TransactionPolicy
             $stmt = [];
         }
         return $kind;
+    }
+
+    /**
+     * The statement of DECLARE … HANDLER FOR condition [, condition …] statement; others unchanged.
+     * @param array<int,array{0:string,1:string}> $t
+     * @return array<int,array{0:string,1:string}>
+     */
+    private static function handlerStatement(array $t): array
+    {
+        if (self::word($t, 0) !== 'DECLARE' || self::word($t, 2) !== 'HANDLER') {
+            return $t;
+        }
+        $k = 3; // FOR
+        do {
+            $k++;
+            $k += ['SQLSTATE' => self::word($t, $k + 1) === 'VALUE' ? 3 : 2, 'NOT' => 2][self::word($t, $k)] ?? 1;
+        } while (($t[$k] ?? null) === ['p', ',']);
+        return array_slice($t, $k);
     }
 
     /** @param array<int,array{0:string,1:string}> $t */

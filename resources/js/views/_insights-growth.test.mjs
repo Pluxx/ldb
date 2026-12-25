@@ -14,6 +14,7 @@ test('dayKey / daysBetween / historyKey', () => {
   assert.equal(daysBetween('2026-03-29', '2026-03-30'), 1); // DST does not matter
   assert.equal(historyKey('db1:3306', 'shop'), 'insights.growth.db1:3306|shop');
   assert.equal(historyKey('pg', 'app', 'public'), 'insights.growth.pg|app@public');
+  assert.notEqual(historyKey('pg', 'app@public'), historyKey('pg', 'app', 'public'));
 });
 
 test('normalize drops garbage', () => {
@@ -78,10 +79,16 @@ test('record stores, shrinks on quota errors and never throws', () => {
 
   let calls = 0;
   const tight = { get: ok.get, set: (k, v) => { calls++; if (v.days.length > 1) return false; mem.set(k, JSON.stringify(v)); return true; } };
-  const h = record(tight, 'k', day(2), [tbl('a', 3, 30)]);
+  const { history: h, saved } = record(tight, 'k', day(2), [tbl('a', 3, 30)]);
+  assert.equal(saved, true);
   assert.equal(h.days.length, 1);
   assert.equal(h.days[0].d, day(2), 'the newest day survives');
   assert.ok(calls >= 2);
+
+  record(ok, 'full', day(0), [tbl('a', 1, 10)]);
+  const full = record({ get: ok.get, set: () => false }, 'full', day(1), [tbl('a', 2, 20)]);
+  assert.deepEqual([full.saved, full.history.days.length], [false, 2], 'shown completely, not shrunk');
+  assert.equal(ok.get('full').days.length, 1);
 
   const broken = { get: () => { throw new Error('x'); }, set: () => { throw new Error('quota'); } };
   assert.throws(() => record(broken, 'k', day(0), []), /x/, 'get errors are the caller\'s wrapper\'s job');

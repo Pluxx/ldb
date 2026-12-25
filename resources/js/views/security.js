@@ -5,11 +5,11 @@
  * When the `twofa_required` policy forces enrollment the app renders this view without the
  * shell (app.js) and the server refuses every other action until setup is complete.
  */
-import { h, copyText, downloadText } from '../ui/dom.js';
+import { h, downloadText } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { logo } from '../ui/logo.js';
 import { openModal } from '../ui/modal.js';
-import { toast, toastError, announce } from '../ui/toast.js';
+import { copyWithToast, toast, toastError, announce } from '../ui/toast.js';
 import { skeleton, errorState, callout } from '../ui/feedback.js';
 import { qrSvg } from '../ui/qr.js';
 import { t, plural } from '../i18n/index.js';
@@ -17,6 +17,7 @@ import { api } from '../api.js';
 import { appStore } from '../store.js';
 import { setAuth, logout } from '../session.js';
 import { href, navigate } from '../router.js';
+import { swapConn } from '../share.js';
 import { codeField, codeErrorMessage } from './_twofa-code.js';
 
 /** "ABCD EFGH …" for reading the key aloud / typing it into an app. */
@@ -49,9 +50,12 @@ async function startEnrollment(conn, area, startBtn, { onEnabled, onExpired }) {
     toastError(e);
     return;
   }
-  const qr = h('div', { class: 'mx-auto w-full max-w-[240px] rounded-lg bg-white p-2 sm:mx-0' }, qrSvg(data.uri, { label: t('twofa.qrLabel', { account: data.account }) }));
+  let qr = null;
+  try {
+    qr = h('div', { class: 'mx-auto w-full max-w-[240px] rounded-lg bg-white p-2 sm:mx-0' }, qrSvg(data.uri, { label: t('twofa.qrLabel', { account: data.account }) }));
+  } catch { /* the account name is too long for the code: the key below does the same */ }
   const keyText = h('code', { class: 'block select-all break-words rounded-md bg-surface-2 px-2.5 py-1.5 font-mono text-[13px]', dir: 'ltr' }, groupKey(data.secret));
-  const copyBtn = h('button', { type: 'button', class: 'btn btn-sm', onClick: async () => { if (await copyText(data.secret)) toast.success(t('common.copied')); } }, icon('copy'), t('twofa.copySecret'));
+  const copyBtn = h('button', { type: 'button', class: 'btn btn-sm', onClick: () => copyWithToast(data.secret) }, icon('copy'), t('twofa.copySecret'));
   const confirm = enrollConfirmForm(conn, { onEnabled, onExpired });
   const step = (n, title, ...body) => h('li', { class: 'space-y-2' },
     h('h3', { class: 'flex items-center gap-2 text-[14px] font-medium' },
@@ -111,7 +115,7 @@ function showRecoveryCodes(account, codes, onDone) {
     dismissible: false,
     body: [list],
     actions: [
-      h('button', { type: 'button', class: 'btn', onClick: async () => { if (await copyText(codes.join('\n'))) toast.success(t('common.copied')); } }, icon('copy'), t('twofa.recovery.copy')),
+      h('button', { type: 'button', class: 'btn', onClick: () => copyWithToast(codes.join('\n')) }, icon('copy'), t('twofa.recovery.copy')),
       h('button', { type: 'button', class: 'btn', onClick: () => downloadText(`ldb-recovery-codes-${String(account).replace(/[^\w.@-]+/g, '_')}.txt`, text) }, icon('download'), t('twofa.recovery.download')),
       doneBtn,
     ],
@@ -126,7 +130,7 @@ function showRecoveryCodes(account, codes, onDone) {
  */
 function confirmWithCode(conn, { title, action, danger = false }) {
   return new Promise((resolve) => {
-    let result = null;
+    let request = null;
     const field = codeField({ recovery: true, autoSubmit: false });
     const okBtn = h('button', { type: 'submit', form: 'twofa-confirm', class: `btn ${danger ? 'btn-danger' : 'btn-primary'}` }, t('common.confirm'));
     const form = h('form', {
@@ -137,7 +141,8 @@ function confirmWithCode(conn, { title, action, danger = false }) {
         if (!p) { field.error(t('twofa.invalid')); field.focus(); return; }
         okBtn.disabled = true;
         try {
-          result = await api(action, { conn, ...p });
+          request = api(action, { conn, ...p });
+          await request;
           m.close(true);
         } catch (err) {
           field.clear();
@@ -156,7 +161,8 @@ function confirmWithCode(conn, { title, action, danger = false }) {
       actions: [h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, t('common.cancel')), okBtn],
       initialFocus: field.input,
     });
-    m.closed.then(() => resolve(result));
+    // Closed while the server is at work: it may have changed something, e.g. made new recovery codes.
+    m.closed.then(async () => resolve(await request?.catch(() => null) ?? null));
   });
 }
 
@@ -205,7 +211,7 @@ export default {
       const startBtn = h('button', { type: 'button', class: 'btn btn-primary' }, icon('key-round'), t('twofa.enable'));
       const area = h('div', {}, startBtn);
       startBtn.addEventListener('click', () => startEnrollment(conn, area, startBtn, {
-        onEnabled: (codes) => showRecoveryCodes(st.account, codes, () => (st.enroll_required ? navigate(href.server(conn)) : rerender())),
+        onEnabled: (codes) => showRecoveryCodes(st.account, codes, () => (st.enroll_required ? navigate(swapConn(ctx.params.next, conn) || href.server(conn)) : rerender())),
         onExpired: rerender,
       }));
       if (st.enroll_required) setTimeout(() => startBtn.click(), 0);

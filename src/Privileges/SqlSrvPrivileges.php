@@ -15,6 +15,14 @@ use PDO;
  */
 final class SqlSrvPrivileges extends PrivilegeManager
 {
+    /** The grantor SQL Server assumes for an administrator: owner of the object or schema, else dbo. */
+    private const OWNER = 'COALESCE(o.principal_id, s.principal_id, 1)';
+    /** sys.objects.type of routines */
+    private const ROUTINES = [
+        'P' => 'PROCEDURE', 'PC' => 'PROCEDURE', 'X' => 'PROCEDURE', 'FN' => 'FUNCTION', 'IF' => 'FUNCTION', 'TF' => 'FUNCTION',
+        'FS' => 'FUNCTION', 'FT' => 'FUNCTION', 'AF' => 'FUNCTION',
+    ];
+
     private ?SqlSrvPrivilegePlanner $planner = null;
 
     private function value(string $sql, array $params = [])
@@ -46,7 +54,7 @@ final class SqlSrvPrivileges extends PrivilegeManager
         $currentDb = (string) $this->value('SELECT DB_NAME()');
         $self = (string) $this->value('SELECT SUSER_SNAME()');
         $login = $this->rows(
-            "SELECT principal_id, type_desc, is_disabled, default_database_name, CONVERT(varchar(19), create_date, 120) AS created
+            "SELECT name, principal_id, type_desc, is_disabled, default_database_name, CONVERT(varchar(19), create_date, 120) AS created
              FROM sys.server_principals WHERE name = ? AND type IN ('S','U','G','E','X')",
             [$user],
         );
@@ -56,7 +64,8 @@ final class SqlSrvPrivileges extends PrivilegeManager
             'flavor' => 'sqlsrv',
             'version' => (string) $this->value("SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128))"),
             'account' => ['user' => $user, 'host' => null, 'exists' => $login !== null, 'is_role' => false],
-            'self' => $self === $user,
+            // the server finds the login in any case ("SA"), depending on its collation
+            'self' => $login !== null && $login['name'] === $self,
             'current_user' => ['user' => $self, 'host' => null],
             'current_database' => $currentDb,
             'global' => [],
@@ -70,11 +79,12 @@ final class SqlSrvPrivileges extends PrivilegeManager
             'db_users' => [],
             'db_roles' => [],
             'grants' => [],
-            'catalog' => $this->sp()->catalog(),
+            'catalog' => [],
             'descriptions' => [],
             'features' => self::features(),
         ];
         if ($login === null) {
+            $state['catalog'] = $this->sp()->catalog();
             return $state;
         }
         $pid = (int) $login['principal_id'];
@@ -95,13 +105,27 @@ final class SqlSrvPrivileges extends PrivilegeManager
         $state['db_users'][$currentDb] = $dbUser !== null ? (string) $dbUser['name'] : null;
         $state['db_roles'][$currentDb] = $this->readDatabaseRoles($uid);
         if ($uid !== null) {
-            $state = array_merge($state, $this->readDatabasePermissions($uid, $currentDb));
+            $state = array_merge($state, $this->readDatabasePermissions($uid, (string) $dbUser['name'], $currentDb));
+            foreach (['databases' => 'database', 'schemas' => 'schema', 'tables' => 'table'] as $key => $level) {
+                $this->sp()->learn($level, $state[$key]);
+            }
         }
+        $state['catalog'] = $this->sp()->catalog();
         try {
             $state['grants'] = $this->db->userGrants($user, null);
         } catch (\Throwable $e) {
         }
         return $state;
+    }
+
+    /** Every level is read per database here, and user names and roles differ between databases. */
+    protected function referencedDatabases(array $changes): array
+    {
+        $entries = array_merge((array) ($changes['databases'] ?? []), (array) ($changes['db_roles'] ?? []));
+        $created = (array) ($changes['create_db_user'] ?? []);
+        $entries = array_merge($entries, isset($created['db']) ? [$created] : $created);
+        $dbs = array_filter(array_column(array_filter($entries, 'is_array'), 'db'), static fn($db) => is_string($db) && $db !== '');
+        return array_values(array_unique(array_merge(parent::referencedDatabases($changes), $dbs)));
     }
 
     private static function features(): array
@@ -151,45 +175,76 @@ final class SqlSrvPrivileges extends PrivilegeManager
     }
 
     /**
-     * GRANTs and DENYs of a database user, per level.
-     * @return array{databases:array[],schemas:array[],tables:array[],columns:array[]}
+     * GRANTs and DENYs of a database user, per level. Permissions on routines are only shown.
+     * @return array{databases:array[],schemas:array[],tables:array[],columns:array[],routines:array[]}
      */
-    private function readDatabasePermissions(int $userId, string $db): array
+    private function readDatabasePermissions(int $userId, string $userName, string $db): array
     {
-        $acc = [];
+        $rows = [];
+        $grantable = false;
         foreach ($this->rows(
-            "SELECT p.class, p.state, p.permission_name, SCHEMA_NAME(p.major_id) AS schema_name,
-                    OBJECT_SCHEMA_NAME(p.major_id) AS obj_schema, OBJECT_NAME(p.major_id) AS obj, COL_NAME(p.major_id, p.minor_id) AS col
-             FROM sys.database_permissions p WHERE p.grantee_principal_id = ? AND p.class IN (0, 1, 3)",
+            "SELECT p.class, p.major_id, p.minor_id, p.state, p.permission_name, SCHEMA_NAME(p.major_id) AS schema_name,
+                    OBJECT_SCHEMA_NAME(p.major_id) AS obj_schema, OBJECT_NAME(p.major_id) AS obj, COL_NAME(p.major_id, p.minor_id) AS col,
+                    RTRIM(o.type) AS type, CASE WHEN p.grantor_principal_id <> " . self::OWNER . " THEN USER_NAME(p.grantor_principal_id) END AS grantor
+             FROM sys.database_permissions p
+             LEFT JOIN sys.objects o ON p.class = 1 AND o.object_id = p.major_id
+             LEFT JOIN sys.schemas s ON s.schema_id = CASE p.class WHEN 1 THEN o.schema_id WHEN 3 THEN p.major_id END
+             WHERE p.grantee_principal_id = ? AND p.class IN (0, 1, 3) AND p.state <> 'R'",
             [$userId],
         ) as $p) {
-            $class = (int) $p['class'];
-            $field = $p['state'] === 'D' ? 'denied' : 'privileges';
-            if ($class === 0) {
-                $k = 'databases|' . $db;
-                $acc[$k] = ($acc[$k] ?? []) + ['level' => 'databases', 'db' => $db];
-            } elseif ($class === 3) {
-                $k = 'schemas|' . $p['schema_name'];
-                $acc[$k] = ($acc[$k] ?? []) + ['level' => 'schemas', 'db' => $db, 'schema' => $p['schema_name']];
-            } elseif ($p['col'] !== null) {
-                $k = 'columns|' . $p['obj_schema'] . '|' . $p['obj'] . '|' . $p['col'];
-                $acc[$k] = ($acc[$k] ?? []) + ['level' => 'columns', 'db' => $db, 'schema' => $p['obj_schema'], 'table' => $p['obj'], 'column' => $p['col']];
-            } elseif ($p['obj'] !== null) {
-                $k = 'tables|' . $p['obj_schema'] . '|' . $p['obj'];
-                $acc[$k] = ($acc[$k] ?? []) + ['level' => 'tables', 'db' => $db, 'schema' => $p['obj_schema'], 'table' => $p['obj']];
-            } else {
+            $row = self::permissionRow($p, $db);
+            if ($row === null) {
                 continue;
             }
-            $acc[$k][$field][] = (string) $p['permission_name'];
+            $k = $p['class'] . '|' . $p['major_id'] . '|' . $p['minor_id'];
+            $rows[$k] = $rows[$k] ?? $row + ['privileges' => [], 'denied' => []];
+            $grantable = $grantable || $p['state'] === 'W';
+            self::addAclEntry($rows[$k], $p['state'] === 'D' ? 'denied' : 'privileges', (string) $p['permission_name'], $p['grantor'], $p['state'] === 'W');
         }
-        $levels = ['databases' => [], 'schemas' => [], 'tables' => [], 'columns' => []];
-        foreach ($acc as $row) {
+        $passedOn = $grantable ? self::passedOn($this->grantsOfUsers(), $userName) : [];
+        $levels = ['databases' => [], 'schemas' => [], 'tables' => [], 'columns' => [], 'routines' => []];
+        foreach ($rows as $k => $row) {
             $level = $row['level'];
             unset($row['level']);
-            $row += ['privileges' => [], 'denied' => []];
-            $levels[$level][] = $row;
+            $levels[$level][] = self::finishAclRow($row) + (isset($passedOn[$k]) ? ['passed_on' => $passedOn[$k]] : []);
         }
         return $levels;
+    }
+
+    /** Level and identifying fields of a sys.database_permissions row; null for a dropped object. */
+    private static function permissionRow(array $p, string $db): ?array
+    {
+        if ((int) $p['class'] === 0) {
+            return ['level' => 'databases', 'db' => $db];
+        }
+        if ((int) $p['class'] === 3) {
+            return ['level' => 'schemas', 'db' => $db, 'schema' => $p['schema_name']];
+        }
+        if ($p['obj'] === null) {
+            return null;
+        }
+        if (isset(self::ROUTINES[$p['type']])) {
+            return ['level' => 'routines', 'db' => $db, 'schema' => $p['obj_schema'], 'name' => $p['obj'], 'kind' => self::ROUTINES[$p['type']]];
+        }
+        $table = ['db' => $db, 'schema' => $p['obj_schema'], 'table' => $p['obj']];
+        return $p['col'] === null ? ['level' => 'tables'] + $table : ['level' => 'columns'] + $table + ['column' => $p['col']];
+    }
+
+    /** Grants in the database not made by its owner, for passedOn(). */
+    private function grantsOfUsers(): array
+    {
+        $out = [];
+        foreach ($this->rows(
+            "SELECT class, major_id, minor_id, permission_name, USER_NAME(grantor_principal_id) AS grantor, USER_NAME(grantee_principal_id) AS grantee
+             FROM sys.database_permissions WHERE state NOT IN ('D', 'R') AND class IN (0, 1, 3) AND grantor_principal_id <> 1",
+        ) as $p) {
+            $edge = ['object' => $p['class'] . '|' . $p['major_id'] . '|' . $p['minor_id'], 'priv' => $p['permission_name'], 'grantor' => $p['grantor'], 'grantee' => $p['grantee']];
+            $out[] = $edge;
+            if ((int) $p['minor_id'] !== 0) { // a permission on the table allows to pass on its columns
+                $out[] = ['object' => $p['class'] . '|' . $p['major_id'] . '|0'] + $edge;
+            }
+        }
+        return $out;
     }
 
     public function objects(string $db): array

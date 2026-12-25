@@ -135,3 +135,10 @@ test('after ON: conditions from the foreign keys', () => {
   assert.deepEqual(joins('SELECT * FROM users u JOIN untouched t ON |', { space: true }), []);
   assert.deepEqual(joins('CREATE INDEX i ON |', { space: true }), []);
 });
+
+test('SQL Server: temporary tables, backslashes and GO batches', () => {
+  const sqlsrv = { dialect: 'sqlsrv', quote: '[' };
+  assert.ok(texts('SELECT * FROM #temp JOIN us|', sqlsrv).includes('users'));
+  assert.ok(texts("SELECT 'C:\\' FROM us|", sqlsrv).includes('users'));
+  assert.deepEqual(texts('SELECT * FROM users u;\nSELECT * FROM orders o WHERE u.|\nGO', sqlsrv), []);
+});

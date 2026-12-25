@@ -46,6 +46,12 @@ abstract class AbstractController
         throw ApiException::badRequest('Missing parameter: conn');
     }
 
+    /** Account name of the request; '' is the anonymous account of MySQL and MariaDB. */
+    protected function accountName(): string
+    {
+        return $this->request->param('user') === '' ? '' : $this->request->string('user');
+    }
+
     /**
      * Connected driver for the request's connection, with db/schema selected when given.
      */
@@ -126,16 +132,33 @@ abstract class AbstractController
         return mb_substr($s, 0, $max, 'UTF-8') . '…';
     }
 
-    /** Run a list of statements (DDL builders) and wrap failures as db_error with the SQL. */
+    /**
+     * Run a list of statements (DDL builders): all or nothing, except on MySQL, which commits every
+     * DDL statement. There the error details tell how many of the statements stay applied.
+     * @throws ApiException db_error with the failed SQL
+     */
     protected function runStatements(DriverInterface $db, array $sqls): void
     {
-        foreach ($sqls as $sql) {
+        $sqls = array_values($sqls);
+        // a rebuild of an SQLite table brings its own BEGIN and COMMIT; SQL Server can nest them
+        $isAtomic = $db::id() !== 'mysql' && ($db::id() === 'sqlsrv' || preg_grep('/^\s*(BEGIN|PRAGMA)\b/i', $sqls) === []);
+        if ($isAtomic) {
+            $db->pdo()->beginTransaction();
+        }
+        foreach ($sqls as $i => $sql) {
             try {
                 // Through the driver (not raw PDO) so drivers can recover from failed multi-step DDL.
                 $db->query($sql, 0);
             } catch (\PDOException $e) {
-                throw ApiException::dbError($e->getMessage(), $sql, $e);
+                if ($isAtomic) {
+                    $db->pdo()->rollBack();
+                }
+                $error = ApiException::dbError($e->getMessage(), $sql, $e);
+                throw $db::id() === 'mysql' && $i > 0 ? $error->withDetails(['applied' => $i, 'total' => count($sqls)]) : $error;
             }
+        }
+        if ($isAtomic) {
+            $db->pdo()->commit();
         }
     }
 

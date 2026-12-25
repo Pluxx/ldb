@@ -55,6 +55,7 @@ final class TargetDefinitions
             $hasKeyword = stripos($extra, 'AUTOINCREMENT') !== false;
             $def['nullable'] = (bool) $c['nullable'] || (!empty($c['auto_increment']) && !$hasKeyword);
             $def['auto_increment'] = $hasKeyword;
+            $def['autoincrement'] = $hasKeyword;
         }
         if ($this->ignore['collation']) {
             $def['collation'] = $current['collation'] ?? null;

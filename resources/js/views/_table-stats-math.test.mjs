@@ -9,6 +9,7 @@ test('shouldAutoProfile: small base tables only', () => {
   assert.equal(shouldAutoProfile({ rows: { estimate: 1e6, exact: 5 }, size: {} }), true, 'exact count wins');
   assert.equal(shouldAutoProfile({ rows: { estimate: null, exact: null }, size: {} }), false, 'unknown = large');
   assert.equal(shouldAutoProfile({ rows: { estimate: 0 }, size: { data: 512 * 1024 * 1024 } }), false, 'big but never analyzed');
+  assert.equal(shouldAutoProfile({ rows: { estimate: 0, exact: null }, size: { data: null, index: null } }), false, 'unknown size, not counted');
   assert.equal(shouldAutoProfile({ is_view: true }), false);
   assert.equal(shouldAutoProfile(null), false);
 });

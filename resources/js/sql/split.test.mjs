@@ -82,6 +82,25 @@ test('SQL Server procedures, blocks and GO batches', () => {
   assert.deepEqual(texts(go), ['SELECT 1', 'SELECT 2', 'CREATE PROCEDURE q AS SELECT 1', 'SELECT 2', 'SELECT 3']);
 });
 
+test('SQL Server: nested comments, GO with a comment or a count', () => {
+  assert.deepEqual(texts('/* /* ; */ ; */ SELECT 1; SELECT 2', 'sqlsrv'), ['/* /* ; */ ; */ SELECT 1', 'SELECT 2']);
+  assert.deepEqual(texts(`SELECT 1\nGO -- ${'x'.repeat(80)}\nSELECT 2\nGO 2 -- y`, 'sqlsrv'), ['SELECT 1', 'SELECT 2']);
+});
+
+test('statementAt takes a T-SQL statement with those it shares variables with', () => {
+  const batch = "DECLARE @a int = 1; SET @a = 2; SELECT '@b', @a";
+  const sql = `SELECT 0; ${batch}; SELECT 3; CREATE VIEW v AS SELECT 1 AS a; IF 1 = 0 SELECT 4; ELSE SELECT 5`;
+  const at = (text) => statementAt(sql, sql.indexOf(text) + 1, 'sqlsrv').text.trim();
+  assert.equal(at("SELECT '@b'"), batch);
+  assert.equal(at('SELECT 0'), 'SELECT 0');
+  assert.equal(at('SELECT 3'), 'SELECT 3');
+  assert.equal(at('SELECT 5'), 'IF 1 = 0 SELECT 4; ELSE SELECT 5');
+  const [first, second] = ['DECLARE @x int = 1; DELETE FROM t WHERE id = @x;', 'DECLARE @x int = 2; SELECT @x'];
+  const go = `${first}\nGO\n${second}`;
+  assert.equal(statementAt(go, go.indexOf('SELECT @x'), 'sqlsrv').text.trim(), second);
+  assert.equal(statementAt(go, 3, 'sqlsrv').text.trim(), first);
+});
+
 test('unbalanced input keeps all text', () => {
   const s = 'CREATE PROCEDURE p() BEGIN SELECT 1; IF x THEN SELECT 2;';
   assert.deepEqual(texts(s, 'mysql'), [s.trim()]);

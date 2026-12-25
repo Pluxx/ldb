@@ -4,8 +4,8 @@
  * @module ui/_grid-model
  */
 import { isMobile } from './dom.js';
+import { NUMERIC_TYPE } from './selstats.js';
 
-const NUMERIC_TYPE = /^(tiny|small|medium|big)?int|^integer|^dec|^numeric|^float|^double|^real|^money|^smallmoney|^serial|^bigserial|^number|^bit\b|^year/i;
 const CHECK_W = 40;
 
 const sameNames = (a, b) => a.length === b.length && a.every((c, i) => c.name === b[i]?.name);
@@ -47,7 +47,7 @@ export class GridModel {
     if (relayout) this.arrangeColumns();
     if (d.sort) this.sort = [...d.sort];
     this.rows = d.rows || [];
-    this.numeric = this.columns.map((c, i) => (c.type ? NUMERIC_TYPE.test(c.type) : this.rows.slice(0, 20).some((r) => typeof r[i] === 'number')));
+    this.numeric = this.columns.map((c, i) => (c.type ? NUMERIC_TYPE.test(c.type) || /^bit\b/i.test(c.type) : this.rows.slice(0, 20).some((r) => typeof r[i] === 'number')));
     if (!this.widths.length) this.widths = this.columns.map((c, i) => this.estimateWidth(c, i));
     this.sortRows();
     return { newColumns, relayout };

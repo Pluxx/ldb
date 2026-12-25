@@ -11,6 +11,7 @@ import { t } from '../i18n/index.js';
 /** Operators in display order; `label` keys are translated where they are words. */
 export const FILTER_OPS = ['=', '!=', '<', '>', '<=', '>=', 'contains', 'starts', 'ends', 'LIKE', 'NOT LIKE', 'IN', 'NOT IN', 'BETWEEN', 'IS NULL', 'IS NOT NULL'];
 export const NO_VALUE = new Set(['IS NULL', 'IS NOT NULL']);
+const LIST_OPS = new Set(['IN', 'NOT IN']);
 export const WORD_OPS = { contains: 'filter.op.contains', starts: 'filter.op.starts', ends: 'filter.op.ends', IN: 'filter.op.in', 'NOT IN': 'filter.op.notIn', BETWEEN: 'filter.op.between', 'IS NULL': 'filter.op.isNull', 'IS NOT NULL': 'filter.op.isNotNull', LIKE: 'filter.op.like', 'NOT LIKE': 'filter.op.notLike' };
 
 /**
@@ -46,7 +47,7 @@ export function createFilterBuilder(o) {
     list.replaceChildren(...rows.map((f, i) => {
       const colSel = h('select', { class: 'select input-sm w-auto min-w-0 max-w-[12rem] flex-1 sm:flex-none', 'aria-label': t('filter.column'), onChange: (e) => { f.column = e.target.value; } },
         o.columns.map((c) => h('option', { value: c.name, selected: c.name === f.column }, c.name)));
-      const opSel = h('select', { class: 'select input-sm w-auto', 'aria-label': t('filter.operator'), onChange: (e) => { f.op = e.target.value; render(); } },
+      const opSel = h('select', { class: 'select input-sm w-auto', 'aria-label': t('filter.operator'), onChange: (e) => { f.op = e.target.value; render(); list.children[i].querySelectorAll('select')[1].focus(); } },
         FILTER_OPS.map((op) => h('option', { value: op, selected: op === f.op }, WORD_OPS[op] ? t(WORD_OPS[op]) : op)));
       let valueEl = null;
       if (f.op === 'BETWEEN') {
@@ -57,6 +58,7 @@ export function createFilterBuilder(o) {
           h('span', { class: 'text-muted text-xs' }, t('filter.and')),
           h('input', { class: 'input input-sm min-w-0', value: b, dir: 'auto', 'aria-label': t('filter.to'), onInput: (e) => { f.value[1] = e.target.value; } }));
       } else if (!NO_VALUE.has(f.op)) {
+        if (Array.isArray(f.value) && !LIST_OPS.has(f.op)) f.value = f.value.join(', '); // from another operator
         const v = Array.isArray(f.value) ? f.value.join(', ') : (f.value ?? '');
         valueEl = h('input', {
           class: 'input input-sm min-w-0 flex-1', value: v, dir: 'auto',
@@ -68,7 +70,7 @@ export function createFilterBuilder(o) {
       return h('div', { class: 'flex flex-wrap items-center gap-1.5 sm:flex-nowrap' },
         h('span', { class: 'w-10 shrink-0 text-xs text-muted' }, i === 0 ? t('filter.where') : t('filter.and')),
         colSel, opSel, valueEl || h('div', { class: 'flex-1' }),
-        h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('filter.remove'), onClick: () => { rows.splice(i, 1); if (!rows.length) rows.push({ column: o.columns[0]?.name || '', op: '=', value: '' }); render(); } }, icon('x')));
+        h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('filter.remove'), onClick: () => { rows.splice(i, 1); if (!rows.length) rows.push({ column: o.columns[0]?.name || '', op: '=', value: '' }); render(); list.children[Math.min(i, rows.length - 1)].querySelector('button').focus(); } }, icon('x')));
     }));
   }
 
@@ -81,7 +83,7 @@ export function createFilterBuilder(o) {
           const list2 = Array.isArray(f.value) ? f.value : String(f.value).split(',').map((s) => s.trim()).filter((s) => s !== '');
           return { column: f.column, op: f.op, value: list2 };
         }
-        return { column: f.column, op: f.op, value: f.value };
+        return { column: f.column, op: f.op, value: Array.isArray(f.value) ? [...f.value] : f.value }; // not the draft itself
       });
   }
 

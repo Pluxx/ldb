@@ -6,10 +6,10 @@ declare(strict_types=1);
 /*
  * Build the single-file installer from a release archive (called by bin/package):
  *
- *   php bin/build-installer dist/ldb-<version>.zip dist/ldb-installer.php
+ *   php bin/build-installer dist/ldb-<version>.zip dist/ldb-installer.php [installer/installer.php]
  */
-if (PHP_SAPI !== 'cli' || $argc !== 3) {
-    fwrite(STDERR, "usage: php bin/build-installer <release.zip> <output.php>\n");
+if (PHP_SAPI !== 'cli' || $argc < 3 || $argc > 4) {
+    fwrite(STDERR, "usage: php bin/build-installer <release.zip> <output.php> [<template.php>]\n");
     exit(2);
 }
 
@@ -43,7 +43,11 @@ if (preg_match("/const VERSION = '([^']+)'/", (string) $zip->getFromName($zip->g
 
 $json = json_encode($index, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 $payload = pack('N', strlen($json)) . $json . $contents;
-$template = (string) file_get_contents(dirname(__DIR__) . '/installer/installer.php');
+$template = (string) file_get_contents($argv[3] ?? dirname(__DIR__) . '/installer/installer.php');
+if (strpos($template, '@SHA256@') === false) {
+    fwrite(STDERR, "cannot read the installer template\n");
+    exit(1);
+}
 $installer = strtr($template, ['@VERSION@' => $m[1], '@SHA256@' => hash('sha256', $payload)])
     . chunk_split(base64_encode((string) gzcompress($payload, 9)), 120, "\n");
 if (file_put_contents($argv[2], $installer) !== strlen($installer)) {

@@ -38,6 +38,7 @@ function valueControl(c, r) {
   if (Array.isArray(r.value)) r.value = r.value.join(', ');
   const ev = enumValues(c);
   if (ev && (r.op === '=' || r.op === '!=')) {
+    if (!ev.includes(r.value)) r.value = ''; // text typed for another operator
     return h('select', { class: 'select input-sm', 'aria-label': label, onChange: (e) => { r.value = e.target.value; } },
       h('option', { value: '' }, ''), ev.map((v) => h('option', { value: v, selected: v === r.value }, v)));
   }

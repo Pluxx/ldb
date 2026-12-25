@@ -69,14 +69,15 @@ final class ServerController extends AbstractController
     {
         $db = $this->db(false);
         $this->requireCapability($db, 'users');
-        return $db->userGrants($this->request->string('user'), $this->request->optString('host'));
+        return $db->userGrants($this->accountName(), $this->request->optString('host'));
     }
 
+    /** WRITE: db = database the grants run in (PostgreSQL and SQL Server grant on objects of one database). */
     public function userSave(): bool
     {
-        $db = $this->db(false);
+        $db = $this->db();
         $this->requireCapability($db, 'users');
-        $user = $this->request->string('user');
+        $user = $this->accountName();
         $host = $this->request->optString('host');
         $grants = $this->stringList('grants', false);
 
@@ -86,11 +87,14 @@ final class ServerController extends AbstractController
             $isNew = true;
             foreach ($db->users() as $u) {
                 if ((string) ($u['user'] ?? '') === $user
-                    && ($host === null || !isset($u['host']) || (string) $u['host'] === $host)) {
+                    && (!isset($u['host']) || (string) $u['host'] === ($host ?? '%'))) {
                     $isNew = false;
                     break;
                 }
             }
+        }
+        if ($isNew && $user === '') {
+            throw ApiException::badRequest('Missing parameter: user');
         }
         $password = $this->request->param('password');
         $db->saveUser($user, $host, is_string($password) && $password !== '' ? $password : null, $grants, $isNew);
@@ -101,7 +105,7 @@ final class ServerController extends AbstractController
     {
         $db = $this->db(false);
         $this->requireCapability($db, 'users');
-        $db->dropUser($this->request->string('user'), $this->request->optString('host'));
+        $db->dropUser($this->accountName(), $this->request->optString('host'));
         return true;
     }
 

@@ -11,7 +11,7 @@ import { toast, toastError } from '../ui/toast.js';
 import { skeleton, errorState, callout, refreshButton } from '../ui/feedback.js';
 import { t, plural, fmtNumber } from '../i18n/index.js';
 import { api } from '../api.js';
-import { href } from '../router.js';
+import { href, setLeaveGuard } from '../router.js';
 import { getTableInfo, getObjects, invalidate } from '../data.js';
 import {
   loadMeta, colToDef, openColumnDialog, createColumnRows, openIndexDialog, openFkDialog, previewAndAlter,
@@ -19,7 +19,6 @@ import {
 import { createStructureChanges } from './_structure-changes.js';
 import { columnsTable, indexesTable, foreignKeysTable, triggersTable, referencesList } from './_structure-tables.js';
 
-let cleanup = null;
 
 const addButton = (label, onClick, extra = '') => h('button', { type: 'button', class: `btn btn-sm ${extra}`, onClick }, icon('plus'), h('span', {}, label));
 const card = (...body) => h('div', { class: 'card overflow-hidden' }, ...body);
@@ -27,12 +26,13 @@ const card = (...body) => h('div', { class: 'card overflow-hidden' }, ...body);
 /** Section with a heading and an optional item count. */
 function createSection(id, title, { count = null, actions = null }, ...body) {
   const counter = count !== null ? h('span', { class: 'text-xs font-normal text-muted' }, fmtNumber(count)) : null;
+  const heading = h('h2', { id, tabindex: '-1', class: 'me-auto flex items-center gap-2 text-[15px] font-semibold' }, title, counter);
   const el = h('section', { class: 'space-y-2', 'aria-labelledby': id },
     h('div', { class: 'flex flex-wrap items-center gap-2' },
-      h('h2', { id, class: 'me-auto flex items-center gap-2 text-[15px] font-semibold' }, title, counter),
+      heading,
       actions),
     ...body);
-  return { el, setCount(n) { counter.textContent = fmtNumber(n); } };
+  return { el, focus: () => heading.focus(), setCount(n) { counter.textContent = fmtNumber(n); } };
 }
 
 /** Editable table options (engine, collation, comment, auto-increment) of this engine. */
@@ -122,20 +122,18 @@ export default {
     const editable = !isView && !ro;
 
     const changes = createStructureChanges(P, () => addRows.getDefs());
-    const onBeforeUnload = (e) => { if (changes.count()) { e.preventDefault(); e.returnValue = ''; } };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    cleanup = () => window.removeEventListener('beforeunload', onBeforeUnload);
+    setLeaveGuard(el, { dirty: () => changes.count() > 0, confirm: confirmDiscard });
 
     const positionOptions = () => [
       { value: '', label: t('structure.pos.end') },
       { value: 'first', label: t('structure.pos.first') },
-      ...info.columns.map((c) => ({ value: `after:${c.name}`, label: t('structure.pos.after', { name: c.name }) })),
+      ...info.columns.filter((c) => !changes.drop.has(c.name)).map((c) => ({ value: `after:${c.name}`, label: t('structure.pos.after', { name: changes.nameOf(c) }) })),
     ];
     const addRows = createColumnRows({
       meta, mode: 'add',
       existingNames: () => info.columns.map(changes.nameOf),
       positionOptions: P.positions ? positionOptions : undefined,
-      onChange: () => { syncAddRows(); bar.draw(); },
+      onChange: () => { syncAddRows(); settle(); drawKeys(); bar.draw(); },
     });
     const addRowsBox = h('div', { class: 'border-t border-border px-2 py-1' }, addRows.el);
     const syncAddRows = () => addRowsBox.classList.toggle('hidden', !addRows.count());
@@ -181,17 +179,29 @@ export default {
     drawFixedParts();
 
     // ----- drawing
+    /** Staged keys and positions follow the staged columns. */
+    function settle() {
+      const lost = changes.settle(info.columns, table);
+      if (lost.length) toast.info(t('structure.keysRemoved', { names: lost.map((x) => x.name || x.columns.join(', ')).join(', ') }));
+    }
+
+    function drawKeys() {
+      const o = { ctx, info, P, changes, editable, redraw };
+      idxBody.replaceChildren(indexesTable(o));
+      if (fkSection) fkBody.replaceChildren(foreignKeysTable(o));
+    }
+
     /** What staged changes affect. */
     function redraw() {
-      const o = { ctx, info, P, changes, editable, onEdit: editColumn, redraw };
+      settle();
       columnsSection.setCount(info.columns.length);
       indexSection.setCount(info.indexes.length);
       fkSection?.setCount(info.foreign_keys.length);
       triggerSection?.setCount((info.triggers || []).length);
-      colsBody.replaceChildren(columnsTable(o));
+      colsBody.replaceChildren(columnsTable({ ctx, info, P, changes, editable, onEdit: editColumn, redraw }));
+      addRows.refresh();
       syncAddRows();
-      idxBody.replaceChildren(indexesTable(o));
-      if (fkSection) fkBody.replaceChildren(foreignKeysTable(o));
+      drawKeys();
       bar.draw();
     }
 
@@ -199,7 +209,7 @@ export default {
     function drawFixedParts() {
       drawOptions();
       trigBody.replaceChildren(triggersTable({ ctx, triggers: info.triggers || [], onShowDdl: (tr) => showTriggerDdl(ctx, tr) }));
-      refBody.replaceChildren(referencesList(ctx, info.referenced_by || []));
+      refBody.replaceChildren(referencesList(ctx, P.driver, info.referenced_by || []));
     }
 
     function drawOptions() {
@@ -247,6 +257,7 @@ export default {
       } catch (e) { toastError(e); return; }
       const res = await openFkDialog({
         meta, base: { conn, db, schema }, table, columns: changes.columnNames(info.columns), tables,
+        selfColumns: changes.columnNames(info.columns), selfPrimary: info.columns.filter((c) => c.primary).map(changes.nameOf),
         names: [...info.foreign_keys, ...changes.addFk].map((x) => x.name).filter(Boolean),
       });
       if (!res) return;
@@ -260,25 +271,42 @@ export default {
       addRows.clear();
     }
 
+    function confirmDiscard() {
+      return confirmDialog({ title: t('structure.pending.discardTitle'), message: plural('structure.pending.discardMessage', changes.count()), confirmLabel: t('structure.pending.discard'), danger: true });
+    }
+
     async function discard() {
-      const ok = await confirmDialog({ title: t('structure.pending.discardTitle'), message: plural('structure.pending.discardMessage', changes.count()), confirmLabel: t('structure.pending.discard'), danger: true });
-      if (!ok) return;
+      if (!(await confirmDiscard())) return;
       clearChanges();
       redraw();
       drawOptions();
+      keepFocus();
     }
 
     async function apply() {
       const err = addRows.validate();
       if (err) { toast.error(err); return; }
       try {
-        const done = await previewAndAlter({ conn, db, schema, table }, changes.toSpec());
+        const done = await previewAndAlter({ conn, db, schema, table }, changes.toSpec(), (applied) => {
+          if (changes.unstage(applied)) addRows.clear();
+          afterApply();
+        });
         if (!done) return;
         toast.success(t('structure.applied', { table }));
         clearChanges();
-        invalidate(conn, db);
-        await reload();
+        await afterApply();
       } catch (e) { toastError(e, t('structure.previewFailed')); }
+    }
+
+    async function afterApply() {
+      invalidate(conn, db);
+      await reload();
+      keepFocus();
+    }
+
+    /** The focused button went away with the pending bar: go on at the columns. */
+    function keepFocus() {
+      if ([null, document.body].includes(document.activeElement)) columnsSection.focus();
     }
 
     async function reload() {
@@ -288,10 +316,5 @@ export default {
       redraw();
       drawFixedParts();
     }
-  },
-
-  destroy() {
-    cleanup?.();
-    cleanup = null;
   },
 };

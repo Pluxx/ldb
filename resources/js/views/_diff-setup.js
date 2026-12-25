@@ -72,6 +72,10 @@ function optionsBox(o, onChange) {
  * @param {() => void} o.onReset  the choice changed: a shown result no longer belongs to it
  */
 export function createSetup({ ctx, sides, options, isComparing, onCompare, onReset }) {
+  // Every load of a side's lists has a number: an answer that is not the newest any more is dropped.
+  const loads = { source: 0, target: 0 };
+  const loading = { source: false, target: false };
+  let closed = false;
   const box = h('section', { class: 'card space-y-4 p-4', 'aria-labelledby': 'diff-setup-h' });
   const driverError = h('div', { hidden: true });
   const compareBtn = h('button', { type: 'button', class: 'btn btn-primary', onClick: () => onCompare() }, icon('git-compare'), t('diff.compare'));
@@ -79,11 +83,12 @@ export function createSetup({ ctx, sides, options, isComparing, onCompare, onRes
   /** Keep the choice in the URL (see views/schema-diff.js). */
   const syncUrl = () => {
     const { source, target } = sides;
+    const tdb = target.conn !== ctx.conn || target.db !== ctx.db ? target.db : undefined;
     const params = {
       sc: source.conn, sdb: source.db, ss: source.schema || undefined,
       tc: target.conn !== ctx.conn ? target.conn : undefined,
-      tdb: target.conn !== ctx.conn || target.db !== ctx.db ? target.db : undefined,
-      ts: target.schema && (target.schema !== (ctx.schema || '') || target.db !== ctx.db) ? target.schema : undefined,
+      tdb,
+      ts: tdb || target.schema !== (ctx.schema || '') ? target.schema : undefined, // without tdb the route's schema is the default
     };
     try { history.replaceState(history.state, '', href.diff(ctx.conn, ctx.db, ctx.schema, params)); } catch { /* ignore */ }
   };
@@ -96,12 +101,13 @@ export function createSetup({ ctx, sides, options, isComparing, onCompare, onRes
   }
   /** Update button, driver warning and URL to the current choice. */
   function refresh() {
+    if (closed) return;
     const { source, target } = sides;
     const mismatch = driverMismatch();
     driverError.hidden = !mismatch;
     if (mismatch) setChildren(driverError, callout('danger', t('diff.driverMismatch', { source: mismatch[0], target: mismatch[1] })));
     const same = source.conn === target.conn && source.db === target.db && (source.schema || '') === (target.schema || '');
-    compareBtn.disabled = isComparing() || !!mismatch || !source.db || !target.db || same;
+    compareBtn.disabled = isComparing() || loading.source || loading.target || !!mismatch || !source.db || !target.db || same;
     compareBtn.title = same ? t('diff.sameDatabase') : '';
     syncUrl();
   }
@@ -114,31 +120,43 @@ export function createSetup({ ctx, sides, options, isComparing, onCompare, onRes
   function sidePicker(role) {
     const side = sides[role];
     const ids = { conn: uid('dc'), db: uid('dd'), schema: uid('ds') };
-    const connSel = h('select', { id: ids.conn, class: 'select', onChange: () => { side.conn = connSel.value; side.db = ''; side.schema = ''; fillDbs(); changed(); } },
+    const connSel = h('select', { id: ids.conn, class: 'select', onChange: () => { side.conn = connSel.value; side.db = ''; side.schema = ''; load(fillDbs); changed(); } },
       connections().map((c) => h('option', { value: String(c.id), selected: String(c.id) === String(side.conn) }, connLabel(c))));
-    const dbSel = h('select', { id: ids.db, class: 'select', onChange: () => { side.db = dbSel.value; side.schema = ''; fillSchemas(); changed(); } });
+    const dbSel = h('select', { id: ids.db, class: 'select', onChange: () => { side.db = dbSel.value; side.schema = ''; load(fillSchemas); changed(); } });
     const schemaSel = h('select', { id: ids.schema, class: 'select', onChange: () => { side.schema = schemaSel.value; changed(); } });
     const schemaField = h('div', { class: 'min-w-0', hidden: true }, h('label', { class: 'label', for: ids.schema }, t('diff.schema')), schemaSel);
     const roNote = h('p', { class: 'help flex items-center gap-1', hidden: true }, icon('lock', 'size-3.5'), t('diff.targetReadOnly'));
 
-    async function fillSchemas() {
-      schemaField.hidden = true;
-      const caps = await getCaps(side.conn);
-      if (!caps.schemas || !side.db) return;
+    /** @param {(isCurrent: () => boolean) => Promise<void>} fill */
+    async function load(fill) {
+      const number = ++loads[role];
+      const isCurrent = () => !closed && number === loads[role];
+      loading[role] = true;
       try {
+        await fill(isCurrent);
+      } finally {
+        if (isCurrent()) { loading[role] = false; refresh(); }
+      }
+    }
+    async function fillSchemas(isCurrent) {
+      schemaField.hidden = true;
+      try {
+        const caps = await getCaps(side.conn);
+        if (!isCurrent() || !caps.schemas || !side.db) return;
         const list = await getSchemas(side.conn, side.db);
+        if (!isCurrent()) return;
         if (!side.schema || !list.includes(side.schema)) side.schema = list.includes('public') ? 'public' : (list[0] || '');
         setChildren(schemaSel, list.map((s) => h('option', { value: s, selected: s === side.schema }, s)));
         schemaField.hidden = !list.length;
       } catch { /* schema list optional */ }
-      refresh();
     }
-    async function fillDbs() {
+    async function fillDbs(isCurrent) {
       setChildren(dbSel, h('option', { value: '' }, t('common.loading')));
       dbSel.disabled = true;
       roNote.hidden = !(role === 'target' && isReadOnly(side.conn));
       try {
         const dbs = await getDatabases(side.conn);
+        if (!isCurrent()) return;
         const names = dbs.map((d) => d.name);
         if (!side.db || !names.includes(side.db)) {
           // source defaults: same name as the target on another connection, else another database
@@ -149,13 +167,12 @@ export function createSetup({ ctx, sides, options, isComparing, onCompare, onRes
         }
         setChildren(dbSel, names.map((n) => h('option', { value: n, selected: n === side.db }, n)));
       } catch (e) {
+        if (!isCurrent()) return;
         setChildren(dbSel, h('option', { value: '' }, '—'));
         toastError(e);
-      } finally {
-        dbSel.disabled = false;
       }
-      await fillSchemas();
-      refresh();
+      dbSel.disabled = false;
+      await fillSchemas(isCurrent);
     }
     const title = role === 'source' ? t('diff.source') : t('diff.target');
     const help = role === 'source' ? t('diff.sourceHelp') : t('diff.targetHelp');
@@ -167,7 +184,7 @@ export function createSetup({ ctx, sides, options, isComparing, onCompare, onRes
         h('div', { class: 'min-w-0' }, h('label', { class: 'label', for: ids.db }, t('diff.database')), dbSel),
         schemaField),
       roNote);
-    return { box, fillDbs };
+    return { box, fill: () => load(fillDbs) };
   }
 
   const swapBtn = h('button', {
@@ -188,6 +205,7 @@ export function createSetup({ ctx, sides, options, isComparing, onCompare, onRes
     return href.login({ add: 1, next });
   };
 
+  /** @returns {Promise<unknown>} the lists are loaded */
   function draw() {
     const s = sidePicker('source');
     const tg = sidePicker('target');
@@ -200,9 +218,10 @@ export function createSetup({ ctx, sides, options, isComparing, onCompare, onRes
       h('div', { class: 'flex flex-wrap items-center gap-3' }, compareBtn,
         h('a', { href: otherConnHref(), class: 'inline-flex items-center gap-1 text-[13px] link', onClick: (e) => { e.currentTarget.href = otherConnHref(); } },
           icon('plug', 'size-3.5'), t('diff.otherConnection'))));
-    s.fillDbs();
-    tg.fillDbs();
+    const loaded = Promise.all([s.fill(), tg.fill()]);
+    refresh();
+    return loaded;
   }
 
-  return { box, compareBtn, draw, refresh };
+  return { box, compareBtn, draw, refresh, /** The page is left. */ close() { closed = true; } };
 }

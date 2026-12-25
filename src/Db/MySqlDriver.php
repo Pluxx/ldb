@@ -26,6 +26,12 @@ class MySqlDriver extends AbstractPdoDriver
     /** Above this InnoDB estimate an unfiltered browse returns the estimate instead of COUNT(*). */
     public const ESTIMATE_THRESHOLD = 500000;
 
+    /**
+     * For taking over definitions and rows of the same server unchanged: keeps id 0, zero dates and other
+     * values that the default (strict) mode refuses or changes.
+     */
+    public const COPY_SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO,ALLOW_INVALID_DATES,NO_ENGINE_SUBSTITUTION';
+
     private bool $mariaDb = false;
     private string $version = '';
     private string $versionComment = '';
@@ -184,6 +190,46 @@ class MySqlDriver extends AbstractPdoDriver
             $this->exec('USE ' . $this->quoteIdentifier($database));
         }
         parent::select($database === '' ? null : $database, null);
+    }
+
+    public function sqlMode(): string
+    {
+        return (string) $this->fetchValue('SELECT @@SESSION.sql_mode');
+    }
+
+    /** Statement that sets the session's sql_mode; the value may come from a stored object. */
+    public function setSqlModeSql(string $mode): string
+    {
+        if (!preg_match('/^[A-Z0-9_,]*$/i', $mode)) {
+            throw ApiException::badRequest('Invalid sql_mode');
+        }
+        return "SET SESSION sql_mode = '" . $mode . "'";
+    }
+
+    /**
+     * Runs $work under another sql_mode. Routines, triggers and events created meanwhile would keep that mode.
+     * @template T
+     * @param callable():T $work
+     * @return T
+     */
+    public function withSqlMode(string $mode, callable $work)
+    {
+        $original = $this->sqlMode();
+        $this->exec($this->setSqlModeSql($mode));
+        try {
+            return $work();
+        } finally {
+            try {
+                $this->exec($this->setSqlModeSql($original));
+            } catch (\PDOException $e) { // connection lost: the error of $work says so
+            }
+        }
+    }
+
+    /** sql_mode a routine, trigger or event was created with. */
+    public function objectSqlMode(string $name, string $type): string
+    {
+        return $this->catalog()->objectSqlMode($name, $type);
     }
 
     public function quoteIdentifier(string $name): string
@@ -567,12 +613,15 @@ class MySqlDriver extends AbstractPdoDriver
     public function copyDatabase(string $source, string $target, array $opts = []): array
     {
         $previous = $this->database;
-        $copy = new MySqlDatabaseCopy($this, $source, $target, !empty($opts['drop_source']));
-        $result = $copy->plan();
-        if (!empty($opts['preview'])) {
+        $copy = new MySqlDatabaseCopy($this, $source, $target, !empty($opts['drop_source']), $this->sqlMode());
+        // SHOW CREATE writes a definition in the form of the current mode, so planning needs it too
+        $result = $this->withSqlMode(self::COPY_SQL_MODE, static function () use ($copy, $opts): array {
+            $plan = $copy->plan();
+            return empty($opts['preview']) ? array_merge($plan, $copy->execute()) : $plan;
+        });
+        if (!$result['executed']) {
             return $result;
         }
-        $result = array_merge($result, $copy->execute());
         if ($result['dropped']) {
             $this->database = $target; // already in use
         } else {
@@ -588,7 +637,7 @@ class MySqlDriver extends AbstractPdoDriver
 
     /**
      * Replace the `src`. qualifier in the head of a routine/trigger/event DDL (up to the
-     * parameter list, FOR EACH ROW or ON SCHEDULE) with the target database.
+     * parameter list, FOR EACH ROW or ON SCHEDULE) with the target database, or remove it ('').
      */
     public static function retargetHead(string $ddl, string $type, string $quotedSource, string $quotedTarget): string
     {
@@ -602,13 +651,28 @@ class MySqlDriver extends AbstractPdoDriver
         if ($pos === false) {
             return $ddl;
         }
-        $head = str_replace($quotedSource . '.', $quotedTarget . '.', substr($ddl, 0, $pos));
+        $qualifier = $quotedTarget === '' ? '' : $quotedTarget . '.';
+        $head = str_replace($quotedSource . '.', $qualifier, substr($ddl, 0, $pos));
         $bare = str_replace('``', '`', substr($quotedSource, 1, -1));
         if (preg_match('/^[A-Za-z0-9_$]+$/', $bare)) {
             // unquoted qualifier as typed by the user (CREATE TRIGGER src.t … ON src.books)
-            $head = (string) preg_replace('/(?<![\w`$.])' . preg_quote($bare, '/') . '\./', $quotedTarget . '.', $head);
+            $head = (string) preg_replace('/(?<![\w`$.])' . preg_quote($bare, '/') . '\./', $qualifier, $head);
         }
         return $head . substr($ddl, $pos);
+    }
+
+    /**
+     * SHOW CREATE VIEW names the selected database only before stored functions and sequences. Elsewhere the
+     * same name is a table or alias.
+     */
+    public static function retargetView(string $ddl, string $quotedSource, string $quotedTarget): string
+    {
+        $source = preg_quote($quotedSource, '/') . '\.';
+        return (string) preg_replace_callback(
+            "/'(?:[^'\\\\]|''|\\\\.)*'|(?<=nextval\(|lastval\()$source|$source(?=`(?:[^`]|``)+`\()/is",
+            static fn(array $m): string => $m[0][0] === "'" ? $m[0] : ($quotedTarget === '' ? '' : $quotedTarget . '.'),
+            $ddl,
+        );
     }
 
     // ------------------------------------------------------------------ objects
@@ -770,6 +834,33 @@ class MySqlDriver extends AbstractPdoDriver
         return ' LIMIT 1';
     }
 
+    public function updateRow(string $table, array $key, array $values): int
+    {
+        $this->assertSingleRow($table, $key);
+        return parent::updateRow($table, $key, $values);
+    }
+
+    public function deleteRows(string $table, array $keys): int
+    {
+        foreach ($keys as $key) {
+            if (is_array($key)) {
+                $this->assertSingleRow($table, $key);
+            }
+        }
+        return parent::deleteRows($table, $keys);
+    }
+
+    /** LIMIT 1 hides an ambiguous key from the caller's check; without it a MyISAM table could not be rolled back. */
+    private function assertSingleRow(string $table, array $key): void
+    {
+        $params = [];
+        $where = $this->keyWhere($this->cellValues($table, $key), $params);
+        $matches = $this->fetchValue('SELECT COUNT(*) FROM (SELECT 1 FROM ' . $this->quoteTable($table) . $where . ' LIMIT 2) AS matches', $params);
+        if ((int) $matches > 1) {
+            throw new ApiException('Row key matches more than one row; nothing was changed', 'bad_request', 400);
+        }
+    }
+
     protected function emptyInsertSql(string $quotedTable): string
     {
         return 'INSERT INTO ' . $quotedTable . ' () VALUES ()';
@@ -783,7 +874,7 @@ class MySqlDriver extends AbstractPdoDriver
             for ($i = 0, $l = strlen($value); $i < $l; $i++) {
                 $n = ($n << 8) | ord($value[$i]);
             }
-            return $n;
+            return parent::normalizeValue($n);
         }
         return parent::normalizeValue($value, $type);
     }
@@ -825,12 +916,15 @@ class MySqlDriver extends AbstractPdoDriver
 
     public function executeRaw(string $sql): PDOStatement
     {
-        try {
-            return parent::executeRaw($sql);
-        } catch (\PDOException $e) {
-            // 1295: "This command is not supported in the prepared statement protocol yet"
-            if ((int) ($e->errorInfo[1] ?? 0) !== 1295) {
-                throw $e;
+        // MySQL cannot prepare SHOW WARNINGS or SHOW ERRORS, and the attempt would replace what they show.
+        if (!preg_match('/^\s*SHOW\s+(?:COUNT\s*\(\s*\*\s*\)\s+)?(?:WARNINGS|ERRORS)\b/i', $sql)) {
+            try {
+                return parent::executeRaw($sql);
+            } catch (\PDOException $e) {
+                // 1295: "This command is not supported in the prepared statement protocol yet"
+                if ((int) ($e->errorInfo[1] ?? 0) !== 1295) {
+                    throw $e;
+                }
             }
         }
         $pdo = $this->pdo();
@@ -846,8 +940,29 @@ class MySqlDriver extends AbstractPdoDriver
     {
         // pdo_mysql native_type: LONG, VAR_STRING, BLOB (also for TEXT!), NEWDECIMAL …
         $t = isset($meta['native_type']) ? strtolower((string) $meta['native_type']) : null;
-        // TEXT and BLOB share native type BLOB: report "lob" so normalizeValue decides by UTF-8 validity
-        return $t === 'blob' ? 'lob' : $t;
+        // TEXT and BLOB share these types (MEDIUM_BLOB: also text expressions): report "lob" so normalizeValue decides by UTF-8 validity
+        return in_array($t, ['blob', 'tiny_blob', 'medium_blob', 'long_blob'], true) ? 'lob' : $t;
+    }
+
+    public function readsCurrentTable(string $table): bool
+    {
+        $isCurrent = $this->fetchValue(
+            'SELECT IF(@@lower_case_table_names = 0, CAST(DATABASE() AS BINARY) = CAST(? AS BINARY), LOWER(DATABASE()) = LOWER(?))',
+            [$this->database, $this->database],
+        );
+        return $isCurrent && strncmp((string) $this->fetchOne('SHOW CREATE TABLE ' . $this->quoteIdentifier($table))['Create Table'], 'CREATE TEMPORARY', 16) !== 0;
+    }
+
+    /**
+     * The FORMAT leaves no room for an ANALYZE in $sql, which would run the statement. The transaction undoes
+     * what functions change: MariaDB calls those in a derived table already for the plan. It cannot be
+     * read-only for UPDATE and the like, as even their EXPLAIN is refused then.
+     */
+    public function explain(string $sql): array
+    {
+        $mayWrite = preg_match('/^[\s(]*(?:SELECT|TABLE|VALUES)\b/i', $sql) !== 1
+            && preg_match('/\b(?:INSERT|REPLACE|UPDATE|DELETE)\b/i', $sql) === 1;
+        return $this->queryAndUndo('EXPLAIN FORMAT=TRADITIONAL ' . $sql, 'START TRANSACTION' . ($mayWrite ? '' : ' READ ONLY'));
     }
 
     /** EXPLAIN with FORMAT=JSON / TREE (MySQL 8) / ANALYZE. JSON on MariaDB: EXPLAIN FORMAT=JSON works too. */
@@ -865,7 +980,7 @@ class MySqlDriver extends AbstractPdoDriver
                 if (!$this->since('8.0.18', '10.1.0')) {
                     throw $this->needsVersion('EXPLAIN ANALYZE', 'MySQL 8.0.18');
                 }
-                return $this->query(($this->mariaDb ? 'ANALYZE ' : 'EXPLAIN ANALYZE ') . $sql, 10000);
+                return $this->queryAndUndo(($this->mariaDb ? 'ANALYZE ' : 'EXPLAIN ANALYZE ') . $sql, 'START TRANSACTION READ ONLY'); // runs $sql
         }
         return $this->explain($sql);
     }
@@ -888,26 +1003,101 @@ class MySqlDriver extends AbstractPdoDriver
         $this->forgetTableInfo();
     }
 
+    /** RENAME TABLE keeps everything, also the foreign keys of other tables pointing here. */
+    public function moveTable(string $table, string $target): void
+    {
+        if ($this->cachedTableInfo($table)['type'] === 'view') {
+            throw $this->unsupported('Moving views');
+        }
+        try {
+            $this->exec('RENAME TABLE ' . $this->quoteTable($table) . ' TO ' . $this->quoteIdentifier($target) . '.' . $this->quoteIdentifier($table));
+        } catch (\PDOException $e) {
+            if ((int) ($e->errorInfo[1] ?? 0) !== 1435) { // ER_TRG_IN_WRONG_SCHEMA
+                throw $e;
+            }
+            throw new ApiException('The table has triggers. The server cannot move them to another database; drop them first and create them again after the move.', 'bad_request', 409, null, $e);
+        }
+        $this->forgetTableInfo();
+    }
+
     public function copyTable(string $table, string $newName, bool $withData, ?string $targetDb = null): void
     {
-        $src = $this->quoteTable($table);
         $dstDb = ($targetDb !== null && $targetDb !== '') ? $targetDb : $this->requireDb();
         $dst = $this->quoteIdentifier($dstDb) . '.' . $this->quoteIdentifier($newName);
         $info = $this->cachedTableInfo($table);
         if ($info['type'] === 'view') {
             throw $this->unsupported('Copying views');
         }
-        $this->exec('CREATE TABLE ' . $dst . ' LIKE ' . $src);
-        if ($withData) {
-            $cols = [];
-            foreach ($info['columns'] as $c) {
-                if ($c['generated'] === null) {
-                    $cols[] = $this->quoteIdentifier($c['name']);
+        $this->withSqlMode(self::COPY_SQL_MODE, function () use ($table, $dst, $info, $withData): void {
+            $this->exec('CREATE TABLE ' . $dst . ' LIKE ' . $this->quoteTable($table));
+            try {
+                $this->addForeignKeys($dst, $table, $info['foreign_keys']);
+                if ($withData) {
+                    $this->copyRows($table, $dst, $info['columns']);
                 }
+            } catch (\Throwable $e) {
+                try {
+                    $this->exec('DROP TABLE ' . $dst);
+                } catch (\PDOException $ignored) {
+                }
+                throw $e;
             }
-            $list = implode(', ', $cols);
-            $this->exec('INSERT INTO ' . $dst . ' (' . $list . ') SELECT ' . $list . ' FROM ' . $src);
+        });
+    }
+
+    /** CREATE TABLE … LIKE leaves them out. Unnamed, because a name may exist only once per database. */
+    private function addForeignKeys(string $copy, string $table, array $foreignKeys): void
+    {
+        if ($foreignKeys === []) {
+            return;
         }
+        $ddl = new MySqlTableDdl($this);
+        $clauses = array_map(function (array $fk) use ($ddl, $copy, $table): string {
+            $isSelf = $fk['ref_table'] === $table && $fk['ref_schema'] === $this->database;
+            return 'ADD ' . $ddl->foreignKeyBody($fk, $isSelf ? $copy : null);
+        }, $foreignKeys);
+        $this->exec('ALTER TABLE ' . $copy . ' ' . implode(', ', $clauses));
+    }
+
+    private function copyRows(string $table, string $copy, array $columns): void
+    {
+        $writable = array_filter($columns, static fn(array $c): bool => $c['generated'] === null);
+        if ($writable === []) {
+            return;
+        }
+        $list = $this->columnList(array_column($writable, 'name'));
+        $checks = (int) $this->fetchValue('SELECT @@SESSION.foreign_key_checks');
+        $this->exec('SET SESSION foreign_key_checks = 0'); // a row may point to a later one of the same table
+        try {
+            $this->exec('INSERT INTO ' . $copy . ' (' . $list . ') SELECT ' . $list . ' FROM ' . $this->quoteTable($table));
+        } finally {
+            $this->exec('SET SESSION foreign_key_checks = ' . $checks);
+        }
+    }
+
+    /** The server refuses to truncate a referenced table, even when the tables pointing to it are emptied as well. */
+    public function truncateTables(array $tables): void
+    {
+        // these the server refuses, before anything else is emptied
+        parent::truncateTables(array_filter($tables, fn(string $table): bool => $this->isReferencedFromOutside($table, $tables)));
+        $checks = (int) $this->fetchValue('SELECT @@SESSION.foreign_key_checks');
+        $this->exec('SET SESSION foreign_key_checks = 0');
+        try {
+            parent::truncateTables($tables);
+        } finally {
+            $this->exec('SET SESSION foreign_key_checks = ' . $checks);
+        }
+    }
+
+    /** @param string[] $tables */
+    private function isReferencedFromOutside(string $table, array $tables): bool
+    {
+        foreach ($this->tableInfo($table)['referenced_by'] as $fk) {
+            if ($fk['schema'] !== $this->database || !in_array($fk['table'], $tables, true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public function maintenance(array $tables, string $op): array
@@ -1122,8 +1312,15 @@ class MySqlDriver extends AbstractPdoDriver
                 $this->exec('REVOKE ALL PRIVILEGES, GRANT OPTION FROM ' . $acct);
             }
         }
-        foreach ($clean as $g) {
-            $this->exec($g);
+        try {
+            foreach ($clean as $g) {
+                $this->exec($g);
+            }
+        } catch (\PDOException $e) {
+            if ($isNew) { // no half-made account: it could log in, perhaps without a password
+                $this->exec('DROP USER ' . $acct);
+            }
+            throw $e;
         }
     }
 

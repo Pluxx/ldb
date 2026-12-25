@@ -261,6 +261,47 @@ final class TwoFactorTest extends TestCase
         $this->enroll($tf);
         $this->assertSame(TwoFactor::ENABLED, $tf->loginState(self::PARAMS));
         $this->assertSame(TwoFactor::OFF, $tf->loginState(['user' => 'other'] + self::PARAMS));
+        $this->assertSame(TwoFactor::ENABLED, $tf->loginState(['preset' => null, 'host' => 'MariaDB.'] + self::PARAMS));
+    }
+
+    public function testListedSqlitePresetCoversSqliteLogins(): void
+    {
+        $config = ['servers' => [['id' => 'lite', 'driver' => 'sqlite'], ['id' => 'db', 'driver' => 'mysql', 'host' => 'db']]];
+        foreach ([null, 'lite'] as $preset) {
+            $login = ['driver' => 'sqlite', 'file' => '/data/a.sqlite', 'preset' => $preset];
+            $this->assertSame(TwoFactor::ENROLL, $this->tf(['twofa_required' => ['lite']] + $config)->loginState($login));
+            $this->assertSame(TwoFactor::OFF, $this->tf(['twofa_required' => ['db']] + $config)->loginState($login));
+        }
+    }
+
+    public function testRecordOfAHostWithAFinalDotStaysInForce(): void
+    {
+        $identity = TwoFactor::identity(self::PARAMS);
+        $former = str_replace('"mariadb"', '"mariadb."', $identity);
+        $this->assertNotSame($identity, $former);
+        $this->store()->save($former, ['secret' => 'x']);
+        $this->assertSame(TwoFactor::ENABLED, $this->tf()->loginState(self::PARAMS));
+        $this->assertSame('x', $this->store()->load($identity)['secret'] ?? null);
+        $this->assertFalse($this->store()->exists($former));
+    }
+
+    public function testFormerRecordCanBeSeenDisabledAndReset(): void
+    {
+        $identity = TwoFactor::identity(self::PARAMS);
+        $former = (string) TwoFactor::formerIdentity($identity);
+        $this->store()->save($former, ['secret' => 'x']);
+        $this->assertTrue($this->tf()->enabled($identity), 'without a login (SSO)');
+        $this->store()->save($former, ['secret' => 'y']);
+        $this->assertTrue($this->tf()->disable($identity));
+        $this->assertSame(TwoFactor::OFF, $this->tf()->loginState(self::PARAMS));
+
+        $this->store('another key, so that the record is unreadable')->save($former, ['secret' => 'x']);
+        file_put_contents($this->dir . '/config.php', '<?php return ' . var_export(['secret_key' => self::KEY, 'data_dir' => $this->dir . '/data'], true) . ';');
+        $p = self::PARAMS;
+        $args = ['reset', '--driver=' . $p['driver'], '--host=' . $p['host'] . '.', '--port=' . $p['port'], '--user=' . $p['user'], '--config=' . $this->dir . '/config.php'];
+        exec(implode(' ', array_map('escapeshellarg', array_merge([PHP_BINARY, dirname(__DIR__, 2) . '/bin/twofa'], $args))) . ' 2>&1', $out, $exit);
+        $this->assertSame(0, $exit, implode("\n", $out));
+        $this->assertFalse($this->store()->exists($former));
     }
 
     public function testMissingSecretKeyFailsClosed(): void

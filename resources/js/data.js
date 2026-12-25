@@ -10,7 +10,7 @@ const cache = new Map();
 
 function cached(key, loader, force = false) {
   if (!force && cache.has(key)) return cache.get(key);
-  const p = loader().catch((e) => { cache.delete(key); throw e; });
+  const p = loader().catch((e) => { if (cache.get(key) === p) cache.delete(key); throw e; });
   cache.set(key, p);
   return p;
 }

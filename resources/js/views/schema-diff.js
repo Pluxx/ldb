@@ -31,6 +31,8 @@ function sidesFromParams(ctx) {
   return { source, target };
 }
 
+let leave = null; // stops what still loads in the background
+
 export default {
   title: (ctx) => t('diff.titleFor', { db: ctx.db }),
 
@@ -45,7 +47,7 @@ export default {
     const resultBox = h('div', { class: 'space-y-4', 'aria-live': 'polite', 'aria-busy': 'false' });
     const setup = createSetup({ ctx, sides, options, isComparing: () => comparing, onCompare: compare, onReset: reset });
     const script = createScriptPanel(compare);
-    const results = createResultView(resultBox, (btn) => script.generate(run, btn));
+    const results = createResultView(resultBox, (btn) => script.generate(run, btn), script.hide);
 
     el.replaceChildren(h('div', { class: 'min-h-0 flex-1 overflow-auto' },
       h('div', { class: 'mx-auto w-full max-w-[1400px] space-y-4 p-4 sm:p-6' },
@@ -78,9 +80,9 @@ export default {
       try {
         const result = await api('diff.compare', request);
         if (seq !== compareSeq) return;
-        run = { request, result, selected: new Set(result.changes.map((c) => c.id)) };
+        run = { request, result, selected: new Set(result.changes.filter((c) => !c.destructive).map((c) => c.id)) };
         results.show(run);
-        announce(result.changes.length ? t('diff.foundChanges', { n: fmtNumber(result.changes.length) }) : t('diff.noDifferences'));
+        announce(result.changes.length ? t('diff.foundChanges', { n: fmtNumber(result.changes.length) }) : t(result.warnings?.length ? 'diff.noComparedDifferences' : 'diff.noDifferences'));
       } catch (e) {
         if (seq !== compareSeq) return;
         run = null;
@@ -90,7 +92,10 @@ export default {
       }
     }
 
-    setup.draw();
-    if (ctx.params?.auto === '1') setTimeout(() => compare(), 0);
+    leave = () => { compareSeq++; setup.close(); script.hide(); };
+    const loaded = setup.draw();
+    if (ctx.params?.auto === '1') loaded.then(compare);
   },
+
+  destroy() { leave?.(); leave = null; },
 };

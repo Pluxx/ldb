@@ -175,4 +175,56 @@ abstract class MySqlDatabaseSettingsTestCase extends TestCase
         $this->assertSame('2', (string) $this->value('SELECT COUNT(*) FROM `' . $target . '`.authors'));
         $this->assertSame(2, (int) $this->value('SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?', [$target]));
     }
+
+    public function testMoveKeepsZeroIdsZeroDatesAndSqlModes(): void
+    {
+        $target = $this->db . '_moved';
+        $this->d->select($this->db);
+        $pdo = $this->d->pdo();
+        $mode = $this->d->sqlMode();
+        $pdo->exec("SET SESSION sql_mode = 'ANSI_QUOTES'");
+        $pdo->exec("CREATE TABLE old (id INT PRIMARY KEY AUTO_INCREMENT, d DATE NOT NULL DEFAULT '0000-00-00')");
+        $pdo->exec('INSERT INTO old () VALUES (), ()');
+        $pdo->exec('UPDATE old SET id = 0 WHERE id = 2');
+        $pdo->exec('CREATE FUNCTION quoted() RETURNS INT READS SQL DATA RETURN (SELECT COUNT(*) FROM "old")');
+        $pdo->exec("SET SESSION sql_mode = '$mode'");
+
+        $res = $this->d->copyDatabase($this->db, $target, ['drop_source' => true]);
+        $this->assertTrue($res['dropped'], json_encode($res['skipped']));
+        $this->assertSame([['id' => 0, 'd' => '0000-00-00'], ['id' => 1, 'd' => '0000-00-00']], $this->d->fetchAll("SELECT * FROM `$target`.old ORDER BY id"));
+        $this->assertSame(2, $this->d->fetchValue("SELECT `$target`.quoted()"));
+        $modes = $this->d->fetchAll('SELECT ROUTINE_NAME AS name, SQL_MODE AS mode FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ? ORDER BY 1', [$target]);
+        $this->assertSame(['quoted' => 'ANSI_QUOTES', 'twice' => $mode], array_column($modes, 'mode', 'name'));
+        $this->assertSame($mode, $this->d->sqlMode());
+    }
+
+    public function testObjectsThatCannotBeCopiedKeepTheSource(): void
+    {
+        $target = $this->db . '_moved';
+        $this->d->select($this->db);
+        $pdo = $this->d->pdo();
+        $pdo->exec('CREATE EVENT later ON SCHEDULE EVERY 1 DAY DO DELETE FROM legacy');
+        $comment = 'like ON COMPLETION PRESERVE ENABLE';
+        $pdo->exec("CREATE EVENT never ON SCHEDULE EVERY 1 DAY DISABLE ON SLAVE COMMENT '$comment' DO DELETE FROM legacy");
+        $pdo->exec('CREATE TABLE gone (id INT)');
+        $pdo->exec('CREATE VIEW broken AS SELECT id FROM gone');
+        $pdo->exec('DROP TABLE gone');
+        if ($this->d->isMariaDb()) { // known before anything runs: the plan must not contain the DROP
+            $pdo->exec('CREATE SEQUENCE numbers');
+            $plan = $this->d->copyDatabase($this->db, $target, ['drop_source' => true, 'preview' => true]);
+            $this->assertStringNotContainsString('DROP DATABASE', implode(";\n", $plan['sql']));
+            $this->assertNotContains('move_drops_source', $plan['warnings']);
+        }
+        $res = $this->d->copyDatabase($this->db, $target, ['drop_source' => true]);
+        $this->assertFalse($res['dropped']);
+        $this->assertContains(['view', 'broken'], array_map(static fn(array $s): array => [$s['type'], $s['name']], $res['skipped']));
+        $this->assertSame(2, $res['copied']['events']);
+        $events = 'SELECT EVENT_NAME AS name, STATUS AS status, EVENT_COMMENT AS comment FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ? ORDER BY 1';
+        $disabled = [['name' => 'later', 'status' => 'DISABLED', 'comment' => ''], ['name' => 'never', 'status' => 'DISABLED', 'comment' => $comment]];
+        $this->assertSame($disabled, $this->d->fetchAll($events, [$target]), 'they still run in the source');
+
+        $copy = $this->db . '_copy';
+        $this->assertSame(2, $this->d->copyDatabase($this->db, $copy)['copied']['events']);
+        $this->assertSame($disabled, $this->d->fetchAll($events, [$copy]));
+    }
 }

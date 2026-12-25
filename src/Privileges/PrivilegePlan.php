@@ -19,7 +19,7 @@ final class PrivilegePlan
 
     /** @var array<int,array{sql:string,db:?string}> */
     private array $statements = [];
-    /** @var string[] */
+    /** @var array<int,string|array<string,mixed>> code, or {code, …parameters of its text} */
     private array $warnings = [];
     /** @var string[] */
     private array $lockout = [];
@@ -37,9 +37,10 @@ final class PrivilegePlan
         $this->statements[] = ['sql' => $sql, 'db' => $db];
     }
 
-    public function warn(string $code): void
+    /** @param array<string,mixed> $params values named in the text of the warning */
+    public function warn(string $code, array $params = []): void
     {
-        $this->warnings[] = $code;
+        $this->warnings[] = $params ? ['code' => $code] + $params : $code;
     }
 
     /** The change could lock the account out: only matters (and is only kept) for the login account itself. */
@@ -50,7 +51,7 @@ final class PrivilegePlan
         }
     }
 
-    /** @return array{statements:array<int,array{sql:string,db:?string}>,warnings:string[],self_lockout:string[]} */
+    /** @return array{statements:array<int,array{sql:string,db:?string}>,warnings:array<int,string|array<string,mixed>>,self_lockout:string[]} */
     public function toArray(): array
     {
         return [

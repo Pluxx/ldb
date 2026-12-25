@@ -209,6 +209,12 @@ final class ConfigTest extends TestCase
         $this->assertFalse((new Config(['read_only' => 0]))->bool('read_only'));
     }
 
+    public function testLocalServersAreOfferedUnlessFreeHostsReallyAre(): void
+    {
+        $this->assertNotSame([], (new Config(['allow_arbitrary_server' => 'false']))->arr('servers'));
+        $this->assertSame([], (new Config(['allow_arbitrary_server' => 'true']))->arr('servers'));
+    }
+
     public function testWarningMarkerIsPrivateAndOncePerSet(): void
     {
         $base = sys_get_temp_dir() . '/ldb_cfgwarn_test_' . bin2hex(random_bytes(4));
@@ -317,6 +323,8 @@ final class ConfigTest extends TestCase
     {
         $this->assertCount(1, $this->presetErrors(['not-an-array']));
         $this->assertStringContainsString('port', $this->presetErrors([['id' => 'a', 'host' => 'h', 'port' => 99999]])[0]);
+        $this->assertStringContainsString("'host' must be", $this->presetErrors([['id' => 'a', 'host' => ['h']]])[0]);
+        $this->assertStringContainsString("'label' must be", $this->presetErrors([['id' => 'a', 'host' => 'h', 'label' => ['x']]])[0]);
         $this->assertStringContainsString('options', $this->presetErrors([['id' => 'a', 'host' => 'h', 'options' => 'x']])[0]);
     }
 

@@ -207,6 +207,9 @@ test.describe('dragging has a click alternative (WCAG 2.5.7)', { tag: '@desktop-
     await head.getByRole('button').focus();
     await page.keyboard.press('Shift+ArrowRight');
     expect(await width()).toBeCloseTo(before + 16, 0);
+    await head.locator('.dg-resize').click({ button: 'right' });
+    await page.keyboard.press('Escape'); // the menu of the header
+    expect(await width(), 'only the main button resizes').toBeCloseTo(before + 16, 0);
     await head.locator('.dg-resize').click();
     const fitted = await width();
     expect(fitted).not.toBeCloseTo(before + 16, 0);

@@ -92,6 +92,24 @@ class SqliteDriver extends AbstractPdoDriver
     {
         $this->exec('PRAGMA foreign_keys = ON');
         $this->exec('PRAGMA busy_timeout = ' . ($this->connectTimeout() * 1000));
+        SqliteNumbers::register($this->pdo());
+    }
+
+    protected function browseRows(string $sql, array $params, array $columns): array
+    {
+        $names = array_map([$this, 'quoteIdentifier'], array_column($columns, 'name'));
+        return parent::browseRows(SqliteNumbers::select($sql, '*', $names), $params, $columns);
+    }
+
+    /** Floats are bound as text, which a column without a type does not convert. */
+    protected function keyPlaceholder($value): string
+    {
+        return is_float($value) ? 'CAST(? AS REAL)' : '?';
+    }
+
+    protected function browseRow(array $row, int $columns): array
+    {
+        return SqliteNumbers::decode($row, $columns);
     }
 
     public function select(?string $database, ?string $schema = null): void
@@ -366,6 +384,11 @@ class SqliteDriver extends AbstractPdoDriver
         return false;
     }
 
+    public function readsCurrentTable(string $table): bool
+    {
+        return !$this->fetchValue('SELECT 1 FROM sqlite_temp_master WHERE name = ? COLLATE NOCASE', [$table]);
+    }
+
     public function explain(string $sql): array
     {
         return $this->query('EXPLAIN QUERY PLAN ' . $sql, 10000);
@@ -405,6 +428,23 @@ class SqliteDriver extends AbstractPdoDriver
 
     // ------------------------------------------------------------------ DDL
 
+    /** Empty in-memory database with the same definitions, to see what a schema change makes of them. */
+    public function schemaCopy(): self
+    {
+        $copy = new self();
+        $copy->connect(['file' => ':memory:', 'create' => true]);
+        $rows = $this->fetchAll("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite!_%' ESCAPE '!'
+            ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 1 WHEN 'index' THEN 2 ELSE 3 END, rowid");
+        foreach ($rows as $row) {
+            try {
+                $copy->exec((string) $row['sql']);
+            } catch (\PDOException $e) {
+                // tables a virtual table has already created, or objects this SQLite cannot create
+            }
+        }
+        return $copy;
+    }
+
     public function buildCreateTable(array $definition): array
     {
         return (new SqliteTableDdl($this))->buildCreateTable($definition);
@@ -419,9 +459,25 @@ class SqliteDriver extends AbstractPdoDriver
 
     public function truncateTable(string $table): void
     {
+        $this->assertNoRowsFollow($table);
         $this->exec('DELETE FROM ' . $this->quoteIdentifier($table));
         if ($this->catalog()->hasTable('sqlite_sequence')) {
             $this->run('DELETE FROM sqlite_sequence WHERE name = ?', [$table]);
+        }
+    }
+
+    /** SQLite has only DELETE for this, whose foreign key actions would change other tables too. */
+    private function assertNoRowsFollow(string $table): void
+    {
+        foreach ($this->tableInfo($table)['referenced_by'] as $fk) {
+            $hasAction = in_array(strtoupper((string) $fk['on_delete']), ['CASCADE', 'SET NULL', 'SET DEFAULT'], true);
+            if (!$hasAction || strcasecmp((string) $fk['table'], $table) === 0) {
+                continue;
+            }
+            $isSet = implode(' AND ', array_map(fn(string $c): string => $this->quoteIdentifier($c) . ' IS NOT NULL', $fk['columns']));
+            if ($this->fetchValue('SELECT 1 FROM ' . $this->quoteIdentifier($fk['table']) . ' WHERE ' . $isSet . ' LIMIT 1') !== null) {
+                throw ApiException::badRequest('Cannot truncate "' . $table . '": rows of "' . $fk['table'] . '" refer to it (ON DELETE ' . strtoupper((string) $fk['on_delete']) . '). Empty that table first.');
+            }
         }
     }
 
@@ -454,7 +510,7 @@ class SqliteDriver extends AbstractPdoDriver
         if ($open === null) {
             throw $this->unsupported('Copying this table');
         }
-        $create = 'CREATE TABLE ' . $this->quoteIdentifier($newName) . ' ' . substr($sql, $open);
+        $create = 'CREATE TABLE ' . $this->quoteIdentifier($newName) . ' ' . SqliteCreateTableParser::withRenamedReferences(substr($sql, $open), $table, $newName);
         $info = $this->tableInfo($table);
         $pdo = $this->pdo();
         $pdo->beginTransaction();
@@ -471,10 +527,13 @@ class SqliteDriver extends AbstractPdoDriver
                 $this->exec('INSERT INTO ' . $this->quoteIdentifier($newName) . ' (' . $list . ') SELECT ' . $list . ' FROM ' . $this->quoteIdentifier($table));
             }
             foreach ($info['indexes'] as $ix) {
-                if ($ix['origin'] !== 'c' || $ix['partial'] || in_array('(expression)', $ix['columns'], true)) {
+                if ($ix['origin'] !== 'c') {
                     continue;
                 }
-                $this->exec((new SqliteTableDdl($this))->indexSql($newName, ['name' => $newName . '_' . $ix['name'], 'columns' => $ix['columns'], 'unique' => $ix['unique']]));
+                // columns, expressions and WHERE as they were written
+                $definition = (string) ($this->catalog()->masterRow($ix['name'], ['index'])['sql'] ?? '');
+                $this->exec('CREATE ' . ($ix['unique'] ? 'UNIQUE ' : '') . 'INDEX ' . $this->quoteIdentifier($newName . '_' . $ix['name'])
+                    . ' ON ' . $this->quoteIdentifier($newName) . ' ' . substr($definition, (int) SqliteCreateTableParser::findTopLevel($definition, '(')));
             }
             $pdo->commit();
         } catch (\Throwable $e) {
@@ -508,14 +567,12 @@ class SqliteDriver extends AbstractPdoDriver
             case 'integrity_check':
             case 'quick_check':
                 $pragma = $op === 'quick_check' ? 'quick_check' : 'integrity_check';
+                if (version_compare($this->sqliteVersion(), '3.33.0', '<')) {
+                    $tables = []; // checks only the whole file
+                }
                 foreach ($tables ?: [null] as $t) {
                     $sql = 'PRAGMA ' . $pragma . ($t !== null ? '(' . $this->quoteLiteral((string) $t) . ')' : '');
-                    try {
-                        $res = $this->pdo()->query($sql)->fetchAll(PDO::FETCH_NUM);
-                    } catch (\PDOException $e) {
-                        // integrity_check(table) needs SQLite 3.33+
-                        $res = $this->pdo()->query('PRAGMA ' . $pragma)->fetchAll(PDO::FETCH_NUM);
-                    }
+                    $res = $this->pdo()->query($sql)->fetchAll(PDO::FETCH_NUM);
                     foreach ($res as $r) {
                         $msg = (string) $r[0];
                         $rows[] = [$t ?? basename($this->file), 'check', $msg === 'ok' ? 'status' : 'error', $msg === 'ok' ? 'OK' : $msg];

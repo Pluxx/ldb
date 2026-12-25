@@ -16,6 +16,7 @@ use PDOStatement;
 final class BatchInserter
 {
     private PDO $pdo;
+    private bool $isSqlServer;
     private int $batchSize;
     private int $maxErrors;
     /** INSERT INTO … VALUES */
@@ -32,6 +33,12 @@ final class BatchInserter
     private bool $aborted = false;
     /** SQL Server refuses explicit identity values unless this is switched on; null = not needed */
     private ?string $identityInsert = null;
+    /** MySQL gives a row with 0 in an AUTO_INCREMENT column the next number, unless the sql_mode says otherwise. */
+    private bool $keepsZero = false;
+    private string $sqlMode = '';
+    /** @var (callable():void)|null see start() */
+    private $restart = null;
+    private bool $hasLostRows = false;
 
     /** @param array<int,array> $columns TableInfo columns of $table, in the order of the row values */
     public function __construct(DriverInterface $db, string $table, array $columns, int $batchSize, int $maxErrors)
@@ -42,11 +49,14 @@ final class BatchInserter
         $this->batchSize = max(1, min($batchSize, intdiv($paramLimit, $n)));
         $this->maxErrors = $maxErrors;
         $this->pdo = $db->pdo();
+        $this->isSqlServer = $id === 'sqlsrv';
         $this->prefix = 'INSERT INTO ' . $db->quoteTable($table)
             . ' (' . implode(', ', array_map([$db, 'quoteIdentifier'], array_column($columns, 'name'))) . ')'
             . ($id === 'pgsql' && array_filter($columns, [ColumnKind::class, 'isAlwaysIdentity']) ? ' OVERRIDING SYSTEM VALUE' : '') . ' VALUES ';
         $this->placeholders = '(' . implode(', ', array_map(static fn(array $c): string => self::placeholder($id, ColumnKind::of($id, $c)), $columns)) . ')';
-        if ($id === 'sqlsrv' && in_array(true, array_column($columns, 'auto_increment'), true)) {
+        $hasIdentity = in_array(true, array_column($columns, 'auto_increment'), true);
+        $this->keepsZero = $id === 'mysql' && $hasIdentity;
+        if ($id === 'sqlsrv' && $hasIdentity) {
             $this->identityInsert = 'SET IDENTITY_INSERT ' . $db->quoteTable($table);
         }
     }
@@ -71,11 +81,20 @@ final class BatchInserter
         return '?';
     }
 
-    /** Call before the first add() and, in any case, finish() after the last flush(). */
-    public function start(): void
+    /**
+     * Call before the first add() and, in any case, finish() after the last flush().
+     * @param (callable():void)|null $restart prepares the caller's transaction again after SQL Server
+     *        has ended it and the driver opened a new one; then only the remaining errors are of interest
+     */
+    public function start(?callable $restart = null): void
     {
+        $this->restart = $restart;
         if ($this->identityInsert !== null) {
             $this->pdo->exec($this->identityInsert . ' ON');
+        }
+        if ($this->keepsZero) {
+            $this->sqlMode = (string) $this->pdo->query('SELECT @@SESSION.sql_mode')->fetchColumn();
+            $this->pdo->exec("SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_AUTO_VALUE_ON_ZERO')");
         }
     }
 
@@ -83,6 +102,9 @@ final class BatchInserter
     {
         if ($this->identityInsert !== null) {
             $this->pdo->exec($this->identityInsert . ' OFF');
+        }
+        if ($this->keepsZero) {
+            $this->pdo->exec('SET SESSION sql_mode = ' . $this->pdo->quote($this->sqlMode));
         }
     }
 
@@ -113,6 +135,8 @@ final class BatchInserter
         }
         try {
             $this->insertBatch($batch);
+        } catch (LostTransaction $e) {
+            throw $e;
         } catch (\Throwable $e) {
             if (count($batch) === 1) {
                 $this->reject($batch[0][0], $e->getMessage());
@@ -139,30 +163,16 @@ final class BatchInserter
         return $this->aborted;
     }
 
-    /** All rows in one statement and (unless the caller has one open) one transaction. */
+    /** All rows in one statement and one transaction. */
     private function insertBatch(array $batch): void
     {
-        $own = !$this->pdo->inTransaction();
         $flat = [];
         foreach ($batch as [, $values]) {
             foreach ($values as $v) {
                 $flat[] = $v;
             }
         }
-        try {
-            if ($own) {
-                $this->pdo->beginTransaction();
-            }
-            $this->execute(count($batch), $flat);
-            if ($own) {
-                $this->pdo->commit();
-            }
-        } catch (\Throwable $e) {
-            if ($own && $this->pdo->inTransaction()) {
-                $this->pdo->rollBack();
-            }
-            throw $e;
-        }
+        $this->insert(count($batch), $flat);
         $this->rows += count($batch);
     }
 
@@ -170,14 +180,65 @@ final class BatchInserter
     {
         foreach ($batch as [$line, $values]) {
             try {
-                $this->execute(1, $values);
+                $this->insert(1, $values);
                 $this->rows++;
+            } catch (LostTransaction $e) {
+                throw $e;
             } catch (\Throwable $e) {
                 $this->reject($line, $e->getMessage());
                 if ($this->aborted) {
                     return;
                 }
             }
+        }
+        if ($this->hasLostRows && $this->errors === []) {
+            throw new LostTransaction('The server ended the transaction');
+        }
+    }
+
+    /** In a transaction of its own, or in a savepoint of the caller's one. */
+    private function insert(int $rows, array $params): void
+    {
+        if ($this->pdo->inTransaction()) {
+            $this->insertInSavepoint($rows, $params);
+            return;
+        }
+        $this->pdo->beginTransaction();
+        try {
+            $this->execute($rows, $params);
+            $this->pdo->commit();
+        } catch (\Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * PostgreSQL accepts nothing after an error but going back to a savepoint. When that fails, the
+     * server has ended the transaction: after a deadlock or a ROLLBACK in a trigger, on SQL Server
+     * already after text in a number column.
+     */
+    private function insertInSavepoint(int $rows, array $params): void
+    {
+        $this->pdo->exec($this->isSqlServer ? 'SAVE TRANSACTION ldb_rows' : 'SAVEPOINT ldb_rows');
+        try {
+            $this->execute($rows, $params);
+        } catch (\Throwable $e) {
+            try {
+                $this->pdo->exec($this->isSqlServer ? 'ROLLBACK TRANSACTION ldb_rows' : 'ROLLBACK TO SAVEPOINT ldb_rows');
+            } catch (\Throwable $lost) {
+                if ($this->restart === null) {
+                    throw new LostTransaction($e->getMessage(), 0, $e); // further rows would be committed
+                }
+                $this->hasLostRows = true;
+                ($this->restart)();
+            }
+            throw $e;
+        }
+        if (!$this->isSqlServer) {
+            $this->pdo->exec('RELEASE SAVEPOINT ldb_rows');
         }
     }
 

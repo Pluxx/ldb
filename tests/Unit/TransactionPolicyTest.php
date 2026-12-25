@@ -20,6 +20,21 @@ final class TransactionPolicyTest extends TestCase
         $mc = TransactionPolicy::MAY_COMMIT;
         return [
             // DML everywhere
+            'mariadb ddl in a branch' => ['mysql', 'BEGIN NOT ATOMIC IF a = 1 THEN CREATE TABLE t (a INT); END IF; END', $ic],
+            'mariadb ddl after else' => ['mysql', 'BEGIN NOT ATOMIC CASE x WHEN 1 THEN SELECT 1; ELSE DROP TABLE t; END CASE; END', $ic],
+            'mariadb ddl in a loop' => ['mysql', 'WHILE 1 DO DROP TABLE t; END WHILE', $ic],
+            'mariadb ddl in a handler' => ['mysql', "BEGIN NOT ATOMIC DECLARE EXIT HANDLER FOR NOT FOUND, SQLSTATE '42S02' CREATE TABLE t (a INT); SELECT 1; END", $ic],
+            'mariadb ddl for a named condition' => ['mysql', 'BEGIN NOT ATOMIC DECLARE EXIT HANDLER FOR missing DROP TABLE t; SELECT 1; END', $ic],
+            'mariadb case expression' => ['mysql', 'BEGIN NOT ATOMIC UPDATE t SET a = CASE WHEN b THEN 1 ELSE REPLACE(a, 1, 2) END; END', $ok],
+            'mariadb for loop' => ['mysql', 'BEGIN NOT ATOMIC FOR i IN 1..3 DO SELECT 1; END FOR; END', $ok],
+            'mariadb ddl in a bare for loop' => ['mysql', 'FOR i IN 1..3 DO CREATE TABLE t (a INT); END FOR', $ic],
+            'mariadb variable' => ['mysql', 'BEGIN NOT ATOMIC SET @commit = 1; END', $ok],
+            'ms variable' => ['sqlsrv', 'DECLARE @commit INT, @backup INT; SET @commit = 1', $ok],
+            'ms variable without a name' => ['sqlsrv', 'SELECT @ COMMIT', $tx],
+            'my execute' => ['mysql', 'EXECUTE s', TransactionPolicy::HIDDEN],
+            'mariadb execute immediate' => ['mysql', "EXECUTE IMMEDIATE 'DROP TABLE t'", TransactionPolicy::HIDDEN],
+            'mariadb execute in a block' => ['mysql', 'BEGIN NOT ATOMIC EXECUTE s; END', TransactionPolicy::HIDDEN],
+            'my prepare' => ['mysql', "PREPARE s FROM 'DROP TABLE t'", TransactionPolicy::OK],
             'mysql insert' => ['mysql', 'INSERT INTO t VALUES (1)', $ok],
             'mysql update' => ['mysql', 'update t set a = 1 where id = 2', $ok],
             'pg select' => ['pgsql', 'SELECT * FROM t', $ok],

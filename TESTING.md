@@ -110,13 +110,15 @@ The tests expect the presets `mariadb`, `mysql`, `pgsql` and `mariadb-ro` (read-
 | `global-setup.mjs` | reachability check, removes `ldb_e2e_*` databases older than an hour (aborted runs) |
 | `auth.spec.mjs` | login per engine, wrong password, logout, second connection + switch, read-only/production preset, server refusal, disabled direct login |
 | `browse.spec.mjs` | paging, estimated totals, filter by cell value, sort, filter, search, columns (persisted), record view, selection statistics, copy as IN list, auto-refresh, Stop, batch edit/insert/delete |
-| `sql-editor.spec.mjs` | run, several result sets with export menus, history with timings, errors, risky-SQL confirmation |
+| `sql-editor.spec.mjs` | run, several result sets with export menus, history with timings, errors, risky-SQL confirmation, tabs in two windows and per server, Run button |
+| `leaving.spec.mjs` | Back / Forward, questions about unsaved input, expired session with and without unsaved input |
 | `structure.spec.mjs` | create table, add a column, drop table |
 | `stats.spec.mjs` | health panel, column profile, top values; PostgreSQL and SQLite render |
 | `insights.spec.mjs` | size bars, duplicate/redundant indexes, table without primary key |
 | `workflow.spec.mjs` | rows that refer to a row, one value for several rows, saved filters, copy as UPDATE / WHERE, variables, join conditions, tab title, F1 |
 | `navigation.spec.mjs` | command palette, pin/unpin, pinned sidebar section, sidebar tree, closed sidebar, animations switch, breadcrumbs |
 | `import-export.spec.mjs` | CSV export (download), CSV import |
+| `compare.spec.mjs` | schema compare: script and selection, slow answers, leaving, address; views in bulk actions, functions that share a name |
 | `interactions.spec.mjs` | actions stay on their connection, Shift ranges, rejected edits, focus, history panel, CSV column mapping, interrupted compare / ER drag, driver cards by keyboard |
 | `i18n.spec.mjs` | key screens without horizontal overflow (also in Arabic), language switch to RTL, German labels |
 | `a11y.spec.mjs` | every screen, dialogs, menus and grid states in light and dark: no axe-core WCAG 2.2 A/AA violation of any impact, only corners of the design scale, no sideways scrolling (also at 320 px); click alternatives to dragging |

@@ -24,7 +24,8 @@ final class PlanExecutor
      */
     public static function run(DriverInterface $db, array $statements, string $tx = TransactionPolicy::ATOMIC): array
     {
-        $sqliteAtomic = $db::id() === 'sqlite' && $tx === TransactionPolicy::ATOMIC;
+        $isSqlite = $db::id() === 'sqlite';
+        $sqliteAtomic = $isSqlite && $tx === TransactionPolicy::ATOMIC;
         if ($sqliteAtomic) {
             $statements = array_values(array_filter($statements, static fn(array $s): bool => empty($s['tx_control'])));
             $db->query('PRAGMA foreign_keys = OFF', 0);
@@ -36,7 +37,7 @@ final class PlanExecutor
                 'tx' => $tx,
             ]);
         } finally {
-            if ($sqliteAtomic) {
+            if ($isSqlite) { // a plan that stops at an error never reaches its own switch
                 try {
                     $db->query('PRAGMA foreign_keys = ON', 0);
                 } catch (\Throwable $e) {

@@ -4,9 +4,9 @@
  * only copied, never executed.
  * @module views/_insights-health
  */
-import { h, cls, copyText } from '../ui/dom.js';
+import { h, cls } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
-import { toast } from '../ui/toast.js';
+import { copyWithToast } from '../ui/toast.js';
 import { t, fmtNumber, fmtDate } from '../i18n/index.js';
 import { href } from '../router.js';
 
@@ -14,7 +14,7 @@ function copyBtn(name, sql) {
   if (!sql) return null;
   return h('button', {
     type: 'button', class: 'btn btn-ghost btn-sm shrink-0', title: sql, 'aria-label': t('insights.copyDropFor', { name }),
-    onClick: async () => { if (await copyText(sql)) toast.success(t('common.copied')); },
+    onClick: () => copyWithToast(sql),
   }, icon('copy'), h('span', { class: 'max-sm:sr-only' }, t('insights.copyDrop')));
 }
 

@@ -83,7 +83,9 @@ class SqlSrvDriver extends AbstractPdoDriver
             $dsn .= ';LoginTimeout=' . $this->connectTimeout();
             return $dsn;
         }
-        $dsn = 'dblib:host=' . $host . ':' . $port . ';charset=UTF-8';
+        // From TDS 7.3 on, FreeTDS formats date and time as "Jan  2 1970 12:00:00:AM" and drops time zones;
+        // for 7.2 the server itself sends them as ISO text.
+        $dsn = 'dblib:host=' . $host . ':' . $port . ';charset=UTF-8;version=7.2';
         if ($db !== null) {
             $dsn .= ';dbname=' . $db;
         }
@@ -515,31 +517,57 @@ class SqlSrvDriver extends AbstractPdoDriver
         $this->forgetTableInfo();
     }
 
-    /**
-     * SELECT … INTO copies columns, NULL-ability and IDENTITY; defaults and the primary key are
-     * re-added afterwards (other indexes, FKs and triggers are not copied).
-     */
+    /** $targetDb: a schema of the current database, as for PostgreSQL. */
     public function copyTable(string $table, string $newName, bool $withData, ?string $targetDb = null): void
     {
-        $info = $this->tableInfo($table);
-        $prefix = ($targetDb !== null && $targetDb !== '') ? $this->quoteIdentifier($targetDb) . '.' : '';
-        $dst = $prefix . $this->quoteIdentifier($this->schemaName()) . '.' . $this->quoteIdentifier($newName);
-        $cols = [];
-        foreach ($info['columns'] as $c) {
-            $cols[] = $this->quoteIdentifier($c['name']);
-        }
-        $this->exec('SELECT ' . implode(', ', $cols) . ' INTO ' . $dst . ' FROM ' . $this->quoteTable($table) . ($withData ? '' : ' WHERE 1 = 0'));
-        foreach ($this->catalog()->rawColumns($this->catalog()->objectId($table)) as $c) {
-            if ($c['default_def'] !== null && !$c['is_computed']) {
-                $this->exec('ALTER TABLE ' . $dst . ' ADD DEFAULT ' . $c['default_def'] . ' FOR ' . $this->quoteIdentifier((string) $c['name']));
+        $columns = $this->tableInfo($table)['columns'];
+        $schema = $targetDb !== null && $targetDb !== '' && $targetDb !== $this->database ? $this->existingSchema($targetDb) : $this->schemaName();
+        $copy = $this->quoteIdentifier($schema) . '.' . $this->quoteIdentifier($newName);
+        $statements = $this->ddl()->copyStatements($table, $schema, $newName);
+        if ($withData) {
+            $list = $this->columnList(array_column(array_filter($columns, static fn(array $c): bool => ColumnKind::isWritable('sqlsrv', $c)), 'name'));
+            $insert = 'INSERT INTO ' . $copy . ' (' . $list . ') SELECT ' . $list . ' FROM ' . $this->quoteTable($table);
+            if (in_array(true, array_column($columns, 'auto_increment'), true)) {
+                // one batch, so that the setting cannot outlive a failed INSERT
+                $insert = 'SET IDENTITY_INSERT ' . $copy . ' ON; ' . $insert . '; SET IDENTITY_INSERT ' . $copy . ' OFF';
+            }
+            if ($list !== '') {
+                array_splice($statements, 1, 0, [$insert]);
             }
         }
-        foreach ($info['indexes'] as $ix) {
-            if ($ix['primary']) {
-                $this->exec('ALTER TABLE ' . $dst . ' ADD CONSTRAINT ' . $this->quoteIdentifier(mb_substr('PK_' . $newName, 0, 128, 'UTF-8'))
-                    . ' PRIMARY KEY (' . $this->columnList($ix['columns']) . ')');
+        $pdo = $this->pdo();
+        $pdo->beginTransaction();
+        try {
+            foreach ($statements as $sql) {
+                $this->exec($sql);
             }
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
         }
+    }
+
+    private function existingSchema(string $name): string
+    {
+        if ($this->fetchValue('SELECT SCHEMA_ID(?)', [$name]) === null) {
+            throw ApiException::unsupported('SQL Server cannot copy tables between databases here; pass a schema of the current database instead');
+        }
+        return $name;
+    }
+
+    public function copyOmissions(string $table): array
+    {
+        return array_merge(parent::copyOmissions($table), $this->catalog()->specialFeatures($this->catalog()->objectId($table)));
+    }
+
+    /** Keeps everything except permissions granted on the table itself: the server drops those. */
+    public function moveTable(string $table, string $target): void
+    {
+        $this->exec('ALTER SCHEMA ' . $this->quoteIdentifier($target) . ' TRANSFER OBJECT::' . $this->quoteTable($table));
+        $this->forgetTableInfo();
     }
 
     public function maintenance(array $tables, string $op): array
@@ -660,37 +688,52 @@ class SqlSrvDriver extends AbstractPdoDriver
             unset($values[$identity]);
         }
         [$sql, $params] = $this->buildInsertSql($table, $values);
-        [$before, $after] = $explicitIdentity
-            ? ['SET IDENTITY_INSERT ' . $qt . ' ON; ', '; SET IDENTITY_INSERT ' . $qt . ' OFF']
-            : ['', ''];
-        [$affected, $id] = $this->writeResult($sql, $params, $before, $after);
+        [$affected, $id] = $this->writeResult($sql, $params, $explicitIdentity ? 'SET IDENTITY_INSERT ' . $qt : null);
         $this->forgetTableInfo();
         return ['affected' => $affected, 'insert_id' => $explicitIdentity ? (string) $values[$identity] : $id];
     }
 
     public function runWrite(string $sql, array $params): int
     {
-        if ($this->pdoDriver === 'dblib') {
-            // FreeTDS hides the error message of a write that is followed by another statement
-            $this->lastResult($this->run($sql, $params));
-            return (int) $this->fetchValue('SELECT @@ROWCOUNT');
-        }
         return $this->writeResult($sql, $params)[0];
     }
 
     /**
      * Run one INSERT, UPDATE or DELETE. PDO's rowCount() is that of the first statement, which can be one in a trigger;
      * @@ROWCOUNT right after the write is the write's own. SCOPE_IDENTITY() needs the same batch, too.
+     * @param ?string $option SET statement (without ON) that the write needs
      * @return array{0:int,1:?string} [rows, identity value]
      */
-    private function writeResult(string $sql, array $params, string $before = '', string $after = ''): array
+    private function writeResult(string $sql, array $params, ?string $option = null): array
     {
-        $stmt = $this->run(
-            'SET NOCOUNT ON; ' . $before . $sql . '; SELECT @@ROWCOUNT, CAST(SCOPE_IDENTITY() AS varchar(40))' . $after . '; SET NOCOUNT OFF',
-            $params,
-        );
-        $row = $this->lastResult($stmt) ?? [0, null];
+        $result = 'SELECT @@ROWCOUNT, CAST(SCOPE_IDENTITY() AS varchar(40))';
+        if ($this->pdoDriver === 'dblib') {
+            $row = $this->writeAlone($sql, $params, $result, $option);
+        } else {
+            $row = $this->lastResult($this->run(
+                'SET NOCOUNT ON; ' . ($option === null ? '' : $option . ' ON; ') . $sql . '; ' . $result
+                    . ($option === null ? '' : '; ' . $option . ' OFF') . '; SET NOCOUNT OFF',
+                $params,
+            ));
+        }
+        $row = $row ?? [0, null];
         return [(int) $row[0], isset($row[1]) ? (string) $row[1] : null];
+    }
+
+    /** FreeTDS hides the error message of a write that shares its batch with other statements. */
+    private function writeAlone(string $sql, array $params, string $result, ?string $option): ?array
+    {
+        if ($option !== null) {
+            $this->exec($option . ' ON');
+        }
+        try {
+            $this->lastResult($this->run($sql, $params));
+            return $this->lastResult($this->run($result));
+        } finally {
+            if ($option !== null) {
+                $this->exec($option . ' OFF');
+            }
+        }
     }
 
     /** First row of the last result set (triggers may return rows before); reads all results, so that a late error is thrown. */
@@ -707,6 +750,16 @@ class SqlSrvDriver extends AbstractPdoDriver
             $stmt->closeCursor(); // also after an error: pending results would block the rollback
         }
         return $row;
+    }
+
+    /** A selected schema only counts for LDB: the server looks into the default schema of the user, then into dbo. */
+    public function readsCurrentTable(string $table): bool
+    {
+        return (bool) $this->fetchValue(
+            'SELECT CASE WHEN DB_ID() = DB_ID(?) AND COALESCE(OBJECT_ID(QUOTENAME(SCHEMA_NAME()) + N\'.\' + QUOTENAME(?)), OBJECT_ID(N\'dbo.\' + QUOTENAME(?)))
+                = OBJECT_ID(?) THEN 1 ELSE 0 END',
+            [$this->database, $table, $table, $this->quoteTable($table)],
+        );
     }
 
     public function explain(string $sql): array
@@ -927,10 +980,13 @@ class SqlSrvDriver extends AbstractPdoDriver
             $out[] = 'ALTER ROLE ' . $this->quoteIdentifier((string) $r['name']) . ' ADD MEMBER ' . $qu . ';';
         }
         foreach ($this->fetchAll(
-            "SELECT p.state_desc, p.permission_name, p.class, OBJECT_SCHEMA_NAME(p.major_id) AS sch,
+            "SELECT p.state_desc, p.permission_name, p.class, p.class_desc, p.major_id, OBJECT_SCHEMA_NAME(p.major_id) AS sch,
+                    target.name AS target, target.type AS target_type, ty.name AS type_name, SCHEMA_NAME(ty.schema_id) AS type_schema,
                     OBJECT_NAME(p.major_id) AS obj, SCHEMA_NAME(p.major_id) AS schema_name,
                     CASE WHEN p.class = 1 AND p.minor_id > 0 THEN COL_NAME(p.major_id, p.minor_id) END AS col
              FROM sys.database_permissions p
+             LEFT JOIN sys.database_principals target ON p.class = 4 AND target.principal_id = p.major_id
+             LEFT JOIN sys.types ty ON p.class = 6 AND ty.user_type_id = p.major_id
              WHERE p.grantee_principal_id = ? AND NOT (p.class = 0 AND p.permission_name = 'CONNECT')
              ORDER BY p.class, sch, obj, col, p.permission_name",
             [$principalId],
@@ -944,6 +1000,14 @@ class SqlSrvDriver extends AbstractPdoDriver
                 }
             } elseif ((int) $p['class'] === 3 && $p['schema_name'] !== null) {
                 $on = ' ON SCHEMA::' . $this->quoteIdentifier((string) $p['schema_name']);
+            } elseif ($p['target'] !== null) {
+                $on = ' ON ' . (['R' => 'ROLE', 'A' => 'APPLICATION ROLE'][trim((string) $p['target_type'])] ?? 'USER') . '::' . $this->quoteIdentifier((string) $p['target']);
+            } elseif ($p['type_name'] !== null) {
+                $on = ' ON TYPE::' . $this->quoteIdentifier((string) $p['type_schema']) . '.' . $this->quoteIdentifier((string) $p['type_name']);
+            } elseif ((int) $p['class'] !== 0) {
+                // without its target the statement would mean the whole database
+                $out[] = '-- ' . $p['state_desc'] . ' ' . $perm . ' on ' . strtolower((string) $p['class_desc']) . ' #' . $p['major_id'] . ';';
+                continue;
             }
             $out[] = $this->permissionSql((string) $p['state_desc'], $perm, $on, $qu);
         }
@@ -955,7 +1019,8 @@ class SqlSrvDriver extends AbstractPdoDriver
         if ($state === 'GRANT_WITH_GRANT_OPTION') {
             return 'GRANT ' . $perm . $on . ' TO ' . $grantee . ' WITH GRANT OPTION;';
         }
-        return ($state === 'DENY' ? 'DENY ' : 'GRANT ') . $perm . $on . ' TO ' . $grantee . ';';
+        // REVOKE: a column left out of a permission on the whole table
+        return $state . ' ' . $perm . $on . ($state === 'REVOKE' ? ' FROM ' : ' TO ') . $grantee . ';';
     }
 
     /** Creates/updates a SQL login; a new login also gets a user in the current (non-master) database. */
@@ -967,12 +1032,40 @@ class SqlSrvDriver extends AbstractPdoDriver
                 throw new ApiException('A password is required for new SQL Server logins', 'bad_request', 400);
             }
             $this->exec('CREATE LOGIN ' . $ql . ' WITH PASSWORD = ' . $this->nLiteral($password));
-            if ($this->database !== null && strtolower($this->database) !== 'master') {
-                $this->exec('CREATE USER ' . $ql . ' FOR LOGIN ' . $ql);
+            try {
+                if ($this->database !== null && strtolower($this->database) !== 'master') {
+                    $this->assertNoOrphanedUser($user);
+                    $this->exec('CREATE USER ' . $ql . ' FOR LOGIN ' . $ql);
+                }
+                $this->runGrants($grants);
+            } catch (\Throwable $e) {
+                $this->dropUser($user, null); // no half-made account
+                throw $e;
             }
-        } elseif ($password !== null && $password !== '') {
+            return;
+        }
+        if ($password !== null && $password !== '') {
             $this->exec('ALTER LOGIN ' . $ql . ' WITH PASSWORD = ' . $this->nLiteral($password));
         }
+        $this->runGrants($grants);
+    }
+
+    /** A user left behind by a dropped login still has its privileges: a new login must not inherit them unnoticed. */
+    private function assertNoOrphanedUser(string $user): void
+    {
+        $orphan = $this->fetchValue(
+            "SELECT dp.name FROM sys.database_principals dp LEFT JOIN sys.server_principals sp ON sp.sid = dp.sid
+             WHERE dp.name = ? AND dp.type = 'S' AND dp.principal_id > 4 AND sp.sid IS NULL",
+            [$user],
+        );
+        if ($orphan !== null) {
+            throw new ApiException('Database "' . $this->database . '" still has a user "' . $orphan . '" without login, whose privileges the new login would get. Drop it first: DROP USER '
+                . $this->quoteIdentifier((string) $orphan), 'in_use', 409);
+        }
+    }
+
+    private function runGrants(array $grants): void
+    {
         foreach ($grants as $g) {
             $g = trim((string) $g);
             if ($g !== '') {
@@ -981,16 +1074,51 @@ class SqlSrvDriver extends AbstractPdoDriver
         }
     }
 
+    /** Drops the login and its users in all databases that are online and accessible. */
     public function dropUser(string $user, ?string $host): void
     {
-        $dbUser = $this->fetchValue(
-            'SELECT dp.name FROM sys.database_principals dp JOIN sys.server_principals sp ON sp.sid = dp.sid WHERE sp.name = ?',
-            [$user],
-        );
-        if ($dbUser !== null && $dbUser !== 'dbo') {
-            $this->exec('DROP USER ' . $this->quoteIdentifier((string) $dbUser));
+        if ($this->fetchValue('SELECT 1 FROM sys.server_principals WHERE name = ? AND name = SUSER_SNAME()', [$user]) !== null) {
+            throw ApiException::badRequest('Cannot drop the login you are logged in with');
         }
-        $this->exec('DROP LOGIN ' . $this->quoteIdentifier($user));
+        $blocking = array_map(
+            static fn($r) => 'database ' . $r['name'],
+            $this->fetchAll('SELECT name FROM sys.databases WHERE owner_sid = (SELECT sid FROM sys.server_principals WHERE name = ?)', [$user]),
+        );
+        $users = [];
+        foreach ($this->fetchAll('SELECT name FROM sys.databases WHERE state = 0 AND is_read_only = 0 AND HAS_DBACCESS(name) = 1') as $r) {
+            $db = $this->quoteIdentifier((string) $r['name']);
+            $dbUser = $this->fetchOne(
+                "SELECT dp.principal_id, dp.name FROM $db.sys.database_principals dp JOIN sys.server_principals sp ON sp.sid = dp.sid
+                 WHERE sp.name = ? AND dp.principal_id > 4",
+                [$user],
+            );
+            if ($dbUser === null) {
+                continue;
+            }
+            $users[$db] = $this->quoteIdentifier((string) $dbUser['name']);
+            foreach ($this->fetchAll(
+                "SELECT 'schema ' + name AS name FROM $db.sys.schemas WHERE principal_id = ?
+                 UNION ALL SELECT 'role ' + name FROM $db.sys.database_principals WHERE owning_principal_id = ?
+                 UNION ALL SELECT 'object ' + name FROM $db.sys.objects WHERE principal_id = ?
+                 UNION ALL SELECT DISTINCT 'permissions granted to ' + g.name FROM $db.sys.database_permissions p
+                    JOIN $db.sys.database_principals g ON g.principal_id = p.grantee_principal_id WHERE p.grantor_principal_id = ?",
+                array_fill(0, 4, (int) $dbUser['principal_id']),
+            ) as $o) {
+                $blocking[] = $r['name'] . ': ' . $o['name'];
+            }
+        }
+        if ($blocking) { // before anything is dropped
+            throw new ApiException('Login "' . $user . '" cannot be dropped: ' . implode(', ', $blocking)
+                . '. Give what it owns to another owner (ALTER AUTHORIZATION ON … TO …) and revoke what it granted first.', 'in_use', 409);
+        }
+        $this->guardedWrite(function () use ($users, $user): int { // the server can still refuse, e.g. for an owned server role
+            foreach ($users as $db => $name) {
+                // sp_executesql of a database runs in it, without switching the connection
+                $this->exec('EXEC ' . $db . '.sys.sp_executesql ' . $this->nLiteral('DROP USER ' . $name));
+            }
+            $this->exec('DROP LOGIN ' . $this->quoteIdentifier($user));
+            return 0;
+        });
     }
 
     public function collations(): array

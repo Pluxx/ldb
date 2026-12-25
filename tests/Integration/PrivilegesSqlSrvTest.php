@@ -146,6 +146,177 @@ final class PrivilegesSqlSrvTest extends TestCase
         }
     }
 
+    private function newLogin(): string
+    {
+        $login = 'ldb_l_' . bin2hex(random_bytes(3));
+        self::$d->saveUser($login, null, 'Secret-pw-1!', [], true);
+        return $login;
+    }
+
+    public function testCloneIsRefused(): void
+    {
+        $this->expectException(ApiException::class);
+        $this->expectExceptionMessage('not supported');
+        self::$m->plan(self::$user, null, ['clone_from' => ['user' => (string) self::$d->pdo()->query('SELECT SUSER_SNAME()')->fetchColumn()]]);
+    }
+
+    /** A permission passed on is revoked with CASCADE (announced), one from another grantor AS that grantor. */
+    public function testRevokeReachesOtherGrantorsAndTheirGrantees(): void
+    {
+        $giver = $this->newLogin();
+        $q = self::$d->quoteIdentifier(self::$user);
+        $table = ['db' => self::$db, 'schema' => 'dbo', 'table' => 'customers', 'remove' => ['SELECT']];
+        $passOn = "EXECUTE AS USER = '$giver'; GRANT SELECT ON dbo.customers TO $q; REVERT";
+        try {
+            self::$d->pdo()->exec("GRANT SELECT ON dbo.customers TO [$giver] WITH GRANT OPTION");
+            self::$d->pdo()->exec($passOn);
+            $this->applyOk(['tables' => [$table]]);
+            $this->assertSame([], $this->read()['tables']);
+
+            self::$d->pdo()->exec($passOn);
+            $plan = self::$m->plan($giver, null, ['tables' => [$table]]);
+            $this->assertSame(["REVOKE SELECT ON OBJECT::[dbo].[customers] FROM [$giver] CASCADE"], array_column($plan['statements'], 'sql'));
+            $this->assertSame(['code' => 'cascade', 'privs' => ['SELECT'], 'object' => 'dbo.customers', 'accounts' => [self::$user]], $plan['warnings'][0]);
+            $this->assertSame(0, self::$m->apply($giver, null, ['tables' => [$table]], false)['failed']);
+            $this->assertSame([], $this->read()['tables']);
+        } finally {
+            self::$d->dropUser($giver, null);
+        }
+    }
+
+    /** Granting is no no-op when a DENY hides a grant that another user made. */
+    public function testGrantOverDeny(): void
+    {
+        $giver = $this->newLogin();
+        $q = self::$d->quoteIdentifier(self::$user);
+        $pdo = self::$d->pdo();
+        $canSelect = function (): bool {
+            self::$d->select(self::$db, 'dbo');
+            $user = str_replace("'", "''", self::$user);
+            return (bool) self::$d->pdo()->query("SET NOCOUNT ON; EXECUTE AS USER = N'$user'; DECLARE @ok int = HAS_PERMS_BY_NAME('dbo.customers', 'OBJECT', 'SELECT'); REVERT; SELECT @ok")->fetchColumn();
+        };
+        $table = ['db' => self::$db, 'schema' => 'dbo', 'table' => 'customers'];
+        try {
+            $pdo->exec("GRANT SELECT ON dbo.customers TO [$giver] WITH GRANT OPTION");
+            $pdo->exec("GRANT SELECT ON dbo.customers TO $q AS [$giver]");
+            $pdo->exec("DENY SELECT ON dbo.customers TO $q");
+            $this->assertFalse($canSelect());
+            $this->applyOk(['tables' => [$table + ['add' => ['SELECT']]]]);
+            $this->assertTrue($canSelect());
+            $this->applyOk(['tables' => [$table + ['remove' => ['SELECT']]]]);
+            $this->assertSame([], $this->read()['tables']);
+        } finally {
+            $pdo->exec("REVOKE SELECT ON dbo.customers FROM $q");
+            $pdo->exec("REVOKE SELECT ON dbo.customers FROM [$giver] CASCADE");
+            self::$d->dropUser($giver, null);
+        }
+    }
+
+    /** The user of the login can have another name there, even when nothing but the database is named. */
+    public function testStateOfEveryDatabaseInTheChanges(): void
+    {
+        $login = $this->newLogin();
+        self::$d->pdo()->exec("ALTER USER [$login] WITH NAME = [other_name]");
+        self::$d->pdo()->exec('GRANT INSERT TO [other_name]');
+        self::$d->select('master');
+        try {
+            $plan = self::$m->plan($login, null, [
+                'create_db_user' => ['db' => self::$db],
+                'databases' => [['db' => self::$db, 'add' => ['SELECT', 'INSERT']]],
+                'db_roles' => [['db' => self::$db, 'add' => ['db_datareader']]],
+            ]);
+            $this->assertSame(['ALTER ROLE [db_datareader] ADD MEMBER [other_name]', 'GRANT SELECT TO [other_name]'], array_column($plan['statements'], 'sql'));
+        } finally {
+            self::$d->dropUser($login, null);
+        }
+    }
+
+    /** GRANT on the table deletes a DENY of its columns on the server. */
+    public function testGrantOnTheTableKeepsDeniedColumns(): void
+    {
+        $table = ['db' => self::$db, 'schema' => 'dbo', 'table' => 'customers'];
+        $this->applyOk(['columns' => [$table + ['column' => 'email', 'deny' => ['SELECT']]]]);
+        $this->applyOk(['tables' => [$table + ['add' => ['SELECT']]]]);
+        $s = $this->read();
+        $this->assertSame([$table + ['privileges' => ['SELECT'], 'denied' => []]], $s['tables']);
+        $this->assertSame([$table + ['column' => 'email', 'privileges' => [], 'denied' => ['SELECT']]], $s['columns']);
+        $this->applyOk(['tables' => [$table + ['remove' => ['SELECT']]], 'columns' => [$table + ['column' => 'email', 'remove' => ['SELECT']]]]);
+        $this->assertSame([[], []], [$this->read()['tables'], $this->read()['columns']]);
+    }
+
+    /** Neither a permission the editor does not list nor one on a routine is hidden. */
+    public function testUnlistedPermissionsAndRoutines(): void
+    {
+        $q = self::$d->quoteIdentifier(self::$user);
+        self::$d->pdo()->exec('CREATE PROCEDURE dbo.p1 AS SELECT 1');
+        self::$d->pdo()->exec("GRANT EXECUTE ON dbo.p1 TO $q");
+        self::$d->pdo()->exec("GRANT UNMASK TO $q");
+        self::$d->pdo()->exec("CREATE ROLE r1; GRANT VIEW DEFINITION ON ROLE::r1 TO $q");
+        $this->assertContains("GRANT VIEW DEFINITION ON ROLE::[r1] TO $q;", self::$d->userGrants(self::$user, null));
+        self::$d->pdo()->exec('DROP ROLE r1');
+        $s = $this->read();
+        $this->assertSame([], $s['tables']);
+        $this->assertSame([['db' => self::$db, 'schema' => 'dbo', 'name' => 'p1', 'kind' => 'PROCEDURE', 'privileges' => ['EXECUTE'], 'denied' => []]], $s['routines']);
+        $this->assertContains('UNMASK', array_column($s['catalog']['database'], 'name'));
+        $this->applyOk(['databases' => [['db' => self::$db, 'remove' => ['UNMASK']]]]);
+        self::$d->pdo()->exec("REVOKE EXECUTE ON dbo.p1 FROM $q");
+    }
+
+    /** REVOKE on a column after GRANT on its table is stored as an exception, not as a grant. */
+    public function testRevokedColumnIsNotShownAsGranted(): void
+    {
+        $q = self::$d->quoteIdentifier(self::$user);
+        self::$d->pdo()->exec("GRANT SELECT ON dbo.customers TO $q; REVOKE SELECT (email) ON dbo.customers FROM $q");
+        $this->assertSame([], $this->read()['columns']);
+        $this->assertContains("REVOKE SELECT ([email]) ON [dbo].[customers] FROM $q;", self::$d->userGrants(self::$user, null));
+        $this->applyOk(['tables' => [['db' => self::$db, 'table' => 'customers', 'remove' => ['SELECT']]]]);
+        $this->assertSame([], preg_grep('/customers/', self::$d->userGrants(self::$user, null)));
+    }
+
+    public function testDropLoginDropsItsUsersInAllDatabases(): void
+    {
+        $login = $this->newLogin();
+        self::$d->pdo()->exec("GRANT SELECT ON dbo.customers TO [$login]");
+        self::$d->pdo()->exec("CREATE SCHEMA ldb_owned AUTHORIZATION [$login]");
+        self::$d->select('master');
+        try {
+            self::$d->dropUser($login, null);
+            $this->fail('login that owns a schema dropped');
+        } catch (ApiException $e) {
+            $this->assertStringContainsString(self::$db . ': schema ldb_owned', $e->getMessage());
+        }
+        self::$d->pdo()->exec('USE ' . self::$db . '; DROP SCHEMA ldb_owned; USE master');
+        self::$d->pdo()->exec("CREATE SERVER ROLE ldb_it_role AUTHORIZATION [$login]");
+        try {
+            self::$d->dropUser($login, null);
+            $this->fail('login that owns a server role dropped');
+        } catch (\PDOException $e) {
+            $this->assertNotNull(self::$d->fetchValue('SELECT 1 FROM ' . self::$db . '.sys.database_principals WHERE name = ?', [$login]), 'its user is still there');
+        } finally {
+            self::$d->pdo()->exec('DROP SERVER ROLE ldb_it_role');
+        }
+        self::$d->dropUser($login, null);
+        self::$d->select(self::$db, 'dbo');
+        $user = self::$d->pdo()->query("SELECT COUNT(*) FROM sys.database_principals WHERE name = '$login'")->fetchColumn();
+        $this->assertSame(0, (int) $user);
+    }
+
+    /** A user left over from a dropped login would hand its privileges to a new login of that name. */
+    public function testNewLoginDoesNotTakeOverAnOrphanedUser(): void
+    {
+        $login = $this->newLogin();
+        self::$d->pdo()->exec("DROP LOGIN [$login]");
+        try {
+            self::$d->saveUser($login, null, 'Secret-pw-1!', [], true);
+            $this->fail('orphaned user taken over');
+        } catch (ApiException $e) {
+            $this->assertStringContainsString('without login', $e->getMessage());
+            $this->assertFalse(self::$m->read($login, null)['account']['exists'], 'no login without its user stays behind');
+        } finally {
+            self::$d->pdo()->exec("DROP USER [$login]");
+        }
+    }
+
     public function testRolesAndLock(): void
     {
         $db = self::$db;
@@ -221,6 +392,9 @@ final class PrivilegesSqlSrvTest extends TestCase
         $plan = self::$m->plan($self, null, ['server_roles' => ['remove' => ['sysadmin']]]);
         $this->assertTrue($plan['self']);
         $this->assertSame(['revoke_admin'], $plan['self_lockout']);
+        if (self::$d->pdo()->query("SELECT CASE WHEN 'a' = 'A' THEN 1 ELSE 0 END")->fetchColumn()) {
+            $this->assertTrue(self::$m->plan(strtoupper($self), null, ['account' => ['lock' => true]])['self'], 'found in any case');
+        }
         try {
             self::$m->apply($self, null, ['server_roles' => ['remove' => ['sysadmin']]], false);
             $this->fail('self lockout applied without confirmation');

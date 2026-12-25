@@ -8,8 +8,8 @@ namespace Ldb\Insights;
  * Index health of a database (db.indexHealth), computed from DriverInterface::indexCatalog() and
  * ::indexUsage(). Pure: no database access, so every rule is unit tested.
  *
- * - duplicates: identical indexes on the same table (same access method, key columns incl. order and
- *   direction, INCLUDE columns, partial-index predicate). The strongest one is kept (primary key >
+ * - duplicates: identical indexes on the same table (same access method, key columns incl. order,
+ *   direction, collation, operator class and place of NULLs, INCLUDE columns, partial-index predicate). The strongest one is kept (primary key >
  *   constraint > unique > plain, then one that cannot be dropped, then by name); dropping any of the
  *   others never changes a constraint because the kept one enforces the same.
  * - redundant: a plain (non-unique) B-tree index whose key columns are a strict left prefix of another
@@ -96,8 +96,9 @@ final class IndexHealth
             $keep = $indexes[$members[0]];
             foreach (array_slice($members, 1) as $i) {
                 $ix = $indexes[$i];
-                // never the clustered index, never a unique index in favour of a non-unique one
-                if ($ix['clustered'] || ($ix['unique'] && !$keep['unique'])) {
+                // never the clustered index, never a unique index in favour of a non-unique one, never a
+                // constraint in favour of a plain index (foreign keys may refer to it)
+                if ($ix['clustered'] || ($ix['constraint'] && !$keep['constraint']) || ($ix['unique'] && !$keep['unique'])) {
                     continue;
                 }
                 $out[$i] = [
@@ -278,7 +279,7 @@ final class IndexHealth
         $desc = array_values(array_map('boolval', (array) ($ix['desc'] ?? [])));
         $keys = [];
         foreach ($columns as $i => $c) {
-            $keys[] = $c . (!empty($desc[$i]) ? ' DESC' : '');
+            $keys[] = implode(' ', array_filter([$c, $ix['operators'][$i] ?? '', !empty($desc[$i]) ? 'DESC' : '', $ix['nulls'][$i] ?? ''], 'strlen'));
         }
         $include = array_values(array_map('strval', (array) ($ix['include'] ?? [])));
         $predicate = isset($ix['predicate']) && trim((string) $ix['predicate']) !== ''
@@ -300,6 +301,7 @@ final class IndexHealth
             'clustered' => $clustered,
             'predicate' => $predicate,
             'droppable' => !array_key_exists('droppable', $ix) || (bool) $ix['droppable'],
+            'nulls_not_distinct' => !empty($ix['nulls_not_distinct']),
             'opaque' => !empty($ix['opaque']) || $columns === [],
         ];
     }
@@ -308,7 +310,7 @@ final class IndexHealth
     {
         $include = $ix['include'];
         sort($include);
-        return json_encode([$ix['family'], $ix['keys'], $include, $ix['predicate']]) ?: '';
+        return json_encode([$ix['family'], $ix['keys'], $include, $ix['predicate'], $ix['nulls_not_distinct']]) ?: '';
     }
 
     private static function rank(array $ix): int

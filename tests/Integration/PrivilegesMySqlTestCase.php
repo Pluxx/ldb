@@ -455,6 +455,66 @@ abstract class PrivilegesMySqlTestCase extends TestCase
         $this->assertSame(['SELECT'], $state['databases'][0]['privileges']);
     }
 
+    /** A wildcard grant stays a wildcard grant instead of becoming one on a database of that literal name. */
+    public function testCloneKeepsPatternsAndNamesWhatItLeavesOut(): void
+    {
+        $src = $this->newUser();
+        $dst = $this->newUser();
+        self::$d->pdo()->exec('DROP PROCEDURE IF EXISTS ' . self::q(self::$db) . '.p1');
+        self::$d->pdo()->exec('CREATE PROCEDURE ' . self::q(self::$db) . '.p1() SELECT 1');
+        self::$d->pdo()->exec('GRANT EXECUTE ON PROCEDURE ' . self::q(self::$db) . '.p1 TO ' . self::q($src) . '@`%`');
+        self::$d->pdo()->exec('GRANT SELECT ON `fxpriv\\_%`.* TO ' . self::q($src) . '@`%`');
+        $plan = $this->manager()->plan($dst, '%', ['clone_from' => ['user' => $src, 'host' => '%']]);
+        $this->assertSame(['GRANT SELECT ON `fxpriv\\_%`.* TO ' . self::q($dst) . '@`%`'], array_column($plan['statements'], 'sql'));
+        $this->assertSame([['code' => 'not_copied', 'items' => ['GRANT EXECUTE ON PROCEDURE ' . self::$db . '.p1']]], $plan['warnings']);
+    }
+
+    /** The server drops the column privilege with that of the table; the account must keep it as shown. */
+    public function testRevokeOnTheTableKeepsColumnPrivileges(): void
+    {
+        $table = ['db' => self::$db, 'table' => 'customers'];
+        $this->applyOk(['tables' => [$table + ['add' => ['SELECT']]], 'columns' => [$table + ['column' => 'id', 'add' => ['SELECT']]]]);
+        $this->applyOk(['tables' => [$table + ['remove' => ['SELECT']]]]);
+        $state = $this->manager()->read(self::$user, '%');
+        $this->assertSame([], $state['tables']);
+        $this->assertSame([$table + ['column' => 'id', 'privileges' => ['SELECT']]], array_map(static fn($r) => [
+            'db' => $r['db'], 'table' => $r['table'], 'column' => $r['column'], 'privileges' => $r['privileges'],
+        ], $state['columns']));
+    }
+
+    public function testApplyRefusesAPlanThatIsNotTheReviewedOne(): void
+    {
+        $changes = ['databases' => [['db' => self::$db, 'add' => ['SELECT', 'INSERT']]]];
+        $reviewed = $this->manager()->plan(self::$user, '%', $changes)['fingerprint'];
+        $this->applyOk(['databases' => [['db' => self::$db, 'add' => ['SELECT']]]]);
+        try {
+            $this->manager()->apply(self::$user, '%', $changes, false, false, $reviewed);
+            $this->fail('a plan the user has not seen was applied');
+        } catch (ApiException $e) {
+            $this->assertSame('stale', $e->getErrorCode());
+        }
+    }
+
+    /** An account without its grants, perhaps without a password, must not stay behind. */
+    public function testFailedGrantLeavesNoNewUser(): void
+    {
+        $user = 'ldb_h_' . bin2hex(random_bytes(3));
+        try {
+            self::$d->saveUser($user, '%', null, ['GRANT NONSENSE ON *.* TO x'], true);
+            $this->fail('invalid grant accepted');
+        } catch (\PDOException $e) {
+            $this->assertFalse($this->manager()->read($user, '%')['account']['exists']);
+        }
+    }
+
+    protected function newUser(): string
+    {
+        $user = 'ldb_u_' . bin2hex(random_bytes(3));
+        self::$accounts[] = [$user, '%'];
+        self::$d->saveUser($user, '%', 'pw', [], true);
+        return $user;
+    }
+
     public function testSelfLockoutIsRefusedAndNothingExecuted(): void
     {
         $cur = (string) self::$d->pdo()->query('SELECT CURRENT_USER()')->fetchAll(\PDO::FETCH_COLUMN)[0];

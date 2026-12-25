@@ -137,6 +137,7 @@ final class DatabaseController extends AbstractController
             }
         }
         return [
+            'schema' => $db->currentSchema(), // also when the request left it to the engine's default
             'tables' => $tables,
             'views' => $views,
             'routines' => !empty($caps['routines']) ? $this->optional(fn() => $db->listRoutines()) : [],

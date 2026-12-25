@@ -46,9 +46,11 @@ final class ConstraintPlanner
      */
     public function dropForeignKeys(): void
     {
+        $dropOrder = array_flip($this->changes->tablesToDrop($this->tgt));
         foreach ($this->tgt->tables() as $table => $t) {
             $table = (string) $table; // a numeric name is an int key
             if (isset($this->changes->tablesRemoved()[$table])) {
+                $this->dropCircularForeignKeys($table, $t['foreign_keys'], $dropOrder);
                 continue;
             }
             $removed = [];
@@ -74,6 +76,20 @@ final class ConstraintPlanner
             if ($drop) {
                 $this->script->emit('drop_fk', $this->db->buildAlterTable($table, ['drop_fk' => $drop]), $ids);
             }
+        }
+    }
+
+    /** Tables that refer to each other: no order of DROP TABLE works while the foreign keys exist. @param array<string,int> $dropOrder */
+    private function dropCircularForeignKeys(string $table, array $foreignKeys, array $dropOrder): void
+    {
+        $drop = [];
+        foreach ($foreignKeys as $fk) {
+            if ($this->isLocal($fk) && ($dropOrder[$fk['ref_table']] ?? PHP_INT_MAX) < $dropOrder[$table]) {
+                $drop[] = (string) $fk['name'];
+            }
+        }
+        if ($drop) {
+            $this->script->emit('drop_fk', $this->db->buildAlterTable($table, ['drop_fk' => $drop]), [$this->changes->tablesRemoved()[$table]]);
         }
     }
 
@@ -156,7 +172,7 @@ final class ConstraintPlanner
         return empty($fk['ref_schema']) || $fk['ref_schema'] === ($this->driver === 'mysql' ? $this->tgt->database() : $this->tgt->schema());
     }
 
-    /** Whether a column at either end, or (MySQL) an index the foreign key uses, is about to change. */
+    /** Whether a column or index the foreign key uses at either end is about to change. */
     private function blocksChanges(string $table, array $fk): bool
     {
         $columns = array_values((array) $fk['columns']);
@@ -165,12 +181,17 @@ final class ConstraintPlanner
             || array_intersect_key(array_flip((array) $fk['ref_columns']), $refAffected)) {
             return true;
         }
-        if ($this->driver === 'mysql') {
-            foreach ($this->changes->in($table, 'index_removed', 'index_changed') as $c) {
-                $indexColumns = array_values((array) ($c['before']['columns'] ?? []));
-                if (array_slice($indexColumns, 0, count($columns)) === $columns) {
-                    return true;
-                }
+        // PostgreSQL needs only the unique key of the referenced table
+        return ($this->driver === 'mysql' && $this->losesIndex($table, $columns))
+            || ($this->isLocal($fk) && $this->losesIndex((string) $fk['ref_table'], array_values((array) $fk['ref_columns'])));
+    }
+
+    private function losesIndex(string $table, array $columns): bool
+    {
+        foreach ($this->changes->in($table, 'index_removed', 'index_changed') as $c) {
+            $indexColumns = array_slice(array_values((array) ($c['before']['columns'] ?? [])), 0, count($columns));
+            if ($indexColumns === $columns || ($this->driver === 'pgsql' && array_diff($columns, $indexColumns) === [])) {
+                return true;
             }
         }
         return false;

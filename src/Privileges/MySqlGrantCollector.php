@@ -11,6 +11,7 @@ namespace Ldb\Privileges;
 final class MySqlGrantCollector
 {
     private MySqlPrivilegePlanner $planner;
+    private ?string $mariaDbRole;
     /** @var string[] */
     private array $global = [];
     /** @var array<string,string[]> 'p' / 'l' (pattern / literal name) . shown name => privileges */
@@ -25,10 +26,19 @@ final class MySqlGrantCollector
     private array $routines = [];
     /** @var array<int,array{name:string,host:?string,admin:bool}> */
     private array $roles = [];
+    private bool $staticGrantOption = false;
+    /** @var string[] dynamic privileges the account may pass on (MySQL 8 keeps that per privilege) */
+    private array $grantableDynamic = [];
+    /** @var array<int,array{privileges:string[],grant:string}> partial revokes (MySQL 8) */
+    private array $restrictions = [];
+    /** @var string[] */
+    private array $proxies = [];
 
-    public function __construct(MySqlPrivilegePlanner $planner)
+    /** @param string|null $mariaDbRole SHOW GRANTS of a MariaDB role also lists what it inherits from its roles */
+    public function __construct(MySqlPrivilegePlanner $planner, ?string $mariaDbRole = null)
     {
         $this->planner = $planner;
+        $this->mariaDbRole = $mariaDbRole;
     }
 
     /** Add one SHOW GRANTS line; lines the parser does not understand are skipped. */
@@ -36,6 +46,10 @@ final class MySqlGrantCollector
     {
         $grant = MySqlGrantParser::parse($line);
         if ($grant === null) {
+            $this->addOther($line);
+            return;
+        }
+        if ($this->mariaDbRole !== null && $grant['grantee'] !== $this->mariaDbRole) {
             return;
         }
         if ($grant['type'] === 'roles') {
@@ -48,7 +62,13 @@ final class MySqlGrantCollector
         $on = $grant['on'];
         switch ($on['level']) {
             case 'global':
-                $this->global = self::union($this->global, $this->objectPrivileges($grant));
+                $privs = $this->objectPrivileges($grant);
+                if ($grant['grant_option']) {
+                    $dynamic = array_values(array_filter($privs, [$this->planner, 'isDynamic']));
+                    $this->grantableDynamic = self::union($this->grantableDynamic, $dynamic);
+                    $this->staticGrantOption = $this->staticGrantOption || !$dynamic;
+                }
+                $this->global = self::union($this->global, $privs);
                 break;
             case 'database':
                 $this->addDatabase($on['db'], $this->objectPrivileges($grant));
@@ -92,6 +112,35 @@ final class MySqlGrantCollector
     public function roles(): array
     {
         return $this->roles;
+    }
+
+    /** What the state only names, because the editor cannot change it. */
+    private function addOther(string $line): void
+    {
+        if (preg_match('/^REVOKE (.+?) ON /', $line, $m)) {
+            $names = array_map([AbstractPrivilegePlanner::class, 'canon'], explode(',', $m[1]));
+            $this->restrictions[] = ['privileges' => $names, 'grant' => $line];
+        } elseif (stripos($line, 'GRANT PROXY ') === 0) {
+            $this->proxies[] = $line;
+        }
+    }
+
+    /** @return array<int,array{privileges:string[],grant:string}> partial revokes (MySQL 8) */
+    public function restrictions(): array
+    {
+        return $this->restrictions;
+    }
+
+    /** @return string[] GRANT PROXY lines */
+    public function proxies(): array
+    {
+        return $this->proxies;
+    }
+
+    /** What the global GRANT OPTION covers. @return array{static:bool,dynamic:string[]} */
+    public function grantOption(): array
+    {
+        return ['static' => $this->staticGrantOption, 'dynamic' => $this->grantableDynamic];
     }
 
     private function addDatabase(string $stored, array $names): void

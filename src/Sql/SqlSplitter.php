@@ -4,13 +4,15 @@ declare(strict_types=1);
 
 namespace Ldb\Sql;
 
+use Ldb\Http\ApiException;
+
 /**
  * Splits SQL scripts into individual statements.
  *
  * Understands '…' "…" `…` [ … ] quoting (per dialect), -- / # / C-style comments (nested in
- * PostgreSQL), PostgreSQL $tag$ dollar quoting, the MySQL client "DELIMITER" command and the
+ * PostgreSQL and SQL Server), PostgreSQL $tag$ dollar quoting, the MySQL client "DELIMITER" command and the
  * SQL Server "GO" batch separator. Leading comments of a statement are dropped; MySQL
- * executable comments (/*! … *\/, /*+ … *\/) are kept as statement content.
+ * executable comments (/*! … *\/, /*M! … *\/, /*+ … *\/) are kept as statement content.
  *
  * Compound statements: a ";" inside the body of a routine definition, or on SQL Server inside any
  * BEGIN … END, does not end the statement (see BlockTracker). Unbalanced
@@ -31,8 +33,8 @@ namespace Ldb\Sql;
  *  - wholeBatches (bool, default = go): once a GO line was seen, every batch is returned as ONE
  *    statement, unsplit (sqlcmd / SSMS semantics); a script without GO is split at ";" as usual.
  *    The first batch is held back until its GO (or the end), so memory grows with batch size —
- *    importers should pass false.
- *  - nestedComments (bool, default true for pgsql): block comments nest.
+ *    importers should pass false. "GO 5" returns the batch five times; without wholeBatches it is an error.
+ *  - nestedComments (bool, default true for pgsql and sqlsrv): block comments nest.
  */
 final class SqlSplitter
 {
@@ -44,6 +46,9 @@ final class SqlSplitter
 
     /** Bytes to hold back after a DECLARE while looking for uses of the variable, unless wholeBatches. */
     private const MAX_HELD = 16777216;
+
+    /** Highest count of "GO n". */
+    private const MAX_REPEATS = 1000;
 
     private string $dialect;
     private bool $mysql;
@@ -81,6 +86,8 @@ final class SqlSplitter
 
     // ---- wholeBatches ----
     private bool $sawGo = false;
+    /** The count of the last GO line. */
+    private int $repeats = 1;
     /** Offset of the first content of the current batch or of the first held statement, -1 when none yet. */
     private int $batchStart = -1;
     /** @var list<array{0:int,1:int}> held statements, split at ";": offset after batchStart and length */
@@ -101,7 +108,7 @@ final class SqlSplitter
         $this->stripBom = (bool) ($options['stripBom'] ?? false);
         $this->goBatches = (bool) ($options['go'] ?? $this->sqlsrv);
         $this->wholeBatches = $this->sqlsrv && $this->goBatches && (bool) ($options['wholeBatches'] ?? true);
-        $this->nestedComments = (bool) ($options['nestedComments'] ?? $this->pgsql);
+        $this->nestedComments = (bool) ($options['nestedComments'] ?? ($this->pgsql || $this->sqlsrv));
         $this->bomPending = $this->stripBom;
         $this->blocks = new BlockTracker($this->dialect);
     }
@@ -568,6 +575,9 @@ final class SqlSplitter
         if (!$this->wholeBatches) {
             $this->emit($out, $buf, $end);
             $this->returnHeld($out, $buf);
+            if (!$eof && $this->repeats !== 1) {
+                throw ApiException::badRequest('"GO ' . $this->repeats . '" (run a batch several times) only works in the SQL editor. The batch before it ran once.');
+            }
             return;
         }
         if ($eof && !$this->sawGo) {
@@ -580,7 +590,7 @@ final class SqlSplitter
             }
             if ($from >= 0) {
                 $stmt = rtrim(substr($buf, $from, $end - $from));
-                if ($stmt !== '') {
+                for ($i = $stmt === '' ? 0 : ($eof ? 1 : $this->repeats); $i > 0; $i--) {
                     $out[] = $stmt;
                 }
             }
@@ -624,14 +634,14 @@ final class SqlSplitter
         }
         if ($c === '/' && $n === '*') {
             if ($this->mysql) {
-                if ($this->keepComments && $pos + 3 >= $len && !$final && $pos + 2 < $len && $buf[$pos + 2] === 'M') {
+                if ($pos + 3 >= $len && !$final && $pos + 2 < $len && $buf[$pos + 2] === 'M') {
                     return -2;
                 }
                 if ($pos + 2 >= $len && !$final) {
                     return -2;
                 }
                 if ($pos + 2 < $len && ($buf[$pos + 2] === '!' || $buf[$pos + 2] === '+'
-                    || ($this->keepComments && $buf[$pos + 2] === 'M' && substr($buf, $pos + 3, 1) === '!'))) {
+                    || ($buf[$pos + 2] === 'M' && substr($buf, $pos + 3, 1) === '!'))) {
                     // Executable comment: part of the statement.
                     if ($this->contentStart < 0) {
                         $this->contentStart = $pos;
@@ -667,21 +677,29 @@ final class SqlSplitter
         return $nl === false ? $len : $nl + 1;
     }
 
-    /** SQL Server "GO [count]" line starting at $pos. Returns end position, -1 if none, -2 need more. */
+    /** SQL Server "GO [count] [-- comment]" line starting at $pos. Returns end position, -1 if none, -2 need more. */
     private function goLine(string $buf, int $pos, int $len, bool $final): int
     {
         $window = substr($buf, $pos, 64);
-        if (preg_match('/^[ \t]*GO(?:[ \t]+\d+)?[ \t]*(\r?\n|$)/i', $window, $m)) {
-            if ($m[1] !== '') {
-                return $pos + strlen($m[0]);
-            }
-            if ($pos + strlen($window) < $len) {
+        if (preg_match('/^[ \t]*GO(?:[ \t]+(\d+))?[ \t]*(--|\r?\n|$)/i', $window, $m)) {
+            $end = $pos + strlen($m[0]);
+            if ($m[2] === '--') {
+                $newline = strpos($buf, "\n", $end);
+                $end = $newline === false ? $len : $newline + 1;
+            } elseif ($m[2] === '' && $pos + strlen($window) < $len) {
                 return -1; // window cut, line is longer than a GO line
             }
-            return $final ? $len : -2;
+            if ($end >= $len && !$final && $buf[$len - 1] !== "\n") {
+                return -2;
+            }
+            $this->repeats = $m[1] === '' ? 1 : (int) $m[1];
+            if ($this->repeats > self::MAX_REPEATS) {
+                throw ApiException::badRequest('GO ' . $m[1] . ': a batch can run at most ' . self::MAX_REPEATS . ' times.');
+            }
+            return $end;
         }
         if (!$final && $pos + strlen($window) >= $len && strlen($window) < 64
-            && preg_match('/^[ \t]*(?:G(?:O(?:[ \t]+\d*)?[ \t]*\r?)?)?$/i', $window)) {
+            && preg_match('/^[ \t]*(?:G(?:O(?:[ \t]+\d*)?[ \t]*[\r-]?)?)?$/i', $window)) {
             return -2;
         }
         return -1;

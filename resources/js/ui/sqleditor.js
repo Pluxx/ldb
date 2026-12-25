@@ -44,13 +44,21 @@ import { createCompletionPopup } from './_sqled-complete.js';
  * @property {() => void} destroy
  */
 
+/** Caret position in the formatted text: behind as many visible characters as in the original. */
+function samePlace(sql, pos, formatted) {
+  let left = sql.slice(0, pos).replace(/\s/g, '').length;
+  let i = 0;
+  while (left > 0 && i < formatted.length) if (/\S/.test(formatted[i++])) left--;
+  return i;
+}
+
 /**
  * Create an SQL editor.
  * @param {object} [o]
  * @param {string} [o.value]
  * @param {(sql: string, mode: 'selection'|'statement'|'all') => void} [o.onRun]
  * @param {(value: string) => void} [o.onChange]
- * @param {(sql: string) => Promise<string>} [o.onFormat]  e.g. sql => api('sql.format',{sql}).then(r => r.sql)
+ * @param {(sql: string) => Promise<string>} [o.onFormat]  e.g. sql => api('sql.format',{sql, driver}).then(r => r.sql)
  * @param {Completions} [o.completions]
  * @param {string} [o.dialect]  driver id (mysql | mariadb | pgsql | sqlite | sqlsrv) for statement splitting
  * @param {string} [o.quote='`']  identifier quote char used when completing odd names
@@ -91,7 +99,7 @@ export function createSqlEditor(o = {}) {
   let painted = []; // keys of the lines in <pre>
   /** Update the highlighted copy: unchanged lines at both ends stay in the DOM. Returns the line count. */
   function paint(v) {
-    const next = highlightedLines(v);
+    const next = highlightedLines(v, o.dialect);
     let a = 0;
     let z = 0;
     const min = Math.min(next.length, painted.length);
@@ -216,19 +224,27 @@ export function createSqlEditor(o = {}) {
     return statementAt(ta.value, s, { dialect: o.dialect })?.text.trim() || '';
   }
 
-  const run = () => o.onRun?.(getRunnable(), ta.selectionStart !== ta.selectionEnd ? 'selection' : 'statement');
-  const runAll = () => o.onRun?.(ta.value, 'all');
+  /** Hand the text to the view; suggestions for it are of no use any more. */
+  function runText(text, what) {
+    popup.close();
+    o.onRun?.(text, what);
+  }
+  const run = () => runText(getRunnable(), ta.selectionStart !== ta.selectionEnd ? 'selection' : 'statement');
+  const runAll = () => runText(ta.value, 'all');
 
   async function format() {
     if (!o.onFormat) return;
     const hasSel = ta.selectionStart !== ta.selectionEnd;
-    const src = hasSel ? ta.value.slice(ta.selectionStart, ta.selectionEnd) : ta.value;
+    const written = ta.value;
+    const src = hasSel ? written.slice(ta.selectionStart, ta.selectionEnd) : written;
     if (!src.trim()) return;
     const start = hasSel ? ta.selectionStart : 0;
     const end = hasSel ? ta.selectionEnd : ta.value.length;
     try {
       const out = await o.onFormat(src);
-      if (typeof out === 'string' && out !== src) edits.replaceRange(start, end, out, start, start + out.length);
+      if (typeof out !== 'string' || out === src || ta.value !== written) return; // changed meanwhile, or another tab
+      if (hasSel) edits.replaceRange(start, end, out, start, start + out.length);
+      else edits.replaceRange(start, end, out, samePlace(src, ta.selectionStart, out)); // Ctrl+Enter runs the statement at the caret
     } catch (err) {
       console.error(err);
       throw err;

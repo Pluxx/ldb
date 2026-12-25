@@ -6,7 +6,8 @@
  */
 import { h, cls, uid, debounce } from './dom.js';
 import { icon } from './icons.js';
-import { openModal } from './modal.js';
+import { confirmDialog, formSubmission, openModal } from './modal.js';
+import { setLeaveGuard } from '../router.js';
 import { t } from '../i18n/index.js';
 import { prettyJson } from '../sql/highlight.js';
 import { emptyMeansDefault, formColumns, inputKind, isReadOnlyColumn, valueToWrite } from './_row-values.js';
@@ -66,8 +67,8 @@ function defaultPlaceholder(col) {
  * @param {object} col  Column shape
  * @param {object} o  options of openRowForm
  * @param {object} [fk]  single-column foreign key of the column
- * @returns {{name: string, el: HTMLElement, value: () => (string|null|undefined)}}  value() = what to write;
- *   undefined leaves the column out
+ * @returns {{name: string, el: HTMLElement, value: () => (string|null|undefined), isChanged: () => boolean}}
+ *   value() = what to write; undefined leaves the column out
  */
 function createField(col, o, fk) {
   const id = uid('rf');
@@ -122,6 +123,7 @@ function createField(col, o, fk) {
     name: col.name,
     el,
     value: () => (isLocked ? undefined : value()),
+    isChanged: () => read() !== startValue,
   };
 }
 
@@ -153,35 +155,41 @@ export async function openRowForm(o) {
 
   const titles = { insert: 'rowform.titleInsert', edit: 'rowform.titleEdit', duplicate: 'rowform.titleDuplicate' };
   const submitBtn = h('button', { type: 'button', class: 'btn btn-primary', onClick: () => submit() }, o.submitLabel || (isEdit ? t('common.save') : t('rowform.insert')));
+  let question = null; // one for closing the form and leaving the page
+  const saved = new AbortController();
+  const guard = {
+    dirty: () => fields.some((f) => f.isChanged()),
+    confirm: () => (question ??= confirmDialog({
+      title: t('routines.discardTitle'), message: t('rowform.leaveMessage'), confirmLabel: t('routines.discard'), danger: true, signal: saved.signal,
+    }).finally(() => { question = null; })),
+  };
   const m = openModal({
     title: o.title || t(titles[o.mode], { table: o.table }),
     body: form,
     size: 'lg',
+    guard,
     actions: [h('button', { type: 'button', class: 'btn', onClick: () => m.close(null) }, t('common.cancel')), submitBtn],
   });
 
-  async function submit() {
+  const submission = formSubmission(m, errorBox, submitBtn);
+
+  function submit() {
     const values = {};
     for (const f of fields) {
       const v = f.value();
       if (v !== undefined) values[f.name] = v;
     }
     if (isEdit && !Object.keys(values).length) { m.close(null); return; }
-    errorBox.hidden = true;
-    submitBtn.disabled = true;
-    try {
+    submission.send(async () => {
       const res = await o.onSubmit(values);
-      m.close(res === undefined ? values : res);
-    } catch (e) {
-      errorBox.textContent = e?.message || String(e);
-      errorBox.hidden = false;
-      errorBox.scrollIntoView({ block: 'nearest' });
-    } finally {
-      submitBtn.disabled = false;
-    }
+      saved.abort(); // nothing is left to discard
+      return res === undefined ? values : res;
+    });
   }
 
-  return (await m.closed) ?? null;
+  const removeGuard = setLeaveGuard(m.dialog, guard);
+  m.closed.then(removeGuard);
+  return submission.result;
 }
 
 /** Combobox-style suggestions under an input, fed by table.fkValues. */
@@ -195,8 +203,8 @@ function fkPicker(input, column, fk, search) {
   let items = [];
   let idx = -1;
   let seq = 0;
-  const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); idx = -1; };
-  const choose = (it) => { input.value = String(it.value); input.dispatchEvent(new Event('input', { bubbles: true })); close(); };
+  const close = () => { seq++; load.cancel(); list.hidden = true; input.setAttribute('aria-expanded', 'false'); idx = -1; }; // answers on their way do not open it again
+  const choose = (it) => { input.value = String(it.value); close(); };
   const render = () => {
     list.replaceChildren(...(items.length ? items.map((it, i) => h('div', {
       role: 'option', id: `${listId}-${i}`, 'aria-selected': String(i === idx),
@@ -215,7 +223,7 @@ function fkPicker(input, column, fk, search) {
       render();
       list.hidden = false;
       input.setAttribute('aria-expanded', 'true');
-    } catch { close(); }
+    } catch { if (my === seq) close(); }
   }, 200);
   input.addEventListener('focus', load);
   input.addEventListener('input', load);
@@ -223,7 +231,7 @@ function fkPicker(input, column, fk, search) {
   input.addEventListener('keydown', (e) => {
     if (list.hidden) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); idx = Math.min(items.length - 1, idx + 1); render(); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); idx = Math.max(0, idx - 1); render(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); idx = Math.min(items.length - 1, Math.max(0, idx - 1)); render(); }
     else if (e.key === 'Enter' && idx >= 0) { e.preventDefault(); choose(items[idx]); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
   });
