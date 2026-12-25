@@ -164,7 +164,7 @@ final class SqliteTableRebuildTest extends TestCase
             $this->modify('g', 'n', ['generated' => 'id + 1', 'extra' => 'STORED GENERATED']),
             $this->modify('g', 'id', ['type' => 'TEXT', 'auto_increment' => false]),
         ]]);
-        $this->assertSame([['id' => '3', 'n' => 4]], $this->d->fetchAll('SELECT * FROM g'));
+        $this->assertEquals([['id' => '3', 'n' => 4]], $this->d->fetchAll('SELECT * FROM g')); // PHP < 8.1 returns numbers as strings
         $this->assertFalse($this->d->tableInfo('g')['columns'][0]['nullable'], 'the rowid column never held NULL');
     }
 

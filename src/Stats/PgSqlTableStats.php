@@ -14,7 +14,10 @@ final class PgSqlTableStats extends TableStats
     public function estimate(string $table, bool $isView): array
     {
         $r = $this->row(
-            'SELECT c.reltuples AS reltuples, c.relkind AS relkind, s.n_live_tup AS live,
+            // before PostgreSQL 14 only the partitions have a row count
+            'SELECT GREATEST(c.reltuples, (SELECT SUM(p.reltuples) FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhrelid
+                                           WHERE i.inhparent = c.oid AND c.relkind = \'p\' AND p.reltuples > 0)) AS reltuples,
+                    c.relkind AS relkind, s.n_live_tup AS live,
                     pg_relation_size(c.oid) + COALESCE((SELECT SUM(pg_relation_size(i.inhrelid)) FROM pg_inherits i WHERE i.inhparent = c.oid), 0) AS bytes
              FROM pg_class c LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
              WHERE c.oid = to_regclass(?)',

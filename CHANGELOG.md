@@ -136,6 +136,7 @@ This release closes several security holes, see **Security**. Please upgrade, ab
 - SQLite: files of the same name in different folders have their own editor tabs.
 - CSV import with "Empty the table first" starts only once, empties only the table it asked about, and does not start after the page was left.
 - SQL Server: the warning before risky statements also notices a DROP after ALTER TABLE without a semicolon. Clearing a `smalldatetime`, `interval` or SQLite `DATETIME` field writes NULL.
+- Table statistics: large partitioned tables on PostgreSQL before version 14 are sampled at random, not from their first rows.
 - ER diagram: auto-arrange can be undone, forms survive an error, and tables no longer overlap after an edit with "Keys only" on.
 - **Dialogs:** pressing Enter twice saves once; menus and messages appear above an open dialog; the result or error of a change is shown even when its dialog was closed meanwhile.
 - **SQL export:** dumps can be imported again completely. Generated columns are left out, binary data is written by column type, views come after the tables and views they use, and triggers come after the data. On PostgreSQL, partitions, enum types, sequences and their values are included; a dump of all tables names in comments what it leaves out.
