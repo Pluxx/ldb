@@ -32,7 +32,7 @@ function selectEl(label, values, current, fmtLabel, onChange) {
 }
 
 const section = (id, title, extra, body) => h('section', { class: 'space-y-2', 'aria-labelledby': id },
-  h('div', { class: 'flex flex-wrap items-center gap-2' }, h('h2', { id, class: 'me-auto text-[14px] font-semibold' }, title), extra), body);
+  h('div', { class: 'flex flex-wrap items-center gap-2' }, h('h2', { id, class: 'me-auto text-[15px] font-semibold' }, title), extra), body);
 
 /**
  * Table of long-running queries.
@@ -48,7 +48,7 @@ function longQueries(rows, onKill) {
       h('td', { class: 'num' }, r.id), h('td', { dir: 'auto' }, r.user ?? '—'), h('td', { dir: 'auto' }, r.db ?? '—'),
       h('td', { class: cls('num whitespace-nowrap', r.time >= 60 && 'font-semibold text-warning') }, fmtDuration(r.time * 1000)),
       h('td', { class: 'whitespace-nowrap text-muted', dir: 'auto' }, r.state ?? '—'),
-      h('td', { class: 'max-w-[28rem]' }, h('button', { type: 'button', class: 'block max-w-full truncate text-start font-mono text-[12px] hover:text-accent', dir: 'ltr', title: r.query, onClick: () => viewerDialog({ title: t('admin.proc.query', { id: r.id }), text: r.query || '', language: 'sql' }) }, r.query || '—')),
+      h('td', { class: 'max-w-[28rem]' }, h('button', { type: 'button', class: 'link block max-w-full truncate text-start font-mono text-xs', dir: 'ltr', title: r.query, onClick: () => viewerDialog({ title: t('admin.proc.query', { id: r.id }), text: r.query || '', language: 'sql' }) }, r.query || '—')),
       onKill ? h('td', { class: 'w-10 text-end' }, h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('admin.proc.killNamed', { id: r.id }), title: t('admin.proc.kill'), onClick: () => onKill(r.id) }, icon('circle-x'))) : null))));
 }
 
@@ -117,7 +117,7 @@ export default {
       onError: (e) => errBox.replaceChildren(callout('danger', `${t('monitor.error')} ${e.message}`)),
       onState() {
         const { live, paused } = sampler;
-        setChildren(status, h('span', { class: cls('inline-block size-2', live ? 'bg-success' : 'bg-subtle') }), t(live ? 'monitor.live' : 'monitor.paused'));
+        setChildren(status, h('span', { class: cls('inline-block size-2 rounded-full', live ? 'bg-success' : 'bg-subtle') }), t(live ? 'monitor.live' : 'monitor.paused'));
         setChildren(pauseBtn, icon(paused ? 'play' : 'pause'), t(paused ? 'monitor.resume' : 'monitor.pause'));
         pauseBtn.setAttribute('aria-pressed', String(paused));
       },

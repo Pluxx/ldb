@@ -16,7 +16,7 @@ function statsParts(col, values) {
   const num = (v, frac) => formatNumber(typeof v === 'number' ? v : String(v), loc, frac);
   const parts = [
     h('span', { class: 'inline-flex items-center gap-1 font-medium' }, plural('grid.stats.rows', st.count)),
-    h('span', { class: 'min-w-0 max-w-[12rem] truncate font-mono text-[11.5px]', dir: 'auto', title: col.name }, col.name),
+    h('span', { class: 'min-w-0 max-w-[12rem] truncate font-mono text-xs', dir: 'auto', title: col.name }, col.name),
     item(t('grid.stats.nonNull'), num(st.nonNull, 0)),
   ];
   if (st.kind === 'number' && st.numeric) {
@@ -25,13 +25,13 @@ function statsParts(col, values) {
   } else if (st.kind === 'date' && st.min !== undefined) {
     parts.push(item(t('grid.stats.min'), String(st.min)), item(t('grid.stats.max'), String(st.max)));
   }
-  parts.push(h('span', { class: 'ms-auto ps-2 text-[11px] text-subtle' }, t('grid.stats.loadedOnly')));
+  parts.push(h('span', { class: 'ms-auto ps-2 text-xs text-subtle' }, t('grid.stats.loadedOnly')));
   return parts;
 }
 
 /** @returns {{el: HTMLElement, show: (ci: number, col: object, values: any[]) => void, hide: () => void}} */
 export function createStatsBar() {
-  const el = h('div', { class: 'dg-stats flex min-h-7 shrink-0 items-center gap-x-3 overflow-x-auto whitespace-nowrap border-t border-border bg-surface-2/60 px-3 py-1 text-[12px] tabular-nums', role: 'status', 'aria-live': 'polite', hidden: true });
+  const el = h('div', { class: 'dg-stats flex min-h-7 shrink-0 items-center gap-x-3 overflow-x-auto whitespace-nowrap border-t border-border bg-surface-2/60 px-3 py-1 text-xs tabular-nums', role: 'status', 'aria-live': 'polite', hidden: true });
   let shown = '';
   return {
     el,

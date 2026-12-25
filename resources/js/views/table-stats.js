@@ -38,7 +38,7 @@ async function isViewName({ conn, db, schema, table }) {
 
 const card = (id, title, desc, actions, body) => h('section', { class: 'card space-y-3 p-3 sm:p-4', 'aria-labelledby': id },
   h('div', { class: 'flex flex-wrap items-start gap-2' },
-    h('div', { class: 'min-w-0 flex-1' }, h('h2', { id, class: 'text-[14px] font-semibold' }, title), desc ? h('p', { class: 'mt-0.5 text-[13px] text-muted' }, desc) : null),
+    h('div', { class: 'min-w-0 flex-1' }, h('h2', { id, class: 'text-[15px] font-semibold' }, title), desc ? h('p', { class: 'mt-0.5 text-[13px] text-muted' }, desc) : null),
     actions),
   body);
 
@@ -154,7 +154,7 @@ export default {
     }
 
     function idleHint(large) {
-      return h('div', { class: 'border border-dashed border-border p-4 text-center text-[13px] text-muted' },
+      return h('div', { class: 'rounded-lg border border-dashed border-border p-4 text-center text-[13px] text-muted' },
         isView ? t('tstats.profile.viewHint') : large ? t('tstats.profile.bigHint', { n: num(large) }) : t('tstats.profile.hint'));
     }
 

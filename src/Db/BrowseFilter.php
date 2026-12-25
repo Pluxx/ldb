@@ -63,8 +63,10 @@ final class BrowseFilter
             $qc = $this->db->quoteIdentifier($c['name']);
             $isText = $this->db->isTextType((string) ($c['full_type'] ?? $c['type']));
             if (!$isText && is_numeric($term) && $this->db->isNumericType((string) $c['type'])) {
-                $or[] = $qc . ' = ?';
-                $this->params[] = $term;
+                if ($this->db->canCompareNumber($c, $term)) {
+                    $or[] = $qc . ' = ?';
+                    $this->params[] = $term;
+                }
                 continue;
             }
             $expr = $isText ? $qc : $this->db->castToText($qc, $c);
@@ -74,6 +76,13 @@ final class BrowseFilter
             }
         }
         $this->conditions[] = $or ? '(' . implode(' OR ', $or) . ')' : '1 = 0';
+    }
+
+    /** The column as text: PostgreSQL has no LIKE for numbers, dates, uuid, … */
+    private function textExpression(string $qc, array $col): string
+    {
+        $isText = $this->db->isTextType((string) ($col['full_type'] ?? $col['type']));
+        return $isText ? $qc : ($this->db->castToText($qc, $col) ?? $qc);
     }
 
     /** LIKE against a pattern escaped with escapeLike(). */
@@ -105,14 +114,13 @@ final class BrowseFilter
             case 'LIKE':
             case 'NOT LIKE':
                 $this->params[] = (string) self::scalarValue($value);
-                return $qc . ' ' . ($op === 'LIKE' ? $this->db->likeOperator() : 'NOT ' . $this->db->likeOperator()) . ' ?';
+                return $this->textExpression($qc, $col) . ' ' . ($op === 'LIKE' ? $this->db->likeOperator() : 'NOT ' . $this->db->likeOperator()) . ' ?';
             case 'CONTAINS':
             case 'STARTS':
             case 'ENDS':
                 $v = $this->db->escapeLike((string) self::scalarValue($value));
                 $this->params[] = ($op === 'STARTS' ? '' : '%') . $v . ($op === 'ENDS' ? '' : '%');
-                $expr = $this->db->isTextType((string) ($col['full_type'] ?? $col['type'])) ? $qc : ($this->db->castToText($qc, $col) ?? $qc);
-                return $this->likeCondition($expr);
+                return $this->likeCondition($this->textExpression($qc, $col));
             case 'IN':
             case 'NOT IN':
                 $list = self::listValue($value);

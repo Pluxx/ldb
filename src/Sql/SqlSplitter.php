@@ -17,8 +17,11 @@ namespace Ldb\Sql;
  * input loses nothing: GO and the end of input flush the remainder. Not done for a custom
  * DELIMITER (the client semantics already work there).
  *
+ * SQL Server statements that share a DECLAREd variable are returned as one (see TsqlVariables).
+ *
  * Streaming: feed() accepts arbitrary chunks and returns the statements completed so far;
- * finish() flushes the remainder. Memory stays bounded by the largest single statement.
+ * finish() flushes the remainder. Memory stays bounded by the largest single statement (after a DECLARE
+ * by MAX_HELD more).
  *
  * Options (second constructor argument):
  *  - keepLeadingComments (bool, default false): keep comments that precede a statement as part of it
@@ -38,6 +41,9 @@ final class SqlSplitter
     private const LINE_COMMENT = 2;
     private const BLOCK_COMMENT = 3;
     private const DOLLAR = 4;
+
+    /** Bytes to hold back after a DECLARE while looking for uses of the variable, unless wholeBatches. */
+    private const MAX_HELD = 16777216;
 
     private string $dialect;
     private bool $mysql;
@@ -75,10 +81,10 @@ final class SqlSplitter
 
     // ---- wholeBatches ----
     private bool $sawGo = false;
-    /** Offset of the first content of the current batch, -1 when none yet. */
+    /** Offset of the first content of the current batch or of the first held statement, -1 when none yet. */
     private int $batchStart = -1;
-    /** @var string[] statements of the current batch, split at ";" (used when no GO is seen) */
-    private array $batchStmts = [];
+    /** @var list<array{0:int,1:int}> held statements, split at ";": offset after batchStart and length */
+    private array $held = [];
 
     /**
      * @param string $dialect mysql | pgsql | sqlite | sqlsrv
@@ -169,7 +175,7 @@ final class SqlSplitter
         $this->closeQuote = '';
         $this->sawGo = false;
         $this->batchStart = -1;
-        $this->batchStmts = [];
+        $this->held = [];
         $this->blocks->reset();
     }
 
@@ -503,20 +509,53 @@ final class SqlSplitter
         if ($this->contentStart >= 0) {
             $from = $this->leadStart >= 0 ? $this->leadStart : $this->contentStart;
             $stmt = rtrim(substr($buf, $from, $end - $from));
-            if ($this->wholeBatches) {
-                if ($this->batchStart < 0) {
-                    $this->batchStart = $from;
-                }
-                if ($stmt !== '') {
-                    $this->batchStmts[] = $stmt;
-                }
-            } elseif ($stmt !== '') {
-                $out[] = $stmt;
+            if ($stmt !== '') {
+                $this->holdOrReturn($out, $buf, $from, $stmt);
             }
         }
         $this->contentStart = -1;
         $this->leadStart = -1;
         $this->blocks->reset();
+    }
+
+    /**
+     * Return a complete statement, or hold it back while a GO (wholeBatches) or a use of a declared
+     * variable may still follow.
+     * @param string[] $out
+     */
+    private function holdOrReturn(array &$out, string $buf, int $from, string $stmt): void
+    {
+        if (!$this->wholeBatches) {
+            $holding = $this->held !== [];
+            if ($holding && ($from - $this->batchStart > self::MAX_HELD || TsqlVariables::startsBatch($stmt))) {
+                $this->returnHeld($out, $buf);
+                $holding = false;
+            }
+            if (!$holding && !($this->sqlsrv && TsqlVariables::declares($stmt))) {
+                $out[] = $stmt;
+                return;
+            }
+        }
+        if ($this->batchStart < 0) {
+            $this->batchStart = $from;
+        }
+        $this->held[] = [$from - $this->batchStart, strlen($stmt)];
+    }
+
+    /** Return the held statements, those sharing a variable as one. @param string[] $out */
+    private function returnHeld(array &$out, string $buf): void
+    {
+        $statements = [];
+        foreach ($this->held as [$offset, $length]) {
+            $statements[] = substr($buf, $this->batchStart + $offset, $length);
+        }
+        foreach (TsqlVariables::groups($statements) as [$first, $last]) {
+            $start = $this->held[$first][0];
+            // the source text as it is, so that line numbers in errors fit
+            $out[] = substr($buf, $this->batchStart + $start, $this->held[$last][0] + $this->held[$last][1] - $start);
+        }
+        $this->held = [];
+        $this->batchStart = -1;
     }
 
     /**
@@ -528,13 +567,12 @@ final class SqlSplitter
     {
         if (!$this->wholeBatches) {
             $this->emit($out, $buf, $end);
+            $this->returnHeld($out, $buf);
             return;
         }
         if ($eof && !$this->sawGo) {
             $this->emit($out, $buf, $end);
-            foreach ($this->batchStmts as $stmt) {
-                $out[] = $stmt;
-            }
+            $this->returnHeld($out, $buf);
         } else {
             $from = $this->batchStart;
             if ($from < 0 && $this->contentStart >= 0) {
@@ -548,7 +586,7 @@ final class SqlSplitter
             }
             $this->sawGo = $this->sawGo || !$eof;
         }
-        $this->batchStmts = [];
+        $this->held = [];
         $this->batchStart = -1;
         $this->contentStart = -1;
         $this->leadStart = -1;

@@ -77,8 +77,7 @@ final class SsoEndpoint
             self::log($e->getMessage(), $request);
             return self::invalid();
         } catch (\Throwable $e) {
-            // e.g. a PHP warning turned into ErrorException while connecting.
-            $limiter->hit($key);
+            // e.g. a PHP warning turned into ErrorException while connecting (already counted).
             self::log('login error: ' . get_class($e) . ': ' . $e->getMessage(), $request);
             return self::invalid();
         }
@@ -101,10 +100,10 @@ final class SsoEndpoint
             . '<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">'
             . '<meta name="color-scheme" content="light dark"><title>LDB – sign-on failed</title>'
             . '<style>html{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:15vh 16px;'
-            . 'background:#fafafa;color:#1a1a1a}main{max-width:28rem;margin:0 auto;padding:1.5rem;background:#fff;'
-            . 'border:1px solid #757575;border-top:.5rem solid #8a1c2a}h1{font-size:1.25rem;margin-top:0}a{color:#8a1c2a}'
+            . 'background:#f4f5f7;color:#14171c}main{max-width:28rem;margin:0 auto;padding:1.5rem;background:#fff;'
+            . 'border:1px solid #e0e3e8;border-radius:10px;box-shadow:0 1px 2px rgb(20 23 28/.05)}h1{font-size:1.25rem;margin-top:0}a{color:inherit}'
             . 'a:focus-visible{outline:2px solid;outline-offset:2px}@media(prefers-color-scheme:dark){'
-            . 'body{background:#121212;color:#ededed}main{background:#181818;border-color:#8c8c8c}a{color:#f0808a}}</style></head><body><main>'
+            . 'body{background:#101216;color:#eceef1}main{background:#181b20;border-color:#2c3038;box-shadow:none}}</style></head><body><main>'
             . '<h1>Single sign-on failed</h1><p>' . $e($message) . '</p>'
             . '<p>Request a new link from your control panel, or <a href="index.php#/login">sign in manually</a>.</p>'
             . '</main></body></html>';

@@ -25,10 +25,10 @@ export function createAutoRefresh({ view, isBusy, onTick }) {
 
   // compact menu button (a radio list Off / 5 / 15 / 30 / 60 s); shows the interval and a dot while on
   const dot = h('span', { class: 'size-2 shrink-0', 'aria-hidden': 'true', hidden: true });
-  const text = h('span', { class: 'text-[12px] tabular-nums', hidden: true });
+  const text = h('span', { class: 'text-xs tabular-nums', hidden: true });
   const button = h('button', { type: 'button', class: 'btn btn-sm max-sm:hidden', 'aria-label': t('browse.autoRefresh'), title: t('browse.autoRefresh') }, icon('timer'), text, dot);
   // phones (auto-refresh button hidden there): a dot on Refresh while auto-refresh is on
-  const mobileDot = h('span', { class: 'pointer-events-none absolute end-0.5 top-0.5 size-1.5 bg-accent sm:hidden', 'aria-hidden': 'true', hidden: true });
+  const mobileDot = h('span', { class: 'pointer-events-none absolute end-0.5 top-0.5 size-1.5 rounded-full bg-accent sm:hidden', 'aria-hidden': 'true', hidden: true });
 
   const menuItems = () => [
     { header: t('browse.autoRefresh') },
@@ -41,7 +41,7 @@ export function createAutoRefresh({ view, isBusy, onTick }) {
   function update() {
     dot.hidden = !interval;
     text.hidden = !interval;
-    button.classList.toggle('text-accent', !!interval);
+    button.classList.toggle('text-fg', !!interval);
     mobileDot.hidden = !interval;
     if (!interval) {
       button.title = t('browse.autoRefresh');
@@ -51,7 +51,7 @@ export function createAutoRefresh({ view, isBusy, onTick }) {
     const paused = !loading && isPaused();
     const label = paused ? t('browse.autoPaused') : t('browse.autoActive', { n: interval });
     text.textContent = t('browse.autoShort', { n: interval });
-    dot.className = cls('size-2 shrink-0', paused ? 'bg-subtle' : 'bg-accent motion-safe:animate-pulse');
+    dot.className = cls('size-2 shrink-0', paused ? 'bg-subtle' : 'bg-accent animate-pulse');
     button.title = label;
     button.setAttribute('aria-label', label);
   }
@@ -76,6 +76,7 @@ export function createAutoRefresh({ view, isBusy, onTick }) {
     mobileDot,
     menuItems,
     isOn: () => interval > 0,
+    isPaused,
     turnOff: () => set(0),
     loadStarted() { loading = true; },
     loadEnded() {

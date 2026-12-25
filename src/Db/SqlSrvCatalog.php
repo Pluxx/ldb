@@ -254,16 +254,18 @@ final class SqlSrvCatalog
                 'collation' => ($c['collation_name'] !== null && $c['collation_name'] !== $c['db_collation']) ? $c['collation_name'] : null,
                 'extra' => $extra,
                 'generated' => $generated,
+                'read_only' => $c['type'] === 'timestamp', // rowversion: written by the server only
             ];
         }
         $meta = $this->db->fetchOne(
             "SELECT CAST(ep.value AS nvarchar(max)) AS comment,
                     (SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = ? AND p.index_id IN (0, 1)) AS row_count,
                     CASE WHEN OBJECTPROPERTY(?, 'TableHasIdentity') = 1
-                         THEN CAST(IDENT_CURRENT(?) AS bigint) + CAST(IDENT_INCR(?) AS bigint) END AS ai
+                         THEN CAST(IDENT_CURRENT(?) AS bigint) + (SELECT CASE WHEN ic.last_value IS NULL THEN 0 ELSE CAST(ic.increment_value AS bigint) END
+                                                                   FROM sys.identity_columns ic WHERE ic.object_id = ?) END AS ai
              FROM (SELECT 1 AS x) d
              LEFT JOIN sys.extended_properties ep ON ep.class = 1 AND ep.major_id = ? AND ep.minor_id = 0 AND ep.name = 'MS_Description'",
-            [$oid, $oid, $this->db->quoteTable($table), $this->db->quoteTable($table), $oid],
+            [$oid, $oid, $this->db->quoteTable($table), $oid, $oid],
         ) ?? [];
         $triggers = [];
         foreach ($this->triggerRows($oid) as $t) {

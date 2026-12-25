@@ -11,6 +11,9 @@ use Ldb\Support\PrivateDir;
  */
 final class RateLimiter
 {
+    /** After this time an attempt that nobody settled or took back counts as failed. */
+    private const IN_FLIGHT_SECONDS = 3;
+
     private string $dir;
     private int $maxAttempts;
     private int $window;
@@ -47,9 +50,76 @@ final class RateLimiter
 
     public function hit(string $key): void
     {
-        $this->modify($key, function (array $times): array {
-            $times[] = time();
-            return $times;
+        $this->modify($key, static function (array $attempts): array {
+            $attempts[] = [time(), '', false];
+            return $attempts;
+        });
+    }
+
+    /**
+     * Count an attempt before it is checked, so parallel requests cannot all pass the limit
+     * first. False = limit reached. Take it back with release() or forgive() when it succeeds.
+     * @param string $tag what is being tried (e.g. a hash of the login)
+     * @param float $wait seconds to wait while attempts that are still running fill the limit: other people
+     *   behind the same address may be signing in right now. Needs settle() after a failure.
+     */
+    public function reserve(string $key, string $tag = '', float $wait = 0.0): bool
+    {
+        $until = microtime(true) + $wait;
+        do {
+            $allowed = true; // stays so on storage problems, see modify()
+            $failed = 0;
+            $this->modify($key, function (array $attempts) use ($tag, &$allowed, &$failed): array {
+                $allowed = count($attempts) < $this->maxAttempts;
+                $failed = count(array_filter($attempts, static fn(array $a): bool => !$a[2] || $a[0] < time() - self::IN_FLIGHT_SECONDS));
+                if ($allowed) {
+                    $attempts[] = [time(), $tag, true];
+                }
+                return $attempts;
+            });
+            if ($allowed || $failed >= $this->maxAttempts || microtime(true) >= $until) {
+                return $allowed;
+            }
+            usleep(100000);
+        } while (true);
+    }
+
+    /** One reserved attempt has failed: it stays counted and nobody waits for it. */
+    public function settle(string $key, string $tag = ''): void
+    {
+        $this->modify($key, static function (array $attempts) use ($tag): array {
+            foreach ($attempts as $i => [, $attemptTag, $isRunning]) {
+                if ($isRunning && $attemptTag === $tag) {
+                    $attempts[$i][2] = false;
+                    break;
+                }
+            }
+            return $attempts;
+        });
+    }
+
+    /** Take back one reserved attempt. */
+    public function release(string $key, string $tag = ''): void
+    {
+        $this->modify($key, static function (array $attempts) use ($tag): array {
+            for ($i = count($attempts) - 1; $i >= 0; $i--) {
+                if ($attempts[$i][1] === $tag) {
+                    array_splice($attempts, $i, 1);
+                    break;
+                }
+            }
+            return $attempts;
+        });
+    }
+
+    /**
+     * Forget the attempts with this tag only: a successful login must not erase the failed
+     * guesses the same client made at other logins.
+     */
+    public function forgive(string $key, string $tag): void
+    {
+        $this->modify($key, static function (array $attempts) use ($tag): array {
+            return array_values(array_filter($attempts, static fn(array $a): bool => $a[1] !== $tag));
         });
     }
 
@@ -61,7 +131,7 @@ final class RateLimiter
         }
     }
 
-    /** @return int[] timestamps inside the current window */
+    /** @return list<array{0:int,1:string,2:bool}> [time, tag, still running] inside the current window */
     private function attempts(string $key): array
     {
         $file = $this->file($key);
@@ -84,11 +154,10 @@ final class RateLimiter
         try {
             flock($fh, LOCK_EX);
             $raw = stream_get_contents($fh);
-            $times = $this->prune($raw ? (array) json_decode($raw, true) : []);
-            $times = $fn($times);
+            $attempts = $fn($this->prune($raw ? (array) json_decode($raw, true) : []));
             ftruncate($fh, 0);
             rewind($fh);
-            fwrite($fh, (string) json_encode(array_values($times)));
+            fwrite($fh, (string) json_encode($attempts));
             fflush($fh);
             flock($fh, LOCK_UN);
         } finally {
@@ -96,11 +165,18 @@ final class RateLimiter
         }
     }
 
-    /** @param array<mixed> $times @return int[] */
-    private function prune(array $times): array
+    /**
+     * @param array<mixed> $stored attempts, or plain times written by LDB 0.1.0
+     * @return list<array{0:int,1:string,2:bool}>
+     */
+    private function prune(array $stored): array
     {
         $cutoff = time() - $this->window;
-        return array_values(array_filter(array_map('intval', $times), static fn(int $t): bool => $t > $cutoff));
+        $attempts = array_map(
+            static fn($a): array => is_array($a) ? [(int) ($a[0] ?? 0), (string) ($a[1] ?? ''), !empty($a[2])] : [(int) $a, '', false],
+            array_values($stored),
+        );
+        return array_values(array_filter($attempts, static fn(array $a): bool => $a[0] > $cutoff));
     }
 
     /** Unsafe (shared/foreign) directory → limiter disabled (logged), see PrivateDir. */

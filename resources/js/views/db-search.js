@@ -10,6 +10,7 @@
 import { firstRowsSql, quoteIdent } from '../ui/sqlliteral.js';
 import { h, setChildren } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
+import { createSegmented } from '../ui/segmented.js';
 import { emptyState, errorState, spinner, callout } from '../ui/feedback.js';
 import { t, plural, fmtNumber } from '../i18n/index.js';
 import { api } from '../api.js';
@@ -45,7 +46,7 @@ function tablePicker(allTables, picked) {
   }
   function drawList() {
     const q = filter.value.trim().toLowerCase();
-    setChildren(list, allTables.filter((n) => !q || n.toLowerCase().includes(q)).map((n) => h('label', { class: 'flex min-h-8 cursor-pointer items-center gap-2 px-1 text-[13px] hover:bg-surface-2' },
+    setChildren(list, allTables.filter((n) => !q || n.toLowerCase().includes(q)).map((n) => h('label', { class: 'flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-1 text-[13px] hover:bg-surface-2' },
       h('input', { type: 'checkbox', class: 'checkbox', checked: picked.has(n), onChange: (e) => { if (e.target.checked) picked.add(n); else picked.delete(n); drawSummary(); } }),
       h('span', { class: 'truncate', dir: 'auto' }, n))));
     drawSummary();
@@ -94,7 +95,7 @@ function resultList(list, term, open) {
       return h('section', { class: 'card overflow-hidden' },
         h('div', { class: 'flex items-center gap-2 border-b border-border bg-surface-2/50 px-3 py-2' },
           icon('table', 'text-muted'),
-          h('button', { type: 'button', class: 'min-w-0 truncate text-start text-[13.5px] font-semibold hover:text-accent', dir: 'auto', title: t('dbSearch.openTable'), onClick: () => open(r.table, cols.map((c) => c[0])) }, r.table),
+          h('button', { type: 'button', class: 'link min-w-0 truncate text-start text-[13.5px] font-semibold', dir: 'auto', title: t('dbSearch.openTable'), onClick: () => open(r.table, cols.map((c) => c[0])) }, r.table),
           h('span', { class: 'badge badge-accent ms-auto shrink-0', dir: 'auto' }, plural('dbSearch.rows', r.count))),
         h('ul', { class: 'divide-y divide-border' }, cols.map(([col, n]) => h('li', {},
           h('button', {
@@ -102,8 +103,8 @@ function resultList(list, term, open) {
             title: t('dbSearch.openColumn', { column: col }), onClick: () => open(r.table, [col]),
           },
           h('span', { class: 'min-w-0 flex-1 truncate font-mono text-[12.5px]', dir: 'auto' }, col),
-          h('span', { class: 'hidden h-1.5 w-24 overflow-hidden bg-surface-3 sm:block', 'aria-hidden': 'true' },
-            h('span', { class: 'block h-full bg-accent', style: { width: `${Math.max(4, Math.round((n / max) * 100))}%` } })),
+          h('span', { class: 'hidden h-1.5 w-24 overflow-hidden rounded-full bg-surface-3 sm:block', 'aria-hidden': 'true' },
+            h('span', { class: 'block h-full rounded-full bg-accent', style: { width: `${Math.max(4, Math.round((n / max) * 100))}%` } })),
           h('span', { class: 'w-16 shrink-0 text-end tabular-nums text-muted' }, fmtNumber(n)),
           icon('chevron-right', 'size-3.5 text-subtle'))))));
     }),
@@ -128,12 +129,10 @@ export default {
       type: 'search', name: 'term', class: 'input', required: true, dir: 'auto', value: params.term || '', 'data-autofocus': true, enterkeyhint: 'search',
       placeholder: t('dbSearch.termPlaceholder'), 'aria-label': t('dbSearch.term'),
     });
-    const modeGroup = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('dbSearch.mode') });
-    const drawModes = () => setChildren(modeGroup, ['contains', 'exact', ...(regexOk ? ['regex'] : [])].map((m) => h('button', {
-      type: 'button', role: 'radio', 'aria-checked': String(m === mode), title: t(`dbSearch.modeHint.${m}`),
-      onClick: () => { mode = m; drawModes(); },
-    }, t(`dbSearch.modes.${m}`))));
-    drawModes();
+    const modeGroup = createSegmented({
+      label: t('dbSearch.mode'), value: mode, onPick: (m) => { mode = m; },
+      items: ['contains', 'exact', ...(regexOk ? ['regex'] : [])].map((m) => ({ id: m, label: t(`dbSearch.modes.${m}`), title: t(`dbSearch.modeHint.${m}`) })),
+    });
 
     const tables = tablePicker(allTables, picked);
     const submitBtn = h('button', { type: 'submit', class: 'btn btn-primary' }, icon('search'), t('dbSearch.submit'));

@@ -11,6 +11,7 @@
  */
 import { h, cls, debounce, setChildren, uid, downloadText } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
+import { createSegmented } from '../ui/segmented.js';
 import { toast, toastError } from '../ui/toast.js';
 import { skeleton, errorState, emptyState, callout } from '../ui/feedback.js';
 import { t, plural, fmtNumber } from '../i18n/index.js';
@@ -67,14 +68,6 @@ function postDownload(fields, onError) {
   document.body.appendChild(form);
   form.submit();
   form.remove();
-}
-
-function segmented(label, items, value, onPick) {
-  return h('div', { class: 'segmented max-w-full flex-wrap', role: 'radiogroup', 'aria-label': label },
-    items.map((it) => h('button', {
-      type: 'button', role: 'radio', 'aria-checked': String(it.id === value),
-      onClick: () => onPick(it.id),
-    }, it.icon ? icon(it.icon) : null, it.label)));
 }
 
 /** Control for one format option (bool / select / text). */
@@ -198,7 +191,7 @@ export default {
     loadOptions();
 
     /* -------------------------------------------------------------- source */
-    const sourceBox = h('div', { class: 'space-y-3' });
+    const serverBox = h('div', { class: 'flex flex-wrap gap-3' });
     const tablesBox = h('div');
     const allObjects = () => {
       if (!state.objects) return [];
@@ -243,23 +236,26 @@ export default {
         }).catch(() => {});
         schemaField = h('div', { class: 'min-w-0 flex-1' }, h('label', { class: 'label', for: scId }, t('export.schema')), scSel);
       }
-      const modes = [
-        { id: 'database', label: t('export.mode.database'), icon: 'database' },
-        { id: 'tables', label: t('export.mode.tables'), icon: 'table' },
-        { id: 'query', label: t('export.mode.query'), icon: 'terminal' },
-      ];
-      const queryArea = h('textarea', {
-        class: 'textarea font-mono text-[13px]', rows: 5, dir: 'ltr', spellcheck: 'false', placeholder: 'SELECT …', 'aria-label': t('export.mode.query'),
-        onInput: debounce(() => { state.query = queryArea.value; refresh(); }, 150),
-      });
-      queryArea.value = state.query;
-      setChildren(sourceBox,
-        h('div', { class: 'flex flex-wrap gap-3' },
-          h('div', { class: 'min-w-0 flex-1 sm:max-w-sm' }, h('label', { class: 'label', for: dbId }, t('export.database')), dbSel),
-          schemaField),
-        segmented(t('export.source'), modes, state.mode, (id) => { state.mode = id; drawSource(); drawTables(); refresh(); }),
-        state.mode === 'query' ? h('div', {}, queryArea, h('p', { class: 'help' }, t('export.queryHelp'))) : null,
-        state.mode !== 'query' ? tablesBox : null);
+      setChildren(serverBox,
+        h('div', { class: 'min-w-0 flex-1 sm:max-w-sm' }, h('label', { class: 'label', for: dbId }, t('export.database')), dbSel),
+        schemaField);
+    }
+
+    const queryArea = h('textarea', {
+      class: 'textarea font-mono text-[13px]', rows: 5, dir: 'ltr', spellcheck: 'false', placeholder: 'SELECT …', 'aria-label': t('export.mode.query'),
+      onInput: debounce(() => { state.query = queryArea.value; refresh(); }, 150),
+    });
+    queryArea.value = state.query;
+    const queryBox = h('div', {}, queryArea, h('p', { class: 'help' }, t('export.queryHelp')));
+    const modePicker = createSegmented({
+      label: t('export.source'),
+      items: ['database', 'tables', 'query'].map((id) => ({ id, label: t(`export.mode.${id}`), icon: { database: 'database', tables: 'table', query: 'terminal' }[id] })),
+      value: state.mode,
+      onPick: (id) => { state.mode = id; drawMode(); drawTables(); refresh(); },
+    });
+    function drawMode() {
+      queryBox.hidden = state.mode !== 'query';
+      tablesBox.hidden = state.mode === 'query';
     }
 
     function drawTables() {
@@ -278,18 +274,17 @@ export default {
     /* -------------------------------------------------------------- format + options */
     const formatBox = h('div', { class: 'grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6', role: 'radiogroup', 'aria-label': t('export.format') });
     const optionsBox = h('div', { class: 'grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2' });
-    const compressionBox = h('div');
 
     function drawFormats() {
       setChildren(formatBox, formats.map((f) => {
         const on = f.id === state.format;
         return h('button', {
           type: 'button', role: 'radio', 'aria-checked': String(on),
-          class: cls('card flex min-h-14 flex-col items-start gap-0.5 px-3 py-2 text-start transition-colors', on ? 'border-accent bg-accent-soft ring-1 ring-accent' : 'border-border-strong hover:border-fg'),
+          class: 'choice flex min-h-14 flex-col items-start gap-0.5 px-3 py-2 text-start',
           onClick: () => { if (state.format === f.id) return; saveOptions(); state.format = f.id; loadOptions(); drawFormats(); drawOptions(); refresh(); },
         },
         h('span', { class: 'text-[13px] font-medium' }, t(`export.format.${f.id}`) === `export.format.${f.id}` ? f.label : t(`export.format.${f.id}`)),
-        h('span', { class: 'font-mono text-[11px] text-muted', dir: 'ltr' }, `.${f.extension}`));
+        h('span', { class: 'font-mono text-xs text-muted', dir: 'ltr' }, `.${f.extension}`));
       }));
     }
 
@@ -301,10 +296,10 @@ export default {
       optionsBox.appendChild(h('div', { class: 'sm:col-span-2' }, reset));
     }
 
-    function drawCompression() {
-      setChildren(compressionBox, segmented(t('export.compression'), compressions.map((c) => ({ id: c, label: t(`export.compression.${c}`) })), state.compression,
-        (id) => { state.compression = id; saveOptions(); drawCompression(); refresh(); }));
-    }
+    const compressionPicker = createSegmented({
+      label: t('export.compression'), items: compressions.map((c) => ({ id: c, label: t(`export.compression.${c}`) })), value: state.compression,
+      onPick: (id) => { state.compression = id; saveOptions(); refresh(); },
+    });
 
     /* -------------------------------------------------------------- summary + submit */
     const fileLabel = h('code', { class: 'min-w-0 truncate font-mono text-[12.5px]', dir: 'ltr' });
@@ -374,22 +369,22 @@ export default {
     }
 
     /* -------------------------------------------------------------- layout */
-    const section = (title, ...children) => h('section', { class: 'space-y-3' }, h('h2', { class: 'text-[14px] font-semibold' }, title), ...children);
+    const section = (title, ...children) => h('section', { class: 'space-y-3' }, h('h2', { class: 'text-[15px] font-semibold' }, title), ...children);
     setChildren(body,
       h('div', { class: 'flex flex-wrap items-end justify-between gap-3' },
         h('div', { class: 'min-w-0' },
-          h('h1', { class: 'flex items-center gap-2 text-xl font-semibold tracking-tight' }, icon('download', 'size-5 text-muted'), t('nav.export')),
+          h('h1', { class: 'page-title min-w-0 flex items-center gap-2.5' }, icon('download', 'size-5 text-muted'), t('nav.export')),
           h('p', { class: 'mt-0.5 text-[13px] text-muted' }, t('export.subtitle'))),
         h('a', { href: href.import(conn, { db: state.db || undefined, schema: state.schema || undefined }), class: 'btn btn-sm' }, icon('upload'), t('nav.import'))),
-      section(t('export.source'), sourceBox),
+      section(t('export.source'), h('div', { class: 'space-y-3' }, serverBox, modePicker, queryBox, tablesBox)),
       section(t('export.format'), formatBox),
       section(t('export.options'), h('div', { class: 'card space-y-4 p-4' }, optionsBox, warnBox)),
-      section(t('export.compression'), compressionBox));
+      section(t('export.compression'), compressionPicker));
 
     drawSource();
+    drawMode();
     drawFormats();
     drawOptions();
-    drawCompression();
     refresh();
     await loadObjects();
   },

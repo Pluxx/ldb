@@ -268,7 +268,8 @@ final class SqliteCatalog
         return $triggers;
     }
 
-    public function createStatement(string $name, string $type = 'table'): string
+    /** @param bool $withTriggers false in dumps, where triggers must not fire during the import */
+    public function createStatement(string $name, string $type = 'table', bool $withTriggers = true): string
     {
         $type = strtolower($type);
         if (!in_array($type, ['table', 'view', 'trigger', 'index'], true)) {
@@ -282,7 +283,7 @@ final class SqliteCatalog
         if ($row['type'] === 'table') {
             // append the table's explicit indexes and triggers, like SHOW CREATE in spirit
             $extra = [];
-            foreach ($this->db->fetchAll("SELECT sql FROM sqlite_master WHERE tbl_name = ? AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY type, name", [$name]) as $r) {
+            foreach ($this->db->fetchAll("SELECT sql FROM sqlite_master WHERE tbl_name = ? AND type IN ('index'" . ($withTriggers ? ",'trigger'" : '') . ") AND sql IS NOT NULL ORDER BY type, name", [$name]) as $r) {
                 $extra[] = $r['sql'] . ';';
             }
             if ($extra && $type === 'table') {

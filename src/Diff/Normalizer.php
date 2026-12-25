@@ -125,6 +125,38 @@ final class Normalizer
         return null;
     }
 
+    /** What a column has beyond the usual parts, as SQL: INVISIBLE, SRID, column CHECK, GENERATED ALWAYS AS IDENTITY. */
+    public static function attributes(array $col): string
+    {
+        $attributes = (array) ($col['attributes'] ?? []);
+        $parts = [];
+        if (!empty($attributes['invisible'])) {
+            $parts[] = 'INVISIBLE';
+        }
+        if (isset($attributes['srid'])) {
+            $parts[] = 'SRID ' . $attributes['srid'];
+        }
+        if (isset($attributes['check'])) {
+            $parts[] = 'CHECK (' . trim((string) preg_replace('/\s+/', ' ', $attributes['check'])) . ')';
+        }
+        if (stripos((string) ($col['extra'] ?? ''), 'GENERATED ALWAYS AS IDENTITY') !== false) {
+            $parts[] = 'GENERATED ALWAYS AS IDENTITY';
+        }
+        return implode(' ', $parts);
+    }
+
+    /** Index or key as SQL: "UNIQUE (a, b DESC) INVISIBLE". */
+    public static function indexText(array $index): string
+    {
+        $columns = [];
+        foreach (array_values((array) $index['columns']) as $i => $column) {
+            $columns[] = $column . (!empty($index['desc'][$i]) ? ' DESC' : '');
+        }
+        return (!empty($index['unique']) || !empty($index['primary']) ? 'UNIQUE ' : '') . '(' . implode(', ', $columns) . ')'
+            . (!empty($index['invisible']) ? ' INVISIBLE' : '')
+            . (!empty($index['deferrable']) ? ' ' . $index['deferrable'] : '');
+    }
+
     /** Generated column expression (+ storage kind) or null. */
     public static function generated(array $col): ?string
     {

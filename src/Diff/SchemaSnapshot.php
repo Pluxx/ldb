@@ -112,6 +112,7 @@ final class SchemaSnapshot
                 'collation' => $opts['collation'] ?? null,
                 'comment' => isset($opts['comment']) && $opts['comment'] !== '' ? (string) $opts['comment'] : null,
                 'auto_increment' => isset($opts['auto_increment']) ? (int) $opts['auto_increment'] : null,
+                'partitioning' => $opts['partitioning'] ?? null,
             ],
         ];
     }
@@ -209,14 +210,20 @@ final class SchemaSnapshot
         return $pk;
     }
 
-    /** Name of the primary index of a table ("PRIMARY", "t_pkey", …) or null. */
-    public function primaryIndexName(string $table): ?string
+    public function primaryIndex(string $table): ?array
     {
         foreach ($this->tables[$table]['indexes'] ?? [] as $ix) {
             if (!empty($ix['primary'])) {
-                return (string) $ix['name'];
+                return $ix;
             }
         }
         return null;
+    }
+
+    /** Name of the primary index of a table ("PRIMARY", "t_pkey", …) or null. */
+    public function primaryIndexName(string $table): ?string
+    {
+        $index = $this->primaryIndex($table);
+        return $index === null ? null : (string) $index['name'];
     }
 }

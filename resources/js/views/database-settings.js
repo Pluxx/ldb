@@ -27,7 +27,7 @@ function overviewFacts(info) {
       [t('dbOps.info.views'), fmtNumber(info.view_count)],
       [t('dbOps.info.size'), fmtBytes(info.size || 0)],
       [t('dbOps.info.objects'), t('dbOps.info.objectsValue', { routines: fmtNumber(info.objects?.routines || 0), triggers: fmtNumber(info.objects?.triggers || 0), events: fmtNumber(info.objects?.events || 0) })],
-      [t('dbOps.info.differing'), info.differing_tables ? t('dbOps.info.differingValue', { tables: fmtNumber(info.differing_tables), columns: fmtNumber(info.differing_columns) }) : t('dbOps.info.differingNone'), { warn: !!info.differing_tables, wide: true }],
+      [t('dbOps.info.differing'), info.differing_tables ? `${t('dbOps.info.tables')}: ${fmtNumber(info.differing_tables)} · ${t('structure.columns')}: ${fmtNumber(info.differing_columns)}` : t('dbOps.info.differingNone'), { warn: !!info.differing_tables, wide: true }],
     ];
     case 'pgsql': return [
       [t('dbOps.info.owner'), S.owner, { mono: true }],
@@ -120,7 +120,7 @@ export default {
     scroller.replaceChildren(h('div', { class: 'w-full max-w-5xl space-y-4 p-3 sm:p-4' },
       h('div', { class: 'flex flex-wrap items-center gap-3' },
         h('a', { href: href.db(conn, db, schema), class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('dbOps.backToDb', { db }), title: t('dbOps.backToDb', { db }) }, icon('arrow-left', 'rtl:-scale-x-100')),
-        h('h1', { class: 'flex min-w-0 flex-1 items-center gap-2 text-lg font-semibold tracking-tight' }, icon('settings', 'size-5 text-muted'),
+        h('h1', { class: 'page-title min-w-0 flex-1 flex items-center gap-2.5' }, icon('settings', 'size-5 text-muted'),
           h('span', { class: 'truncate' }, t('dbOps.heading')), h('span', { class: 'truncate font-mono text-[15px] font-medium text-muted', dir: 'auto' }, db)),
         refreshButton(refresh)),
       sections));

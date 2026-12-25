@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ldb\Diff;
 
 use Ldb\Db\DriverInterface;
+use Ldb\Db\MySqlCatalog;
 use Ldb\Db\MySqlDriver;
 use Ldb\Http\ApiException;
 use PDO;
@@ -83,6 +84,7 @@ final class SchemaReader
     private function tables(array $names): array
     {
         $checks = $this->checks();
+        $partitioning = $this->db instanceof MySqlDriver ? $this->mysqlPartitioning() : [];
         $indexDdl = $this->db::id() === 'pgsql' ? $this->pgIndexDefs() : [];
         $out = [];
         foreach ($names as $name) {
@@ -97,7 +99,7 @@ final class SchemaReader
                 'indexes' => $indexes,
                 'foreign_keys' => $info['foreign_keys'] ?? [],
                 'checks' => $checks[$name] ?? [],
-                'options' => $info['options'] ?? [],
+                'options' => ['partitioning' => $partitioning[$name] ?? null] + ($info['options'] ?? []),
             ];
         }
         return $out;
@@ -113,7 +115,8 @@ final class SchemaReader
         if ($driver === 'pgsql') {
             $ix['ddl'] = $pgDdl[$ix['name']] ?? null;
         } elseif ($driver === 'sqlite') {
-            $complex = !empty($ix['partial']) || in_array('(expression)', (array) $ix['columns'], true);
+            $complex = !empty($ix['partial']) || in_array('(expression)', (array) $ix['columns'], true)
+                || preg_match('/\b(DESC|COLLATE)\b/i', (string) ($ix['sql'] ?? ''));
             $ix['ddl'] = $complex && ($ix['origin'] ?? 'c') === 'c' ? ($ix['sql'] ?? null) : null;
             $ix['auto_name'] = ($ix['origin'] ?? 'c') !== 'c';
         }
@@ -178,7 +181,7 @@ final class SchemaReader
                         return []; // MySQL < 8.0.16 parses CHECK but neither enforces nor stores it
                     }
                     foreach ($this->fetch($this->mysqlChecksSql(), [(string) $db->currentDatabase()]) as $r) {
-                        $out[(string) $r['tbl']][] = ['name' => (string) $r['name'], 'definition' => 'CHECK (' . $r['clause'] . ')'];
+                        $out[(string) $r['tbl']][] = ['name' => (string) $r['name'], 'definition' => 'CHECK (' . MySqlCatalog::expression((string) $r['clause']) . ')'];
                     }
                     break;
                 case 'pgsql':
@@ -221,6 +224,22 @@ final class SchemaReader
                     SELECT 1 FROM information_schema.COLUMNS col
                     WHERE col.TABLE_SCHEMA = cc.CONSTRAINT_SCHEMA AND col.TABLE_NAME = cc.TABLE_NAME
                       AND col.COLUMN_NAME = cc.CONSTRAINT_NAME)";
+    }
+
+    /** @return array<string,string> table => PARTITION BY clause */
+    private function mysqlPartitioning(): array
+    {
+        $out = [];
+        foreach ($this->fetch(
+            "SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND CREATE_OPTIONS LIKE '%partitioned%'",
+            [(string) $this->db->currentDatabase()],
+        ) as $r) {
+            // the clause starts its own line; line breaks in comments are escaped
+            if (preg_match('/\n(?:\/\*!\d+)? (PARTITION BY .*?)(?: \*\/)?$/s', (string) $this->ddl((string) $r['name'], 'table'), $m)) {
+                $out[(string) $r['name']] = $m[1];
+            }
+        }
+        return $out;
     }
 
     /** Whether an information_schema table has a column (differs between server versions). */

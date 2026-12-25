@@ -100,7 +100,7 @@ final class TablePlanner
             }
             $d = $this->definitions->indexDef($ix, $name);
             if ($d === null) {
-                $raw[] = $this->definitions->indexDdl($ix);
+                $raw[] = $this->definitions->indexDdl($ix, $name);
             } else {
                 $indexes[] = $d;
             }
@@ -111,10 +111,17 @@ final class TablePlanner
                 $foreignKeys[] = $this->definitions->fkDef($fk, $this->src);
             }
         }
+        $primaryKey = $this->definitions->primaryKeyDef($name);
+        $isPlain = $primaryKey === null || (array_filter($primaryKey['desc']) === [] && $primaryKey['deferrable'] === null);
+        if (!$isPlain && $this->driver === 'mysql') { // in the table itself: AUTO_INCREMENT needs its key
+            $indexes[] = $primaryKey;
+        } elseif (!$isPlain) {
+            $raw = array_merge($this->db->buildAlterTable($name, ['add_index' => [$primaryKey]]), $raw);
+        }
         $this->script->emit('create_table', $this->db->buildCreateTable([
             'name' => $name,
             'columns' => $columns,
-            'primary_key' => $this->src->primaryKey($name),
+            'primary_key' => $isPlain ? $this->src->primaryKey($name) : [],
             'indexes' => $indexes,
             'foreign_keys' => $foreignKeys,
             'options' => $this->definitions->tableOptions($table),
@@ -138,7 +145,7 @@ final class TablePlanner
             $spec['drop'][] = (string) $c['object'];
         }
         foreach ($this->changes->in($table, 'option_changed') as $c) {
-            foreach ((array) $c['fields'] as $f) {
+            foreach (array_diff((array) $c['fields'], ['partitioning']) as $f) {
                 $spec['options'][$f] = $c['after'][$f] ?? null;
             }
         }
@@ -177,11 +184,7 @@ final class TablePlanner
         $raw = [];
         foreach ($this->changes->in($table, 'index_added', 'index_changed') as $c) {
             if ($c['object'] === 'PRIMARY' || !empty($c['after']['primary'])) {
-                $indexes[] = [
-                    'primary' => true,
-                    'columns' => $this->src->primaryKey($table),
-                    'name' => $this->driver === 'pgsql' ? $this->src->primaryIndexName($table) : null,
-                ];
+                $indexes[] = $this->definitions->primaryKeyDef($table);
                 continue;
             }
             $ix = $this->sourceIndex($table, (string) $c['after']['name']);
@@ -190,7 +193,7 @@ final class TablePlanner
             }
             $d = $this->definitions->indexDef($ix, $table);
             if ($d === null) {
-                $raw[] = $this->definitions->indexDdl($ix);
+                $raw[] = $this->definitions->indexDdl($ix, $table);
             } else {
                 $indexes[] = $d;
             }

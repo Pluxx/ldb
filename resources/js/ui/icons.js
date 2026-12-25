@@ -14,7 +14,7 @@ import {
   Maximize2, Menu, Minus, Monitor, Moon, Move, Network, Pause, Pencil, Pin, PinOff, Play, Plug, Plus, RefreshCw, ChartLine,
   Rows3, Save, ScrollText, Search, Server, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Square,
   SquareFunction, SquareTerminal, Sun, Table, Table2, TextSearch, Timer, Trash2, TriangleAlert,
-  UnfoldHorizontal, FoldHorizontal,
+  UnfoldHorizontal, FoldHorizontal, PanelLeftClose, PanelLeftOpen,
   GitCompareArrows, Unplug, Upload, Users, WandSparkles, Workflow, Wrench, X, Zap,
   ZoomIn, ZoomOut,
 } from 'lucide';
@@ -40,11 +40,11 @@ const ICONS = {
   function: SquareFunction, terminal: SquareTerminal, sun: Sun, table: Table, 'table-2': Table2,
   'text-search': TextSearch, timer: Timer, trash: Trash2, warning: TriangleAlert, unplug: Unplug,
   upload: Upload, users: Users, wand: WandSparkles, workflow: Workflow, wrench: Wrench, x: X, zap: Zap,
-  'zoom-in': ZoomIn, 'zoom-out': ZoomOut,
+  'panel-left-close': PanelLeftClose, 'panel-left-open': PanelLeftOpen, 'zoom-in': ZoomIn, 'zoom-out': ZoomOut,
 };
 
 /** Icons that point in a reading direction and must be mirrored in RTL layouts. */
-const DIRECTIONAL = new Set(['arrow-left', 'arrow-right', 'chevron-left', 'chevron-right', 'chevrons-left', 'chevrons-right', 'log-out', 'external-link']);
+const DIRECTIONAL = new Set(['arrow-left', 'arrow-right', 'chevron-left', 'chevron-right', 'chevrons-left', 'chevrons-right', 'log-out', 'external-link', 'panel-left-close', 'panel-left-open']);
 
 /**
  * Create an inline SVG icon (decorative: aria-hidden). Directional icons get
@@ -61,8 +61,6 @@ export function icon(name, className = '') {
   el.setAttribute('aria-hidden', 'true');
   el.setAttribute('focusable', 'false');
   el.setAttribute('stroke-width', '1.75');
-  el.setAttribute('stroke-linecap', 'square'); // square ends and corners, like the rest of the interface
-  el.setAttribute('stroke-linejoin', 'miter');
   return el;
 }
 

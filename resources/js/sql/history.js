@@ -5,8 +5,15 @@
  * @module sql/history
  */
 
-/** Normalize SQL for grouping: collapse whitespace, lower-case. Literals are NOT normalized. */
-export const normalizeSql = (sql) => String(sql ?? '').trim().replace(/\s+/g, ' ').replace(/\s*;+$/, '').toLowerCase();
+/** Comments, backslashes and dollar quotes: the simple split below could mistake text for keywords. */
+const HARD_TO_SPLIT = /--|\/\*|#|\\|\$\w*\$/;
+
+/** Normalize SQL for grouping: collapse whitespace, lower-case. Quoted text (literals, names) stays as it is. */
+export function normalizeSql(sql) {
+  const text = String(sql ?? '').trim().replace(/\s*;+$/, '');
+  if (HARD_TO_SPLIT.test(text)) return text;
+  return text.replace(/'[^']*'|"[^"]*"|`[^`]*`|[^'"`]+|['"`]/g, (part) => (/^['"`]/.test(part) ? part : part.replace(/\s+/g, ' ').toLowerCase()));
+}
 
 /**
  * Row count of an execute response: rows returned for result sets, rows affected otherwise,

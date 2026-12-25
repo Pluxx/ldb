@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ldb\Tests\Unit\Import;
 
+use Ldb\Export\CsvExporter;
 use Ldb\Import\CsvImporter;
 use Ldb\Tests\Unit\Support\FakeSqliteDriver;
 use PHPUnit\Framework\TestCase;
@@ -118,5 +119,25 @@ final class CsvImporterTest extends TestCase
         foreach (['UTF-8', 'UTF-16LE', 'SJIS-win', 'eucJP-win', 'GB18030', 'BIG-5', 'UHC', 'Windows-1258', 'Windows-1251', 'KOI8-R', 'ISO-8859-15'] as $id) {
             $this->assertContains($id, $ids);
         }
+    }
+
+    public function testExportedCellsComeBackUnchanged(): void
+    {
+        $values = ['', "'", "'x", '-abc', "'-abc", "''=1", '-5', "'-5", '=1+1', "\tx", "\r", 'base64:AA==', "a,\"b\"\n"];
+        $pdo = $this->db->pdo();
+        $pdo->exec('CREATE TABLE source (name TEXT)');
+        foreach ($values as $value) {
+            $pdo->prepare('INSERT INTO source VALUES (?)')->execute([$value]);
+        }
+        $out = fopen('php://memory', 'w+');
+        (new CsvExporter($this->db, []))->export(['source'], $out);
+        rewind($out);
+        $csv = (string) stream_get_contents($out);
+
+        $this->assertSame([], $this->imp($csv)['errors']);
+        $this->assertSame($values, $this->names());
+        $this->assertStringContainsString("\n'=1+1\n", $csv, 'still protected against formulas');
+        $this->imp("id,name\n99,'-abc\n", ['excel_safe' => false]);
+        $this->assertSame("'-abc", $pdo->query('SELECT name FROM t WHERE id = 99')->fetchColumn());
     }
 }

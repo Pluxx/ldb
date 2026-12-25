@@ -32,7 +32,7 @@ final class MySqlTableDdl extends AbstractTableDdl
         }
         foreach ((array) ($definition['indexes'] ?? []) as $ix) {
             if (!empty($ix['primary'])) {
-                $lines[] = '  PRIMARY KEY (' . $this->indexColumns((array) $ix['columns']) . ')';
+                $lines[] = '  PRIMARY KEY (' . $this->indexColumns((array) $ix['columns'], (array) ($ix['desc'] ?? [])) . ')';
                 continue;
             }
             $lines[] = '  ' . $this->indexSql($ix);
@@ -45,6 +45,9 @@ final class MySqlTableDdl extends AbstractTableDdl
         if ($opts) {
             $sql .= ' ' . implode(' ', $opts);
         }
+        if (!empty($definition['options']['partitioning'])) {
+            $sql .= "\n" . $definition['options']['partitioning'];
+        }
         return [$sql];
     }
 
@@ -54,6 +57,7 @@ final class MySqlTableDdl extends AbstractTableDdl
         foreach ((array) ($spec['drop_fk'] ?? []) as $n) {
             $dropForeignKeys[] = 'DROP FOREIGN KEY ' . $this->db->quoteIdentifier((string) $n);
         }
+        $spec['modify'] = $this->withKeptAttributes($table, (array) ($spec['modify'] ?? []));
         $clauses = $this->alterClauses($spec);
         $addForeignKeys = [];
         foreach ((array) ($spec['add_fk'] ?? []) as $fk) {
@@ -66,6 +70,39 @@ final class MySqlTableDdl extends AbstractTableDdl
             }
         }
         return $out;
+    }
+
+    /**
+     * Changed columns with the attributes of the current column that the structure form does not know.
+     * @param array<int,array> $modify
+     * @return array<int,array>
+     */
+    private function withKeptAttributes(string $table, array $modify): array
+    {
+        $current = null;
+        foreach ($modify as $i => $m) {
+            $def = (array) ($m['definition'] ?? []);
+            if (array_key_exists('attributes', $def)) {
+                continue;
+            }
+            $current = $current ?? array_column($this->mysql->tableInfo($table)['columns'], 'attributes', 'name');
+            $old = (string) ($m['column'] ?? ($def['name'] ?? ''));
+            $attributes = $current[$old] ?? [];
+            if (isset($attributes['check'], $def['name']) && $def['name'] !== '') {
+                $attributes['check'] = $this->renameInExpression($attributes['check'], $old, (string) $def['name']);
+            }
+            $modify[$i]['definition'] = $def + ['attributes' => $attributes];
+        }
+        return $modify;
+    }
+
+    private function renameInExpression(string $expression, string $old, string $new): string
+    {
+        return (string) preg_replace_callback(
+            '/\'(?:[^\'\\\\]|\\\\.|\'\')*\'|`(?:[^`]|``)*`/s',
+            fn(array $m): string => strcasecmp($m[0], $this->db->quoteIdentifier($old)) === 0 ? $this->db->quoteIdentifier($new) : $m[0],
+            $expression,
+        );
     }
 
     /** Everything but foreign keys: columns, indexes and table options go into one ALTER TABLE. @return string[] */
@@ -91,7 +128,7 @@ final class MySqlTableDdl extends AbstractTableDdl
         }
         foreach ((array) ($spec['add_index'] ?? []) as $ix) {
             $clauses[] = 'ADD ' . (!empty($ix['primary'])
-                ? 'PRIMARY KEY (' . $this->indexColumns((array) $ix['columns']) . ')'
+                ? 'PRIMARY KEY (' . $this->indexColumns((array) $ix['columns'], (array) ($ix['desc'] ?? [])) . ')'
                 : $this->indexSql($ix));
         }
         return array_merge($clauses, $this->tableOptionsSql((array) ($spec['options'] ?? [])));
@@ -102,8 +139,12 @@ final class MySqlTableDdl extends AbstractTableDdl
         $name = (string) ($col['name'] ?? '');
         $sql = $this->db->quoteIdentifier($name) . ' ' . $this->renderType($col);
         $type = strtolower((string) ($col['type'] ?? ''));
+        $attributes = (array) ($col['attributes'] ?? []);
         if (!empty($col['unsigned']) && preg_match('/int|dec|numeric|float|double|real/', $type)) {
-            $sql .= ' UNSIGNED';
+            $sql .= ' UNSIGNED' . (!empty($attributes['zerofill']) ? ' ZEROFILL' : '');
+        }
+        if (!empty($attributes['compressed']) && $this->mysql->isMariaDb() && preg_match('/^(var|tiny|medium|long)?(char|binary|text|blob)$/', $type)) {
+            $sql .= ' COMPRESSED';
         }
         if (!empty($col['collation'])) {
             if (preg_match('/char|text|enum|set/', $type)) {
@@ -135,10 +176,16 @@ final class MySqlTableDdl extends AbstractTableDdl
                 $sql .= ' AUTO_INCREMENT';
             }
         }
+        if (!empty($attributes['invisible'])) {
+            $sql .= ' INVISIBLE';
+        }
+        if (isset($attributes['srid']) && !$this->mysql->isMariaDb() && preg_match('/^(geometry|point|linestring|polygon|multi\w+|geom\w*collection)$/', $type)) {
+            $sql .= ' SRID ' . (int) $attributes['srid'];
+        }
         if (isset($col['comment']) && $col['comment'] !== null && $col['comment'] !== '') {
             $sql .= ' COMMENT ' . $this->db->quoteLiteral((string) $col['comment']);
         }
-        return $sql;
+        return $sql . (isset($attributes['check']) ? ' CHECK (' . $attributes['check'] . ')' : '');
     }
 
     private function positionSql(array $def): string
@@ -162,6 +209,9 @@ final class MySqlTableDdl extends AbstractTableDdl
                 return ' DEFAULT ' . $v;
             }
         }
+        if ($kind === 'value' && MySqlCatalog::isBinaryType($type) && preg_match('/^0x(?:[0-9a-f]{2})+$/i', (string) ($col['default'] ?? ''))) {
+            return ' DEFAULT ' . $col['default'];
+        }
         if ($kind === 'expression') {
             $e = trim((string) ($col['default'] ?? ''));
             if ($e === '') {
@@ -176,11 +226,14 @@ final class MySqlTableDdl extends AbstractTableDdl
         return parent::renderDefaultClause($col);
     }
 
-    /** Index column list supporting prefix lengths ("col(10)") and expressions "(expr)". */
-    private function indexColumns(array $cols): string
+    /**
+     * Index column list supporting prefix lengths ("col(10)") and expressions "(expr)".
+     * @param bool[] $desc per column
+     */
+    private function indexColumns(array $cols, array $desc = []): string
     {
         $out = [];
-        foreach ($cols as $c) {
+        foreach (array_values($cols) as $i => $c) {
             $c = (string) $c;
             if ($c !== '' && $c[0] === '(') {
                 if (!$this->mysql->since('8.0.13', null)) {
@@ -192,6 +245,7 @@ final class MySqlTableDdl extends AbstractTableDdl
             } else {
                 $out[] = $this->db->quoteIdentifier($c);
             }
+            $out[$i] .= !empty($desc[$i]) ? ' DESC' : '';
         }
         return implode(', ', $out);
     }
@@ -204,7 +258,8 @@ final class MySqlTableDdl extends AbstractTableDdl
             $type = !empty($ix['unique']) ? 'UNIQUE' : '';
         }
         return ($type !== '' ? $type . ' ' : '') . 'INDEX' . (!empty($ix['name']) ? ' ' . $this->db->quoteIdentifier((string) $ix['name']) : '')
-            . ' (' . $this->indexColumns((array) $ix['columns']) . ')';
+            . ' (' . $this->indexColumns((array) $ix['columns'], (array) ($ix['desc'] ?? [])) . ')'
+            . (!empty($ix['invisible']) ? ($this->mysql->isMariaDb() ? ' IGNORED' : ' INVISIBLE') : '');
     }
 
     private function fkSql(array $fk): string

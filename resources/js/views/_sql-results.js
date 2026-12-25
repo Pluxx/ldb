@@ -123,7 +123,7 @@ export function createResultsPane({ conn, readOnly, quote, dialect, canCancel, a
   function renderRun(r) {
     const items = r.items;
     const tabsEl = items.length > 1 ? createTabs({
-      variant: 'pill',
+      variant: 'segments',
       ariaLabel: t('sql.results'),
       className: 'border-b border-border px-2 py-1 overflow-x-auto',
       items: items.map((q, i) => ({ id: String(i), label: q.label || (q.error ? t('sql.resultError', { n: i + 1 }) : t('sql.resultN', { n: i + 1 })), icon: q.error ? 'circle-alert' : q.is_result_set ? 'table-2' : 'check', badge: q.is_result_set ? fmtNumber(q.rows.length) : null })),
@@ -143,7 +143,7 @@ export function createResultsPane({ conn, readOnly, quote, dialect, canCancel, a
     return h('div', { class: 'flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-xs' },
       resultBadges(q, r, readOnly),
       h('span', { class: 'flex items-center gap-1 text-muted tabular-nums' }, icon('timer', 'size-3.5'), fmtDuration(q.time_ms)),
-      h('code', { class: 'min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted', dir: 'ltr', title: q.sql }, q.sql),
+      h('code', { class: 'min-w-0 flex-1 truncate font-mono text-xs text-muted', dir: 'ltr', title: q.sql }, q.sql),
       // several result sets: each set has its own export menu (set 1's also offers the server export)
       q.is_result_set && !q.error && !q.more_results?.length ? exportButton(q) : null);
   }

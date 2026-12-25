@@ -131,6 +131,11 @@ final class MigrationPlanner
                     $script->warn('generated_unsupported', ['table' => $table, 'column' => $c['object']], $id);
                 }
                 return;
+            case 'option_changed':
+                if (in_array('partitioning', (array) $c['fields'], true)) {
+                    $script->warn('partitioning_unsupported', ['table' => $table], $id);
+                }
+                return;
             case 'column_added':
                 $col = $this->src->column($table, (string) $c['object']);
                 if ($this->driver === 'pgsql' && $col !== null && Normalizer::generated($col) !== null) {

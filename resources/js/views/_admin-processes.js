@@ -55,7 +55,7 @@ function processRow(r, col, onKill) {
     r.map((v, i) => {
       if (i === col.query && v) {
         return h('td', { class: 'max-w-[24rem]' }, h('button', {
-          type: 'button', class: 'block max-w-full truncate text-start font-mono text-[12px] hover:text-accent', dir: 'ltr', title: String(v),
+          type: 'button', class: 'link block max-w-full truncate text-start font-mono text-xs', dir: 'ltr', title: String(v),
           onClick: () => viewerDialog({ title: t('admin.proc.query', { id: r[col.id] }), text: String(v), language: 'sql' }),
         }, String(v)));
       }

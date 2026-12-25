@@ -39,7 +39,7 @@ async function copyDatabase(conn, db, target, dropSource) {
 /** Objects that could not be copied. `kept`: the source database was not dropped because of them. */
 function showSkipped(db, res, kept) {
   if (!res?.skipped?.length) return;
-  const list = h('ul', { class: 'divide-y divide-border border border-border text-[13px]' },
+  const list = h('ul', { class: 'divide-y divide-border rounded-lg border border-border text-[13px]' },
     res.skipped.map((s) => h('li', { class: 'px-3 py-2' },
       h('div', { class: 'font-medium' }, h('span', { class: 'badge me-2' }, s.type), h('span', { dir: 'auto' }, s.name)),
       h('div', { class: 'mt-0.5 break-words text-xs text-muted', dir: 'auto' }, s.error))));
@@ -75,7 +75,7 @@ function nameOperation(o) {
     if (!target || target === o.db) { err.set(t('dbOps.nameInvalid')); return; }
     try { await o.run(target); } catch (e) { toastError(e); }
   }));
-  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') o.button.click(); });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); o.button.click(); } });
   return h('div', { class: 'space-y-2' },
     h('h3', { class: 'text-[13.5px] font-medium' }, o.title),
     h('p', { class: 'text-[12.5px] text-muted' }, o.desc),
@@ -156,7 +156,7 @@ export function dangerZone({ conn, db, info }) {
     } catch (e) { toastError(e); }
   }));
   return h('section', { class: 'card space-y-3 border-danger/40 p-4', 'aria-labelledby': 'dbs-h-danger' },
-    h('h2', { id: 'dbs-h-danger', class: 'flex items-center gap-2 text-[14px] font-semibold text-danger' }, icon('warning'), t('dbOps.danger.title')),
+    h('h2', { id: 'dbs-h-danger', class: 'flex items-center gap-2 text-[15px] font-semibold text-danger' }, icon('warning'), t('dbOps.danger.title')),
     h('div', { class: 'flex flex-col gap-2 sm:flex-row sm:items-center' },
       h('div', { class: 'min-w-0 flex-1' }, h('div', { class: 'text-[13.5px] font-medium' }, t('server.dropDb')), h('p', { class: 'text-[12.5px] text-muted' }, info.login_database ? t('dbOps.danger.dropLoginDb') : t('dbOps.danger.dropDesc'))),
       dropBtn));

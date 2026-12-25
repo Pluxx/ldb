@@ -129,8 +129,8 @@ export function on(target, type, fn, opts) {
   return () => target.removeEventListener(type, fn, opts);
 }
 
-/** The user asked for less motion (CSS transitions are switched off in app.css; check this for element.animate()). */
-export const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Nothing may move (ui/motion.js). The styles read the same attribute; check this for element.animate(). */
+export const reducedMotion = () => document.documentElement.dataset.motion === 'off';
 
 /**
  * Remove an element after its exit animation: `.is-leaving` (app.css) starts it, or a transition is

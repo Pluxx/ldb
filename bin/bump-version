@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: bin/bump-version <x.y.z>   (updates src/Version.php and package.json)
+# Usage: bin/bump-version <x.y.z>   (updates src/Version.php, package.json and package-lock.json)
 set -eu
 cd "$(dirname "$0")/.."
 v="${1:-}"
@@ -9,7 +9,8 @@ case "$v" in
 esac
 sed -i.bak "s/\(const VERSION = '\)[^']*'/\1$v'/" src/Version.php
 sed -i.bak "s/^\(  \"version\": \)\"[^\"]*\"/\1\"$v\"/" package.json
-rm -f src/Version.php.bak package.json.bak
+sed -i.bak "1,9s/^\( *\"version\": \)\"[^\"]*\"/\1\"$v\"/" package-lock.json
+rm -f src/Version.php.bak package.json.bak package-lock.json.bak
 grep -n "const VERSION" src/Version.php
 grep -n '"version"' package.json
 echo "Remember: move [Unreleased] in CHANGELOG.md to [$v], commit, then tag v$v."

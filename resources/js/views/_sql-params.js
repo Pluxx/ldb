@@ -60,7 +60,7 @@ export async function askParams(sql, dialect, last) {
     body: h('form', { class: 'space-y-4', novalidate: true, onSubmit: (e) => { e.preventDefault(); submit(); } },
       fields.map((f) => f.el), h('button', { type: 'submit', hidden: true, tabindex: '-1' })),
     actions: [
-      h('button', { type: 'button', class: 'btn btn-ghost', onClick: () => m.close(null) }, t('common.cancel')),
+      h('button', { type: 'button', class: 'btn', onClick: () => m.close(null) }, t('common.cancel')),
       h('button', { type: 'button', class: 'btn btn-primary', onClick: submit }, t('sql.run')),
     ],
     initialFocus: fields[0].input,

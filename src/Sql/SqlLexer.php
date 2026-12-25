@@ -86,13 +86,18 @@ final class SqlLexer
 
     /**
      * Minimal lexer. Tokens: ['w', WORD] unquoted word (upper-cased), ['p', char] punctuation,
-     * ['q', NAME] quoted identifier (upper-cased content), ['s', ''] string literal, ['n', ''] number.
+     * ['q', NAME] quoted identifier (upper-cased content), ['s', ''] string literal, ['n', ''] number,
+     * ['u', ''] PostgreSQL U&"…" identifier (its escapes hide the real name).
      * Comments and whitespace are dropped.
      * @param array<string,bool> $o
      * @return array<int,array{0:string,1:string}>
      */
     public function tokenize(string $sql, array $o): array
     {
+        if ($this->dialect === 'sqlsrv') {
+            // Many non-ASCII characters separate words there (no-break space, zero-width space, €); no keyword contains one.
+            $sql = (string) preg_replace('/[\x80-\xFF]/', ' ', $sql);
+        }
         $tokens = [];
         $len = strlen($sql);
         $i = 0;
@@ -108,8 +113,8 @@ final class SqlLexer
             if ($c === '-' && $n === '-') {
                 $after = $i + 2 < $len ? $sql[$i + 2] : '';
                 if (!$o['strictDash'] || $after === '' || ctype_space($after)) {
-                    $end = strpos($sql, "\n", $i);
-                    $i = $end === false ? $len : $end + 1;
+                    // SQL Server and PostgreSQL also end the comment at a lone carriage return.
+                    $i += strcspn($sql, $this->hasStrictTokens() ? "\r\n" : "\n", $i) + 1;
                     continue;
                 }
             }
@@ -174,8 +179,18 @@ final class SqlLexer
                     $tokens[] = ['s', ''];
                     continue;
                 }
+                if ($word === 'U' && $o['estring'] && substr($sql, $j, 2) === '&"') {
+                    $i = $this->skipQuoted($sql, $j + 1, $len, '"', false);
+                    $tokens[] = ['u', ''];
+                    continue;
+                }
                 $tokens[] = ['w', $word];
                 $i = $j;
+                continue;
+            }
+            if (ctype_digit($c) && $this->hasStrictTokens() && preg_match('/\G(0x[0-9A-F]*|\d+(\.\d*)?(E[+-]?\d*)?)/i', $sql, $m, 0, $i)) {
+                $tokens[] = ['n', '']; // "1DELETE" is a number and a word
+                $i += strlen($m[0]);
                 continue;
             }
             if (ctype_digit($c)) {
@@ -191,6 +206,12 @@ final class SqlLexer
             $i++;
         }
         return $tokens;
+    }
+
+    /** A number ends where its digits end. (In MySQL a name may start with digits.) */
+    private function hasStrictTokens(): bool
+    {
+        return $this->dialect === 'sqlsrv' || $this->dialect === 'pgsql';
     }
 
     /** Position after a quoted run starting at $i (opening char at $i). Unterminated → end. */

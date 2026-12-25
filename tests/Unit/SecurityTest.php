@@ -77,6 +77,9 @@ final class SecurityTest extends TestCase
             'after comment' => ["/* hi */ -- there\n ATTACH 'x' AS y"],
             'explain' => ["EXPLAIN QUERY PLAN ATTACH 'x' AS y"],
             'second statement' => ["SELECT 1; ATTACH 'x' AS y"],
+            'after byte order mark' => ["\xEF\xBB\xBFATTACH 'x' AS y"],
+            'byte order mark in second statement' => ["SELECT 1;\xEF\xBB\xBF ATTACH 'x' AS y"],
+            'vacuum into after byte order mark' => ["\xEF\xBB\xBFVACUUM INTO 'x'"],
             'vacuum into' => ["VACUUM INTO '/var/www/html/public/x.php'"],
             'vacuum schema into' => ['VACUUM main INTO "f"'],
         ];
@@ -237,6 +240,27 @@ final class SecurityTest extends TestCase
         $safe->hit('k');
         $safe->hit('k');
         $this->assertTrue($safe->tooManyAttempts('k'));
+
+        // A success forgives only the attempts at the same login, and every attempt counts up front.
+        $limiter = new RateLimiter(3, 60, $dir . '/rl');
+        $this->assertTrue($limiter->reserve('ip', 'victim'));
+        $this->assertTrue($limiter->reserve('ip', 'victim'));
+        $this->assertTrue($limiter->reserve('ip', 'own'));
+        $this->assertFalse($limiter->reserve('ip', 'victim'));
+        $start = microtime(true);
+        $this->assertFalse($limiter->reserve('ip', 'victim', 0.2), 'waits for running attempts, then refuses');
+        $this->assertGreaterThan(0.15, microtime(true) - $start);
+        foreach (['victim', 'victim', 'own'] as $tag) {
+            $limiter->settle('ip', $tag);
+        }
+        $start = microtime(true);
+        $this->assertFalse($limiter->reserve('ip', 'victim', 2.0));
+        $this->assertLessThan(1.0, microtime(true) - $start, 'does not wait for failed attempts');
+        $limiter->forgive('ip', 'own');
+        $this->assertTrue($limiter->reserve('ip', 'own'));
+        $limiter->release('ip', 'own');
+        $this->assertTrue($limiter->reserve('ip', 'victim'));
+        $this->assertFalse($limiter->reserve('ip', 'own'));
 
         if (DIRECTORY_SEPARATOR === '/' && function_exists('posix_geteuid')) {
             mkdir($dir . '/shared', 0777);

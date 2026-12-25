@@ -222,14 +222,21 @@ final class TwoFactorLoginTest extends TestCase
         [$status, $body] = $this->call($config, 'auth.verify2fa', ['code' => Totp::code($secret, time())]);
         $this->assertSame(429, $status, 'identity locked out even with the right code');
         $this->assertSame('rate_limited', $body['error']['code']);
+        for ($i = 0; $i < 5; $i++) {
+            $this->call($config, 'auth.verify2fa', ['code' => $wrong]);
+        }
+        [$status] = $this->login($config);
+        $this->assertSame(200, $status, 'refused codes do not fill the limit of the IP address');
 
         // Wrong codes count toward the per-IP login limiter as well.
         $ipConfig = $this->config(['login_max_attempts' => 2, 'rate_limit_dir' => $this->dir . '/rl2']);
         $this->login($ipConfig);
         $this->call($ipConfig, 'auth.verify2fa', ['code' => $wrong]);
         $this->call($ipConfig, 'auth.verify2fa', ['code' => $wrong]);
+        $start = microtime(true);
         [$status, $body] = $this->login($ipConfig);
         $this->assertSame('rate_limited', $body['error']['code']);
+        $this->assertLessThan(1.5, microtime(true) - $start, 'nobody waits for a code that was wrong');
     }
 
     public function testPolicyForcesEnrollment(): void

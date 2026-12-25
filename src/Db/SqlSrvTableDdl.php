@@ -102,11 +102,21 @@ final class SqlSrvTableDdl extends AbstractTableDdl
             $out = array_merge($out, $this->changeComment($this->tableComment($oid), $opts['comment'], $table, null));
         }
         if (isset($opts['auto_increment']) && $opts['auto_increment'] !== '') {
-            $out[] = 'DBCC CHECKIDENT (' . $this->sqlSrv->nLiteral($this->sqlSrv->schemaName() . '.' . $table) . ', RESEED, '
-                . ((int) $opts['auto_increment'] - 1) . ')';
+            $out[] = 'DBCC CHECKIDENT (' . $this->sqlSrv->nLiteral($this->db->quoteTable($table)) . ', RESEED, '
+                . $this->reseedValue($oid, (int) $opts['auto_increment']) . ')';
         }
         $this->db->forgetTableInfo();
         return $out;
+    }
+
+    /** RESEED sets the last used value, but the next one in a table that had no row since its creation or TRUNCATE. */
+    private function reseedValue(int $oid, int $next): int
+    {
+        $identity = $this->db->fetchOne(
+            'SELECT CAST(last_value AS bigint) AS last_value, CAST(increment_value AS bigint) AS incr FROM sys.identity_columns WHERE object_id = ?',
+            [$oid],
+        );
+        return $identity === null || $identity['last_value'] === null ? $next : $next - (int) $identity['incr'];
     }
 
     /** Constraints (primary key, unique) are dropped as such; the name "PRIMARY" stands for the primary key. */
@@ -137,29 +147,103 @@ final class SqlSrvTableDdl extends AbstractTableDdl
             throw new ApiException('SQL Server cannot add or remove IDENTITY on an existing column; recreate the column instead', 'bad_request', 400);
         }
         $old = (string) $cur['name'];
-        $alter = 'ALTER TABLE ' . $this->db->quoteTable($table) . ' ';
-        $out = [$alter . 'ALTER COLUMN ' . $this->columnSql(['name' => $old] + $def, false)];
-
-        $newDefault = empty($def['auto_increment']) ? $this->defaultSql($def) : null;
-        $curDefault = $cur['default_def'] !== null ? SqlSrvCatalog::stripParens((string) $cur['default_def']) : null;
-        if ($newDefault !== $curDefault) {
-            if ($cur['default_name'] !== null) {
-                $out[] = $alter . 'DROP CONSTRAINT ' . $this->db->quoteIdentifier((string) $cur['default_name']);
-            }
-            if ($newDefault !== null) {
-                $out[] = $alter . 'ADD CONSTRAINT ' . $this->db->quoteIdentifier(substr('DF_' . $table . '_' . $old, 0, 128))
-                    . ' DEFAULT ' . $newDefault . ' FOR ' . $this->db->quoteIdentifier($old);
-            }
+        $newName = isset($def['name']) && $def['name'] !== '' ? (string) $def['name'] : $old;
+        if ($cur['is_computed'] || trim((string) ($def['generated'] ?? '')) !== '') {
+            return $this->modifyComputedColumn($table, $cur, ['name' => $newName] + $def);
         }
+        $out = $this->changeTypeAndDefault($table, $cur, ['name' => $old] + $def);
         if (array_key_exists('comment', $def)) {
             $out = array_merge($out, $this->changeComment($cur['comment'], $def['comment'], $table, $old));
         }
-        $newName = isset($def['name']) && $def['name'] !== '' ? (string) $def['name'] : $old;
         if ($newName !== $old) {
-            $out[] = 'EXEC sp_rename ' . $this->sqlSrv->nLiteral($this->sqlSrv->schemaName() . '.' . $table . '.' . $old) . ', '
-                . $this->sqlSrv->nLiteral($newName) . ", N'COLUMN'";
+            $column = $this->db->quoteTable($table) . '.' . $this->db->quoteIdentifier($old);
+            $out[] = 'EXEC sp_rename ' . $this->sqlSrv->nLiteral($column) . ', ' . $this->sqlSrv->nLiteral($newName) . ", N'COLUMN'";
         }
         return $out;
+    }
+
+    /**
+     * ALTER COLUMN and default constraint changes, as far as needed: a primary key or index blocks even
+     * an ALTER COLUMN that changes little, a default constraint blocks a change of the type.
+     * @return string[]
+     */
+    private function changeTypeAndDefault(string $table, array $cur, array $def): array
+    {
+        $alter = 'ALTER TABLE ' . $this->db->quoteTable($table) . ' ';
+        $column = $this->db->quoteIdentifier((string) $cur['name']);
+        $def += ['collation' => $cur['collation_name'] !== $cur['db_collation'] ? $cur['collation_name'] : null];
+        $typeChanges = $this->typeKey($def, $cur) !== $this->currentTypeKey($cur);
+        $nullable = $this->isNullable($def);
+
+        $default = empty($def['auto_increment']) ? $this->defaultSql($def) : null;
+        $currentDefault = $cur['default_def'] !== null ? SqlSrvCatalog::stripParens((string) $cur['default_def']) : null;
+        $defaultChanges = self::withoutNationalPrefix($default) !== self::withoutNationalPrefix($currentDefault);
+        $name = (string) ($cur['default_name'] ?? mb_substr('DF_' . $table . '_' . $cur['name'], 0, 128, 'UTF-8'));
+
+        $out = [];
+        if ($cur['default_name'] !== null && ($typeChanges || $defaultChanges)) {
+            $out[] = $alter . 'DROP CONSTRAINT ' . $this->db->quoteIdentifier($name);
+        }
+        if ($typeChanges || $nullable !== (bool) $cur['is_nullable']) {
+            $out[] = $alter . 'ALTER COLUMN ' . $column . ' ' . $this->typeSql($def) . $this->collationSql($def) . ($nullable ? ' NULL' : ' NOT NULL');
+        }
+        if ($default !== null && ($typeChanges || $defaultChanges)) {
+            $out[] = $alter . 'ADD CONSTRAINT ' . $this->db->quoteIdentifier($name)
+                . ' DEFAULT ' . ($defaultChanges ? $default : $currentDefault) . ' FOR ' . $column;
+        }
+        return self::inTransaction($out);
+    }
+
+    /**
+     * SQL Server can neither alter nor rename a computed column: it is dropped and added again (at the end of the table).
+     * @return string[]
+     */
+    private function modifyComputedColumn(string $table, array $cur, array $def): array
+    {
+        $expression = trim((string) ($def['generated'] ?? ''));
+        if (!$cur['is_computed'] || $expression === '') {
+            throw new ApiException('SQL Server cannot turn a column into a computed one or back; recreate the column instead', 'bad_request', 400);
+        }
+        $old = (string) $cur['name'];
+        $new = (string) $def['name'];
+        $comment = array_key_exists('comment', $def) ? $def['comment'] : $cur['comment'];
+        if ($new === $old && SqlSrvCatalog::stripParens($expression) === SqlSrvCatalog::stripParens((string) $cur['computed_def'])) {
+            return $this->changeComment($cur['comment'], $comment, $table, $old);
+        }
+        $alter = 'ALTER TABLE ' . $this->db->quoteTable($table) . ' ';
+        return self::inTransaction(array_merge(
+            [
+                $alter . 'DROP COLUMN ' . $this->db->quoteIdentifier($old),
+                $alter . 'ADD ' . $this->existingColumnSql(['name' => $new, 'computed_def' => '(' . $expression . ')'] + $cur),
+            ],
+            $this->changeComment(null, $comment, $table, $new),
+        ));
+    }
+
+    /** Statements that must not stop halfway: the connection closes after an error, which rolls them back. @return string[] */
+    private static function inTransaction(array $statements): array
+    {
+        return count($statements) > 1 ? array_merge(['BEGIN TRANSACTION'], $statements, ['COMMIT TRANSACTION']) : $statements;
+    }
+
+    /** Comparable type, length and collation of a ColumnDefinition. */
+    private function typeKey(array $def, array $cur): string
+    {
+        $collation = $cur['collation_name'] === null ? '' : (string) ($def['collation'] ?: $cur['db_collation']);
+        return strtolower($this->typeSql($def) . ' ' . $collation);
+    }
+
+    /** typeKey() of a SqlSrvCatalog::rawColumns() row. */
+    private function currentTypeKey(array $cur): string
+    {
+        $length = SqlSrvCatalog::lengthOf((string) $cur['type'], (int) $cur['max_length'], (int) $cur['precision'], (int) $cur['scale']);
+        return strtolower($cur['type'] . ($length !== null ? '(' . $length . ')' : '') . ' ' . $cur['collation_name']);
+    }
+
+    /** N'x' and 'x' are the same default. */
+    private static function withoutNationalPrefix(?string $default): ?string
+    {
+        return $default === null ? null : (string) preg_replace("/^N(?=')/", '', $default);
     }
 
     private function foreignKeySql(array $fk): string
@@ -174,7 +258,7 @@ final class SqlSrvTableDdl extends AbstractTableDdl
         $columns = (array) ($idx['columns'] ?? []);
         $unique = !empty($idx['unique']);
         $name = !empty($idx['name']) ? (string) $idx['name']
-            : substr(($unique ? 'UQ_' : 'IX_') . $table . '_' . implode('_', $columns), 0, 128);
+            : mb_substr(($unique ? 'UQ_' : 'IX_') . $table . '_' . implode('_', $columns), 0, 128, 'UTF-8');
         return 'CREATE ' . ($unique ? 'UNIQUE ' : '') . 'INDEX ' . $this->db->quoteIdentifier($name)
             . ' ON ' . $this->db->quoteTable($table) . ' (' . $this->db->columnList($columns) . ')';
     }
@@ -336,24 +420,27 @@ final class SqlSrvTableDdl extends AbstractTableDdl
         return null;
     }
 
-    private function columnSql(array $col, bool $withDefault = true): string
+    private function columnSql(array $col): string
     {
-        $name = (string) ($col['name'] ?? '');
-        $sql = $this->db->quoteIdentifier($name) . ' ' . $this->typeSql($col);
-        if (!empty($col['collation'])) {
-            $sql .= ' COLLATE ' . $this->db->assertWord((string) $col['collation'], 'collation');
+        $name = $this->db->quoteIdentifier((string) ($col['name'] ?? ''));
+        $expression = trim((string) ($col['generated'] ?? ''));
+        if ($expression !== '') {
+            return $name . ' AS (' . $expression . ')' . (preg_match('/\)\s*PERSISTED$/i', (string) ($col['extra'] ?? '')) ? ' PERSISTED' : '');
         }
-        if (!empty($col['auto_increment'])) {
-            $sql .= ' IDENTITY(1,1)';
-        }
-        $nullable = (!array_key_exists('nullable', $col) || !empty($col['nullable'])) && empty($col['auto_increment']);
-        $sql .= $nullable ? ' NULL' : ' NOT NULL';
-        if ($withDefault && empty($col['auto_increment'])) {
-            $d = $this->defaultSql($col);
-            if ($d !== null) {
-                $sql .= ' DEFAULT ' . $d;
-            }
-        }
-        return $sql;
+        $sql = $name . ' ' . $this->typeSql($col) . $this->collationSql($col)
+            . (!empty($col['auto_increment']) ? ' IDENTITY(1,1)' : '')
+            . ($this->isNullable($col) ? ' NULL' : ' NOT NULL');
+        $default = empty($col['auto_increment']) ? $this->defaultSql($col) : null;
+        return $sql . ($default !== null ? ' DEFAULT ' . $default : '');
+    }
+
+    private function collationSql(array $col): string
+    {
+        return !empty($col['collation']) ? ' COLLATE ' . $this->db->assertWord((string) $col['collation'], 'collation') : '';
+    }
+
+    private function isNullable(array $col): bool
+    {
+        return (!array_key_exists('nullable', $col) || !empty($col['nullable'])) && empty($col['auto_increment']);
     }
 }

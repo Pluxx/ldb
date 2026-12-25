@@ -30,13 +30,22 @@ test.describe('navigation', () => {
     await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('products');
   });
 
+  test('the Back button closes a dialog together with its page', async ({ page, conn }) => {
+    await go(page, routes.db(conn, DEMO_DB));
+    await go(page, routes.table(conn, DEMO_DB, null, 'products', 'insert'));
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(page).toHaveURL(new RegExp(`/db/${DEMO_DB}$`));
+  });
+
   test('Ctrl+K loads the palette on first use, closes it again and gives the focus back', async ({ page, conn }) => {
     test.skip(isMobile(page), 'keyboard shortcut');
     const loaded = [];
     page.on('request', (r) => { if (/chunks\/palette-/.test(r.url())) loaded.push(r.url()); });
     await go(page, routes.db(conn, DEMO_DB));
     expect(loaded).toEqual([]);
-    const search = page.getByRole('main').getByRole('searchbox').first();
+    const search = page.getByRole('main').getByRole('searchbox', { name: 'Filter tables' }); // not the one of the page before
     await search.focus();
     await page.keyboard.press('Control+k');
     await expect(palette(page).getByRole('option').first()).toBeVisible();
@@ -112,5 +121,34 @@ test.describe('navigation', () => {
     await answered;
     await expect(leaves).toHaveCount(before);
     await expect(sidebar.locator('.skeleton')).toHaveCount(0);
+  });
+
+  test('the sidebar closes to a rail, stays closed after a reload and finds from there @desktop-only', async ({ page, conn }) => {
+    await go(page, routes.db(conn, DEMO_DB));
+    const sidebar = page.locator('#sidebar');
+    const width = async () => (await sidebar.boundingBox()).width;
+    const toggle = sidebar.getByRole('button', { name: 'Toggle sidebar' });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect.poll(width).toBeLessThan(60);
+    await expect(sidebar.getByRole('treeitem').first()).toBeHidden(); // neither focusable nor read out
+    await page.reload();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(await width()).toBeLessThan(60);
+    await sidebar.getByRole('button', { name: 'Filter databases and tables' }).click();
+    await expect(sidebar.getByRole('searchbox')).toBeFocused();
+    await expect.poll(width).toBeGreaterThan(200);
+  });
+
+  test('animations can be switched off for good', async ({ page, conn }) => {
+    await go(page, routes.db(conn, DEMO_DB));
+    const motion = () => page.evaluate(() => document.documentElement.dataset.motion);
+    const before = await motion();
+    const other = before === 'on' ? 'off' : 'on';
+    await page.getByRole('button', { name: 'Theme' }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Animations' }).click();
+    expect(await motion()).toBe(other);
+    await page.reload();
+    expect(await motion()).toBe(other);
   });
 });

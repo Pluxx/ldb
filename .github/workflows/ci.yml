@@ -39,7 +39,7 @@ jobs:
       - run: composer install --no-interaction --no-progress --prefer-dist
       - name: Lint (php -l)
         run: |
-          find src public config tests -name '*.php' -print0 \
+          find src public config tests installer -name '*.php' -print0 \
             | xargs -0 -n1 -P4 sh -c 'php -l "$0" >/dev/null || { php -l "$0"; exit 255; }'
       - name: Coding style (PER-CS)
         if: matrix.php == '8.4'

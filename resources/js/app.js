@@ -9,6 +9,7 @@ import { appStore, bus } from './store.js';
 import { sanitizeNext, serverHint } from './share.js';
 import { setLocale, detectLocale, t } from './i18n/index.js';
 import { h } from './ui/dom.js';
+import { initMotion } from './ui/motion.js';
 import { initTheme } from './ui/theme.js';
 import { initScrollFocus } from './ui/scrollfocus.js';
 import { errorState } from './ui/feedback.js';
@@ -95,6 +96,7 @@ async function boot() {
       h('button', { type: 'button', class: 'btn', onClick: () => location.reload() }, 'Reload')));
     return;
   }
+  initMotion();
   initTheme();
   initScrollFocus();
   initPalette();

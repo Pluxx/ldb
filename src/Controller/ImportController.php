@@ -64,7 +64,20 @@ final class ImportController extends AbstractController
         // Importers look at the extension (e.g. .gz), so keep a sanitised one on the temp copy.
         $gz = (bool) preg_match('/\.gz$/i', (string) ($file['name'] ?? '')) || self::isGzip($tmp);
         $path = $this->tempPath($format . ($gz ? '.gz' : ''));
-        if (!move_uploaded_file($tmp, $path)) {
+        // move_uploaded_file() applies the umask: without this, other local users could read the dump.
+        $umask = umask(0077);
+        try {
+            $moved = @move_uploaded_file($tmp, $path);
+        } finally {
+            umask($umask);
+        }
+        // Also runs when the request dies (memory limit, closed connection), unlike finally.
+        register_shutdown_function(static function () use ($path): void {
+            if (is_file($path)) {
+                @unlink($path);
+            }
+        });
+        if (!$moved) {
             throw new ApiException('Could not store the uploaded file', 'internal', 500);
         }
 
@@ -136,7 +149,7 @@ final class ImportController extends AbstractController
 
     private function tempPath(string $extension): string
     {
-        $base = tempnam(sys_get_temp_dir(), 'oph_imp_');
+        $base = tempnam(sys_get_temp_dir(), 'ldb_imp_');
         if ($base === false) {
             throw new ApiException('Could not create a temporary file', 'internal', 500);
         }

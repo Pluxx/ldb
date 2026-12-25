@@ -97,7 +97,7 @@ export function healthCard({ conn, db, schema, caps = {} }, r) {
   return h('section', { class: 'card overflow-hidden', 'aria-labelledby': 'ins-health' },
     h('div', { class: 'space-y-1 p-4 pb-3' },
       h('div', { class: 'flex flex-wrap items-baseline gap-x-3' },
-        h('h2', { id: 'ins-health', class: 'me-auto text-[14px] font-semibold' }, t('insights.health.title')),
+        h('h2', { id: 'ins-health', class: 'me-auto text-[15px] font-semibold' }, t('insights.health.title')),
         h('span', { class: 'text-xs text-muted tabular-nums' }, t('insights.health.checked', { tables: fmtNumber(r.tables), indexes: fmtNumber(r.indexes) }))),
       h('p', { class: 'text-[13px] text-muted' }, t('insights.health.desc'))),
     h('div', { class: 'divide-y divide-border border-t border-border' }, sections));

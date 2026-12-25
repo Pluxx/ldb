@@ -93,7 +93,7 @@ export function createExecutor({ base, info, driver, quote, isDirty }) {
       description: controls.size ? t('routines.exec.description') : t('routines.exec.noParams'),
       size: 'md',
       body: h('form', { class: 'space-y-4', onSubmit: (e) => { e.preventDefault(); go(); } }, [...controls.values()].map((c) => c.el), h('button', { type: 'submit', hidden: true, tabindex: '-1' })),
-      actions: [h('button', { type: 'button', class: 'btn btn-ghost', onClick: () => m.close(null) }, t('common.cancel')), runBtn],
+      actions: [h('button', { type: 'button', class: 'btn', onClick: () => m.close(null) }, t('common.cancel')), runBtn],
       initialFocus: controls.size ? undefined : runBtn,
     });
     const args = await m.closed;
@@ -121,7 +121,7 @@ export function createExecutor({ base, info, driver, quote, isDirty }) {
     return h('div', { class: 'flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-xs' },
       h('h2', { class: 'font-semibold' }, t('routines.exec.results')),
       ms !== undefined ? h('span', { class: 'flex items-center gap-1 text-muted tabular-nums' }, icon('timer', 'size-3.5'), fmtDuration(ms)) : null,
-      res ? h('code', { class: 'min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted', dir: 'ltr', title: res.sql }, res.sql) : h('span', { class: 'flex-1' }),
+      res ? h('code', { class: 'min-w-0 flex-1 truncate font-mono text-xs text-muted', dir: 'ltr', title: res.sql }, res.sql) : h('span', { class: 'flex-1' }),
       res ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => copyText(res.sql).then(() => toast.success(t('common.copied'))) }, icon('copy'), h('span', { class: 'max-sm:sr-only' }, t('routines.exec.copyCall'))) : null,
       h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('routines.exec.closeResults'), onClick: () => { box.hidden = true; clearResults(); } }, icon('x')));
   }

@@ -15,6 +15,7 @@ import { h, dragPointer, copyText, setChildren, on, isMac, modKey } from '../ui/
 import { icon } from '../ui/icons.js';
 import { createSqlEditor } from '../ui/sqleditor.js';
 import { createTabs } from '../ui/tabs.js';
+import { createSegmented } from '../ui/segmented.js';
 import { promptDialog } from '../ui/modal.js';
 import { bindMenu } from '../ui/menu.js';
 import { toast, toastError } from '../ui/toast.js';
@@ -51,13 +52,17 @@ const guardEnabled = () => storage.get('sql.guard', true) !== false;
 function createTxPicker() {
   let mode = storage.get('sql.tx', 'none');
   if (!TX_MODES.includes(mode)) mode = 'none';
-  const el = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('sql.tx.label') });
-  const draw = () => setChildren(el, TX_MODES.map((m) => h('button', {
-    type: 'button', role: 'radio', 'aria-checked': String(m === mode), 'aria-label': t(`sql.tx.${m}`),
-    title: `${t(`sql.tx.${m}`)}: ${t(`sql.tx.hint.${m}`)}\n\n${t('sql.tx.note')}`,
-    onClick: () => { mode = m; storage.set('sql.tx', m); draw(); },
-  }, icon(TX_ICONS[m]), h('span', { class: m === mode ? 'max-sm:hidden' : 'hidden 2xl:inline' }, t(`sql.tx.short.${m}`)))));
-  draw();
+  const el = createSegmented({
+    label: t('sql.tx.label'),
+    items: TX_MODES.map((m) => ({
+      id: m, icon: TX_ICONS[m], name: t(`sql.tx.${m}`),
+      title: `${t(`sql.tx.${m}`)}: ${t(`sql.tx.hint.${m}`)}\n\n${t('sql.tx.note')}`,
+      // only the chosen one has its word where there is little room
+      label: h('span', { class: 'hidden group-aria-checked:sm:inline 2xl:inline' }, t(`sql.tx.short.${m}`)),
+    })),
+    value: mode,
+    onPick: (m) => { mode = m; storage.set('sql.tx', m); },
+  });
   return { el, mode: () => mode };
 }
 
@@ -103,7 +108,7 @@ function createSplit(editorPane, resultsPane, onResized) {
       applyRatio();
       store();
     },
-  }, h('span', { class: 'absolute start-1/2 top-1/2 h-0.5 w-8 -translate-x-1/2 -translate-y-1/2 bg-border-strong rtl:translate-x-1/2' }));
+  }, h('span', { class: 'absolute start-1/2 top-1/2 h-0.5 w-8 -translate-x-1/2 -translate-y-1/2 rounded-full bg-border-strong rtl:translate-x-1/2' }));
   const split = h('div', { class: 'flex min-h-0 min-w-0 flex-1 flex-col' }, editorPane, splitter, resultsPane);
   return split;
 }
@@ -243,7 +248,6 @@ export default {
     function createEditorTabs() {
       return createTabs({
         ariaLabel: t('sql.tabs'),
-        variant: 'underline',
         className: 'bg-surface px-2',
         items: tabItems(),
         active: tabs.activeId(),

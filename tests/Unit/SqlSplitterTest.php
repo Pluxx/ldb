@@ -546,4 +546,46 @@ final class SqlSplitterTest extends TestCase
         $this->assertFalse(SqlSplitter::isRoutineDefinition($tok('CREATE TABLE procedure_log (a INT)'), 'mysql'));
         $this->assertFalse(SqlSplitter::isRoutineDefinition($tok('CREATE TRIGGER t'), 'pgsql'));
     }
+
+    /** @dataProvider dependentStatements */
+    public function testSqlServerStatementsSharingVariablesStayInOneBatch(string $sql, array $expected): void
+    {
+        $this->assertSame($expected, SqlSplitter::splitSql($sql, 'sqlsrv'));
+        $this->assertSame($expected, $this->split($sql, 'sqlsrv', 7), 'importer, read in chunks');
+    }
+
+    /** @return array<string,array{0:string,1:string[]}> */
+    public static function dependentStatements(): array
+    {
+        return [
+            'up to the last use' => [
+                "SELECT 1;\nDECLARE @a int = 1; -- keep\nSELECT 2;\nSELECT @A;\nSELECT 3;",
+                ['SELECT 1', "DECLARE @a int = 1; -- keep\nSELECT 2;\nSELECT @A", 'SELECT 3'],
+            ],
+            'independent variables' => [
+                'DECLARE @a int; SELECT @a; DECLARE @b int; SELECT @b; SELECT 1',
+                ['DECLARE @a int; SELECT @a', 'DECLARE @b int; SELECT @b', 'SELECT 1'],
+            ],
+            'overlapping variables' => [
+                'DECLARE @a int; DECLARE @b int; SELECT @a; SELECT @b; SELECT 1',
+                ['DECLARE @a int; DECLARE @b int; SELECT @a; SELECT @b', 'SELECT 1'],
+            ],
+            'ELSE' => [
+                'DECLARE @a int = 1; IF @a = 1 SELECT 1; ELSE SELECT 2; SELECT 3',
+                ['DECLARE @a int = 1; IF @a = 1 SELECT 1; ELSE SELECT 2', 'SELECT 3'],
+            ],
+            'not a use' => [
+                "DECLARE @a int; SELECT '@a', [@a] /* @a */; SELECT @@SPID",
+                ['DECLARE @a int', "SELECT '@a', [@a] /* @a */", 'SELECT @@SPID'],
+            ],
+            'a definition starts its own batch' => [
+                'DECLARE @a int = 1; SELECT @a; CREATE OR ALTER FUNCTION f(@a int) RETURNS int AS BEGIN DECLARE @b int; RETURN @b; END; SELECT 1',
+                ['DECLARE @a int = 1; SELECT @a', 'CREATE OR ALTER FUNCTION f(@a int) RETURNS int AS BEGIN DECLARE @b int; RETURN @b; END', 'SELECT 1'],
+            ],
+            'transactions stay split' => [
+                'BEGIN TRAN; SELECT 1; COMMIT',
+                ['BEGIN TRAN', 'SELECT 1', 'COMMIT'],
+            ],
+        ];
+    }
 }

@@ -35,8 +35,8 @@ export function skeleton(o = {}) {
  */
 export function emptyState(o) {
   return h('div', { class: cls('flex flex-col items-center justify-center gap-2 px-6 py-12 text-center', o.className) },
-    h('div', { class: 'mb-1 text-muted' }, icon(o.icon || 'layers', 'size-7')),
-    h('div', { class: 'text-[14px] font-medium' }, o.title),
+    h('div', { class: 'mb-1 text-subtle' }, icon(o.icon || 'layers', 'size-6')),
+    h('div', { class: 'text-[15px] font-semibold' }, o.title),
     o.message ? h('p', { class: 'max-w-md text-[13px] text-muted', dir: 'auto' }, o.message) : null,
     o.actions?.length ? h('div', { class: 'mt-3 flex flex-wrap justify-center gap-2' }, o.actions) : null);
 }
@@ -49,10 +49,10 @@ export function emptyState(o) {
  */
 export function errorState(err, o = {}) {
   return h('div', { class: cls('flex flex-col items-center justify-center gap-2 px-6 py-12 text-center', o.className), role: 'alert' },
-    h('div', { class: 'mb-1 text-danger' }, icon('circle-alert', 'size-7')),
-    h('div', { class: 'text-[14px] font-medium' }, t('common.loadFailed')),
+    h('div', { class: 'mb-1 text-danger' }, icon('circle-alert', 'size-6')),
+    h('div', { class: 'text-[15px] font-semibold' }, t('common.loadFailed')),
     h('p', { class: 'max-w-xl break-words text-[13px] text-muted', dir: 'auto' }, err?.message || String(err)),
-    err?.sql ? h('pre', { class: 'mt-1 max-w-xl overflow-auto bg-surface-2 p-2 text-start font-mono text-xs', dir: 'ltr' }, err.sql) : null,
+    err?.sql ? h('pre', { class: 'mt-1 max-w-xl overflow-auto rounded-lg bg-surface-2 p-3 text-start font-mono text-xs', dir: 'ltr' }, err.sql) : null,
     o.onRetry ? h('button', { type: 'button', class: 'btn btn-sm mt-3', onClick: o.onRetry }, icon('refresh'), t('common.retry')) : null);
 }
 
@@ -73,13 +73,13 @@ export function readOnlyState(o = {}) {
  */
 export function callout(kind, content) {
   const map = {
-    info: ['info', 'border-info bg-info/10 text-fg', 'text-info'],
-    warning: ['warning', 'border-warning bg-warning/10 text-fg', 'text-warning'],
-    danger: ['circle-alert', 'border-danger bg-danger/10 text-fg', 'text-danger'],
-    success: ['circle-check', 'border-success bg-success/10 text-fg', 'text-success'],
+    info: ['info', 'bg-info-soft', 'text-info'],
+    warning: ['warning', 'bg-warning-soft', 'text-warning'],
+    danger: ['circle-alert', 'bg-danger-soft', 'text-danger'],
+    success: ['circle-check', 'bg-success-soft', 'text-success'],
   };
   const [ic, box, ico] = map[kind] || map.info;
-  return h('div', { class: cls('flex items-start gap-2 border px-3 py-2 text-[13px]', box), role: kind === 'danger' ? 'alert' : null },
+  return h('div', { class: cls('flex items-start gap-2.5 rounded-lg px-3.5 py-2.5 text-[13px]', box), role: kind === 'danger' ? 'alert' : null },
     icon(ic, cls('mt-0.5', ico)), h('div', { class: 'min-w-0 flex-1 break-words', dir: 'auto' }, content));
 }
 

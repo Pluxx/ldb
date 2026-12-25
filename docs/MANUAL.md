@@ -96,10 +96,38 @@ Arabic, Hebrew and Urdu use a right-to-left layout.
 
 ## 2. Installation
 
-LDB has no installer. Put the files on a web server, point the web root at the `public/`
+Use the installer, or put the files on a web server yourself, point the web root at the `public/`
 directory and (optionally) create `config/config.php`.
 
-### 2.1 Release archive (recommended)
+### 2.0 Installer
+
+`ldb-installer.php` is one file that contains the whole release.
+
+**In the browser**, for example on shared hosting:
+
+1. Download `ldb-installer.php` from the GitHub Releases page and upload it to a folder of your website.
+2. Open it, for example `https://example.com/ldb-installer.php`.
+3. Enter the code from `ldb-installer-code.php`. The installer creates this file next to itself. Only someone who can
+   read the files on the server knows the code, so nobody else can use the installer.
+4. Choose the folder name and the database servers for the login page, and select **Install**.
+
+The installer checks the PHP version and extensions first and verifies its own contents before it writes anything. At
+the end it deletes itself and the code file, and warns you if the web server ignores the `.htaccess` files of LDB (nginx
+does), because internal files are then reachable from outside.
+
+**On the command line:**
+
+```sh
+php ldb-installer.php --dir=/srv/ldb
+php /srv/ldb/bin/setup
+```
+
+If you run this as another user than PHP on the web server (for example `root`), let the PHP user read the configuration:
+`chgrp www-data /srv/ldb/config/config.php` (the group name depends on your system).
+
+To upgrade with the installer, see [Upgrading](#27-upgrading).
+
+### 2.1 Release archive
 
 1. Download `ldb-<version>.zip` (or `.tar.gz`) and `SHA256SUMS` from the GitHub Releases page.
 2. Verify the download:
@@ -145,7 +173,7 @@ autoloader. The built frontend is part of the repository (`public/assets/dist/`)
 ```
 
 `public/.htaccess` sets `Options -Indexes`, denies dotfiles and registers the MIME types for
-`.js` and `.svg`. If you do not allow `.htaccess` files, copy those rules into the vhost.
+`.js`, `.svg` and `.woff2`. If you do not allow `.htaccess` files, copy those rules into the vhost.
 
 **Drop-in under an existing site** (for example `https://example.com/ldb/`): copy the whole
 directory into the web root. The root `.htaccess` serves `public/` and denies access to `src/`,
@@ -236,6 +264,13 @@ added to or removed from an existing column.
 
 ### 2.7 Upgrading
 
+**With the installer:** upload the new `ldb-installer.php` next to the folder of LDB and open it, or run
+`php ldb-installer.php --dir=/srv/ldb`. It replaces the program files and keeps everything else: `config/config.php`,
+two-factor records and your own files. If you changed a `.htaccess` file of LDB, yours stays and the new one is saved as
+`.htaccess.new` for you to compare. A git clone is upgraded with `git pull` instead.
+
+**With the archive:**
+
 1. Keep `config/config.php` (and your `data_dir`, if you use two-factor authentication; it lives
    outside the application directory).
 2. Unpack the new release next to the old one, or over it. If you unpack over the old
@@ -245,7 +280,7 @@ added to or removed from an existing column.
    web server to the new `public/` directory.
 4. Compare your `config/config.php` with the new `config/config.sample.php` for new options.
    Missing options simply use their defaults.
-5. Reload the page. The version is shown below the login form (`LDB 0.1.0`).
+5. Reload the page. The version is shown below the login form (`LDB 0.2.0`).
 
 Query history, saved queries and UI preferences are stored in the browser, not on the server,
 so an upgrade does not affect them. See [CHANGELOG.md](../CHANGELOG.md) for what changed.
@@ -269,7 +304,7 @@ php bin/setup
 ```
 
 It detects local MySQL/MariaDB, PostgreSQL and SQL Server instances, asks whether to offer
-them, to allow only presets, to force read-only, to enable two-factor authentication (it
+them, to open SQLite files (folder and password), to allow only presets, to force read-only, to enable two-factor authentication (it
 generates `secret_key` and creates the `data_dir`) and single sign-on (it generates
 `sso_secret`). It shows the resulting file and writes `config/config.php` with mode 0640. It
 refuses to overwrite an existing file unless you pass `--force`.
@@ -528,11 +563,12 @@ about the server.
 
 ### 5.1 Layout
 
-- **Top bar**: sidebar toggle (small screens), the LDB logo, the connection switcher, the
+- **Top bar**: on small screens the sidebar toggle and the LDB logo; the connection switcher, the
   breadcrumbs, the command palette field (**Search or jump to…**), the theme menu, the width
   toggle, the language menu and **Log out**.
 - **Sidebar**: the tree of databases (for PostgreSQL and SQL Server also schemas) with their
-  **Tables**, **Views** and **Routines** (plus triggers and events where supported).
+  **Tables**, **Views** and **Routines** (plus triggers and events where supported). On large
+  screens its switch, the LDB logo and the version are at its top.
 - **Main area**: the page you are on. Table pages have tabs: **Browse**, **Structure**, **SQL**,
   **Search**, **Insert**, **DDL**, **Statistics**, **Operations** (views and routines show fewer).
 
@@ -555,6 +591,8 @@ about the server.
   same way and shown in the command palette.
 - Drag the edge of the sidebar to resize it (200 to 520 px), click it to step through four widths,
   or focus it and use the arrow keys; the width is remembered.
+- **Toggle sidebar** at its top closes it to a narrow rail with a search button. The browser
+  remembers this, and the width comes back when you open it.
 - Below the large-screen breakpoint the sidebar becomes an off-canvas drawer opened with
   **Toggle sidebar**; Esc closes it.
 
@@ -590,13 +628,14 @@ The palette offers:
 ### 5.5 Theme, language and width
 
 - **Theme** (top bar): **Light**, **Dark** or **System**. The default comes from `theme_default`;
-  your choice is stored in the browser.
+  your choice is stored in the browser. **Animations** in the same menu switches motion on or off;
+  without a choice it follows the system.
 - **Language** (top bar, also on the login page): chooses one of the 20 languages. The first
   visit uses the browser language when available.
 - **Accessibility**: the interface meets WCAG 2.2 AA in both themes: text and control contrast, a
   visible focus ring, full keyboard use, and a click alternative wherever something can be dragged.
-  It also follows the system settings for reduced motion, more contrast and forced colours. Error
-  messages stay until you close them.
+  It also follows the system settings for reduced motion (unless you chose **Animations**), more
+  contrast and forced colours. Error messages stay until you close them.
 - **Use full width** / **Limit content width** (top bar, large screens only) switches between a
   content width capped at 1600 px and the full window.
 
@@ -1328,8 +1367,8 @@ command palette. Both stream data, so large files do not need to fit in memory.
 
 | Format | Notes |
 |---|---|
-| **SQL** | **Structure (CREATE)**, **Data (INSERT)**, **Add DROP TABLE IF EXISTS**, **Add IF NOT EXISTS to CREATE TABLE**, **Include routines, triggers and events**, **INSERT style** (`INSERT`, `INSERT IGNORE`, `REPLACE`), **Rows per INSERT statement** (100), **Disable foreign key checks**, **Wrap in a transaction**, **Header comment**. SQL Server dumps use `GO` batch separators for views, routines and triggers. |
-| **CSV** | **Delimiter** (comma, semicolon, tab, pipe), **Enclosure**, **Escape character**, **Line ending** (LF or CRLF), **First row contains column names**, **Write NULL as** (`\N`), **UTF-8 BOM (for Excel)**, **Allow several tables (sections)**, **Neutralise spreadsheet formulas** (on by default). Several tables go into one file as sections separated by the table name, only with the multi option. |
+| **SQL** | **Structure (CREATE)**, **Data (INSERT)**, **Add DROP TABLE IF EXISTS**, **Add IF NOT EXISTS to CREATE TABLE**, **Include routines, triggers and events**, **INSERT style** (`INSERT`, `INSERT IGNORE`, `REPLACE`), **Rows per INSERT statement** (100), **Disable foreign key checks**, **Wrap in a transaction**, **Header comment**. SQL Server dumps use `GO` batch separators for views, routines and triggers. See [SQL dumps](#sql-dumps). |
+| **CSV** | **Delimiter** (comma, semicolon, tab, pipe), **Enclosure**, **Escape character**, **Line ending** (LF or CRLF), **First row contains column names**, **Write NULL as** (`\N`), **UTF-8 BOM (for Excel)**, **Allow several tables (sections)**, **Neutralise spreadsheet formulas** (on by default). See [CSV files](#csv-files). Several tables go into one file as sections separated by the table name, only with the multi option. |
 | **JSON** | **Pretty print**. |
 | **XML** | **Include column definitions**, **Include data**. |
 | **Markdown** | **Include column overview**, **Include data**, **Write NULL as**. |
@@ -1338,6 +1377,37 @@ command palette. Both stream data, so large files do not need to fit in memory.
 **Compression**: **None**, **gzip (.gz)**, **zip** (gzip and zip appear when PHP has `zlib` and
 `zip`). Set a **File name**, then click **Export**; the download starts when the server has
 prepared the file. Your last options per format are remembered in the browser.
+
+#### SQL dumps
+
+- **Order**: tables with their data, then routines and views in the order they need each other, then
+  triggers and events. Triggers therefore do not fire for imported rows. They are written only with
+  **Include routines, triggers and events**; without it, a comment in the dump says that they are missing.
+- **Columns the server fills itself** (generated, computed, `rowversion`) are left out of the `INSERT`
+  statements and computed again by the import.
+- **Binary data** is written as hexadecimal literals, chosen by column type.
+- **PostgreSQL** dumps also contain the schema (created if it is missing), enum types, sequences with their
+  current values, and partitions. The import always goes into the schema the dump was made from,
+  whatever schema you choose on the import page. An existing enum type or standalone sequence is kept.
+- **Not included for PostgreSQL**: domains, composite and range types, aggregates, foreign tables, table
+  inheritance (child tables are written as independent tables), row security policies, rules, extensions,
+  owners and privileges. A dump of all tables names what it leaves out in `-- Not included: …` comments.
+  Create these objects in the target first if tables need them, also functions used in column defaults,
+  generated columns, checks or indexes. Use `pg_dump` for a complete backup.
+
+#### CSV files
+
+Files exported by LDB can be imported again without changes to the data:
+
+- **Neutralise spreadsheet formulas** puts an apostrophe before text that a spreadsheet would run as a
+  formula (`=1+1` becomes `'=1+1`). The import removes one apostrophe before `=`, `+`, `-`, `@`, tab
+  or carriage return, also in files from other programs. API clients can switch this off with the import option
+  `excel_safe: false`, for files whose text really starts like that.
+- Binary values that are not valid text are written as `base64:` followed by the Base64 data (in SQLite, every
+  blob). The import decodes them in binary columns. LDB versions up to 0.2 wrote Base64 without this
+  prefix; such values are imported as text.
+- Generated columns are exported, but ignored by the import.
+- Text that equals the NULL marker (`\N`) is read as NULL. Choose another marker if your data contains it.
 
 **Failure marker.** If an export fails after the download has started, the file cannot be
 completed. LDB then appends an explicit marker so a truncated file is not mistaken for a complete
@@ -1740,7 +1810,8 @@ Failed logins are counted per client IP (per /64 for IPv6): `login_max_attempts`
 `login_window` seconds (default 300). The counters live in `rate_limit_dir`, which must be private
 (mode 0700, owned by the PHP user); otherwise the limiter is disabled and a message is logged.
 Wrong two-factor codes and failed direct logins (`signon.php`) count toward the same limit;
-failed SSO attempts have a separate counter with the same limits. LDB uses only the connection's `REMOTE_ADDR` and ignores proxy headers such as `X-Forwarded-For`, because clients can forge them. Behind a reverse proxy all users therefore share the proxy's address, and the limit applies to them together, unless the web server rewrites `REMOTE_ADDR` (for example `mod_remoteip` or nginx `realip`).
+failed SSO attempts have a separate counter with the same limits. A successful login forgives only the failed attempts
+at the same login. LDB uses only the connection's `REMOTE_ADDR` and ignores proxy headers such as `X-Forwarded-For`, because clients can forge them. Behind a reverse proxy all users therefore share the proxy's address, and the limit applies to them together, unless the web server rewrites `REMOTE_ADDR` (for example `mod_remoteip` or nginx `realip`).
 
 ### 12.6 Production checklist
 

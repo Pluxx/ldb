@@ -38,7 +38,7 @@ export function groupedChecks({ model, readOnly, redraw }, privs, set) {
         onChange: (e) => { toggle(p.name, e.target.checked); redraw(); } }),
       h('label', { for: id, class: 'min-w-0 cursor-pointer' },
         h('span', { class: 'font-mono text-[12.5px] font-medium', dir: 'ltr' }, p.name),
-        d ? h('span', { id: descId, class: 'block text-[12px] leading-snug text-muted' }, d) : null));
+        d ? h('span', { id: descId, class: 'block text-xs leading-snug text-muted' }, d) : null));
   };
 
   return h('div', { class: 'grid gap-4 xl:grid-cols-3' }, GROUPS.map((g) => {
@@ -69,7 +69,7 @@ function privilegeCell({ model, readOnly, redraw }, { key, label: object }, priv
   const label = t('privs.cell', { priv, object });
   const dataset = { fk: `${key}|${priv}` };
   if (model.features.deny) {
-    return h('select', { class: 'select h-7 min-h-0 w-auto px-1 text-[11.5px]', 'aria-label': label, title: tooltip, disabled: readOnly, dataset,
+    return h('select', { class: 'select h-7 min-h-0 w-auto px-1 text-xs', 'aria-label': label, title: tooltip, disabled: readOnly, dataset,
       onChange: (e) => stage(e.target.value || null) },
       [['', '—'], ['G', 'GRANT'], ['D', 'DENY']].map(([v, l]) => h('option', { value: v, selected: (value || '') === v }, l)));
   }
@@ -120,15 +120,15 @@ export function privilegeMatrix(editor, rows, privs, caption) {
   // only column-level privileges are enabled in column rows
   const columnRow = (col) => h('tr', { class: 'bg-surface-2/40' },
     h('th', { scope: 'row', class: 'sticky start-0 z-[1] bg-surface-2 px-2 py-1 text-start font-normal' },
-      h('span', { class: 'block max-w-[16rem] truncate ps-9 font-mono text-[12px] text-muted', dir: 'ltr', title: col.label }, col.short)),
+      h('span', { class: 'block max-w-[16rem] truncate ps-9 font-mono text-xs text-muted', dir: 'ltr', title: col.label }, col.short)),
     names.map((p) => h('td', { class: 'px-1 py-1 text-center' }, columnPrivs.includes(p) ? privilegeCell(editor, col, p) : null)));
 
   return h('div', { class: 'card overflow-auto', dataset: { sk: caption } },
     h('table', { class: 'w-max min-w-full border-separate border-spacing-0 text-[12.5px]' },
       h('caption', { class: 'sr-only' }, caption),
       h('thead', {}, h('tr', {},
-        h('th', { scope: 'col', class: 'sticky start-0 top-0 z-[2] border-b border-border bg-surface-2 px-2 py-1.5 text-start text-[12px] font-medium text-muted' }, t('privs.object')),
-        names.map((p) => h('th', { scope: 'col', class: 'sticky top-0 z-[1] border-b border-border bg-surface-2 px-1.5 py-1.5 text-center font-mono text-[10.5px] font-medium whitespace-nowrap text-muted', title: model.describe(p) || p, dir: 'ltr' }, p)))),
+        h('th', { scope: 'col', class: 'sticky start-0 top-0 z-[2] border-b border-border bg-surface-2 px-2 py-1.5 text-start text-xs font-medium text-muted' }, t('privs.object')),
+        names.map((p) => h('th', { scope: 'col', class: 'sticky top-0 z-[1] border-b border-border bg-surface-2 px-1.5 py-1.5 text-center font-mono text-xs font-medium whitespace-nowrap text-muted', title: model.describe(p) || p, dir: 'ltr' }, p)))),
       h('tbody', { class: '[&_td]:border-b [&_td]:border-border [&_th]:border-b [&_th]:border-border' },
         rows.flatMap((row) => [objectRow(row), ...(row.columns || []).map(columnRow)]))));
 }
@@ -148,7 +148,7 @@ export function roleChecks({ model, readOnly, redraw, changed }, title, availabl
   const radioName = uid('dr');
   const update = () => { changed(); redraw(); };
 
-  const defaultToggle = (k, label) => h('label', { class: 'flex items-center gap-1.5 text-[12px] text-muted' },
+  const defaultToggle = (k, label) => h('label', { class: 'flex items-center gap-1.5 text-xs text-muted' },
     h('input', { type: single ? 'radio' : 'checkbox', name: single ? radioName : null, class: 'checkbox', checked: defaults.has(k), disabled: readOnly || !granted.has(k), dataset: { fk: `rd|${k}` },
       'aria-label': t('privs.roles.defaultFor', { role: label }),
       onChange: (e) => { if (single) defaults.clear(); if (e.target.checked) defaults.add(k); else defaults.delete(k); update(); } }),

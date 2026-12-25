@@ -38,10 +38,12 @@ const describe = (c) => {
     case 'column_removed': return b.definition;
     case 'column_renamed': return `${b.name} → ${a.name}`;
     case 'column_changed': return `${b.definition} → ${a.definition}`;
-    case 'index_added': case 'index_removed': { const x = c.kind === 'index_added' ? a : b; return `${x.unique || x.primary ? 'UNIQUE ' : ''}(${cols(x)})`; }
-    case 'index_changed': return `(${cols(b)}) → (${cols(a)})${c.fields?.includes('name') ? ` · ${b.name} → ${a.name}` : ''}`;
+    case 'index_added': return a.definition;
+    case 'index_removed': return b.definition;
+    // the raw DDL tells apart what the columns do not (expressions, partial indexes)
+    case 'index_changed': return `${b.definition === a.definition && b.ddl && a.ddl ? `${b.ddl} → ${a.ddl}` : `${b.definition} → ${a.definition}`}${c.fields?.includes('name') ? ` · ${b.name} → ${a.name}` : ''}`;
     case 'fk_added': case 'fk_removed': case 'fk_changed': {
-      const fk = (x) => `(${cols(x)}) → ${x.ref_table} (${(x.ref_columns || []).join(', ')})${x.on_delete ? ` ON DELETE ${x.on_delete}` : ''}`;
+      const fk = (x) => `(${cols(x)}) → ${x.ref_table} (${(x.ref_columns || []).join(', ')})${x.on_delete ? ` ON DELETE ${x.on_delete}` : ''}${x.deferrable ? ` ${x.deferrable}` : ''}`;
       return c.kind === 'fk_changed' ? `${fk(b)}  ⇒  ${fk(a)}` : fk(c.kind === 'fk_added' ? a : b);
     }
     case 'check_added': return a.definition;
@@ -62,11 +64,11 @@ function summaryChips(summary) {
     if (s.added) parts.push(h('span', { class: 'text-success', dir: 'ltr' }, `+${fmtNumber(s.added)}`, h('span', { class: 'sr-only' }, ` ${t('diff.action.added')}`)));
     if (s.removed) parts.push(h('span', { class: 'text-danger', dir: 'ltr' }, `−${fmtNumber(s.removed)}`, h('span', { class: 'sr-only' }, ` ${t('diff.action.removed')}`)));
     if (s.changed) parts.push(h('span', { class: 'text-warning', dir: 'ltr' }, `~${fmtNumber(s.changed)}`, h('span', { class: 'sr-only' }, ` ${t('diff.action.changed')}`)));
-    chips.push(h('li', { class: 'inline-flex items-center gap-2 border border-border bg-surface px-3 py-1 text-[12.5px]' },
+    chips.push(h('li', { class: 'inline-flex items-center gap-2 rounded-md border border-border bg-surface px-3 py-1 text-[12.5px]' },
       icon(GROUP_ICON[type], 'size-3.5 text-muted'), h('span', { class: 'font-medium' }, t(`diff.group.${type}`)), ...parts));
   }
   if (summary.destructive) {
-    chips.push(h('li', { class: 'inline-flex items-center gap-1.5 border border-danger/40 bg-danger/10 px-3 py-1 text-[12.5px] text-danger' },
+    chips.push(h('li', { class: 'inline-flex items-center gap-1.5 rounded-md bg-danger-soft px-3 py-1 text-[12.5px] text-danger' },
       icon('warning', 'size-3.5'), t('diff.destructiveCount', { n: fmtNumber(summary.destructive) })));
   }
   return h('ul', { class: 'flex flex-wrap gap-2', 'aria-label': t('diff.summary') }, chips);
@@ -172,12 +174,12 @@ export function createResultView(box, onGenerate) {
       gcb,
       isTable
         ? h('button', {
-          type: 'button', class: 'flex min-w-0 flex-1 items-center gap-2 text-start text-[13px] font-medium hover:text-accent', 'aria-current': focused ? 'true' : null,
+          type: 'button', class: 'flex min-w-0 flex-1 items-center gap-2 text-start text-[13px] font-medium hover:underline', 'aria-current': focused ? 'true' : null,
           onClick: () => { focus = focusOf(g); drawTree(); drawDetail(); },
         }, icon('table', 'text-muted'), h('span', { class: 'truncate', dir: 'auto' }, g.name))
         : h('span', { class: 'flex min-w-0 flex-1 items-center gap-2 text-[13px] font-semibold' }, icon(GROUP_ICON[g.type], 'text-muted'), t(`diff.group.${g.type}`)),
       hasDestructive ? h('span', { class: 'text-danger', title: t('diff.destructive') }, icon('warning', 'size-3.5'), h('span', { class: 'sr-only' }, t('diff.destructive'))) : null,
-      isTable && g.own ? h('span', { class: cls('badge', ACTION_BADGE[g.action]) }, t(`diff.action.${g.action}`)) : h('span', { class: 'badge' }, fmtNumber(g.changes.length)));
+      isTable && g.own ? h('span', { class: cls('badge', ACTION_BADGE[g.action]) }, g.action === 'added' ? icon('plus') : null, t(`diff.action.${g.action}`)) : h('span', { class: 'badge' }, fmtNumber(g.changes.length)));
     // an added / removed table has nothing to list below its own row
     const children = g.changes.filter((c) => !(isTable && c === g.own && g.changes.length === 1));
     return h('li', {}, header, h('ul', { id: listId, class: 'pb-1', hidden: !open }, children.map((c) => changeItem(c, isTable))));
@@ -201,8 +203,8 @@ export function createResultView(box, onGenerate) {
           h('span', { class: 'font-mono text-[12.5px] font-medium', dir: 'ltr' }, c.object),
           c.destructive ? h('span', { class: 'badge badge-danger' }, icon('warning'), t('diff.destructive')) : null,
           c.null_rows ? h('span', { class: 'badge badge-danger' }, t('diff.nullRows', { n: fmtNumber(c.null_rows) })) : null),
-        text ? h('div', { class: 'mt-0.5 font-mono text-[11.5px] text-muted [overflow-wrap:anywhere]', dir: 'ltr' }, text) : null,
-        c.fields?.length && c.kind === 'column_changed' ? h('div', { class: 'mt-0.5 text-[11.5px] text-muted' }, c.fields.map((f) => t(`diff.field.${f}`)).join(', ')) : null,
+        text ? h('div', { class: 'mt-0.5 font-mono text-xs text-muted [overflow-wrap:anywhere]', dir: 'ltr' }, text) : null,
+        c.fields?.length && c.kind === 'column_changed' ? h('div', { class: 'mt-0.5 text-xs text-muted' }, c.fields.map((f) => t(`diff.field.${f}`)).join(', ')) : null,
         !isTable ? h('button', {
           type: 'button', class: 'mt-1 inline-flex items-center gap-1 text-xs link', 'aria-current': objFocused ? 'true' : null,
           onClick: () => { focus = { type: 'object', id: c.id, change: c }; drawTree(); drawDetail(); },

@@ -29,7 +29,7 @@ function createSection(id, title, { count = null, actions = null }, ...body) {
   const counter = count !== null ? h('span', { class: 'text-xs font-normal text-muted' }, fmtNumber(count)) : null;
   const el = h('section', { class: 'space-y-2', 'aria-labelledby': id },
     h('div', { class: 'flex flex-wrap items-center gap-2' },
-      h('h2', { id, class: 'me-auto flex items-center gap-2 text-[14px] font-semibold' }, title, counter),
+      h('h2', { id, class: 'me-auto flex items-center gap-2 text-[15px] font-semibold' }, title, counter),
       actions),
     ...body);
   return { el, setCount(n) { counter.textContent = fmtNumber(n); } };
@@ -81,7 +81,7 @@ async function showTriggerDdl({ conn, db, schema, table }, tr) {
 
 /** Sticky bar with the number of staged changes (expandable list), discard and apply. */
 function createPendingBar({ changes, onDiscard, onApply }) {
-  const el = h('div', { 'data-toast-avoid': true, class: 'sticky bottom-0 z-10 border-t border-accent/30 bg-surface px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4', role: 'region', 'aria-label': t('structure.pending.label'), hidden: true });
+  const el = h('div', { 'data-toast-avoid': true, class: 'sticky bottom-0 z-10 border-t border-border bg-surface px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4', role: 'region', 'aria-label': t('structure.pending.label'), hidden: true });
   let listOpen = false;
   function draw() {
     const list = changes.list();

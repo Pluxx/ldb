@@ -31,6 +31,8 @@ class MySqlDriver extends AbstractPdoDriver
     private string $versionComment = '';
     /** Last "query()" switched to unbuffered mode */
     private bool $unbuffered = false;
+    /** @var array<string,string[]> names of the BIT columns per table */
+    private array $bitColumns = [];
 
     public static function id(): string
     {
@@ -718,6 +720,51 @@ class MySqlDriver extends AbstractPdoDriver
         return "'" . str_replace(['\\', "'"], ['\\\\', "''"], $s) . "'";
     }
 
+    /** BIT columns are shown as numbers, but the server takes a string as bytes: '5' would be stored as 53. */
+    public function cellValues(string $table, array $cells): array
+    {
+        foreach (array_intersect($this->bitColumns($table), array_map('strval', array_keys($cells))) as $column) {
+            if ($cells[$column] !== null) {
+                $cells[$column] = self::bitNumber($cells[$column], $column);
+            }
+        }
+        return $cells;
+    }
+
+    /** @return string[] kept apart from cachedTableInfo(), which every insert forgets */
+    private function bitColumns(string $table): array
+    {
+        $key = $this->requireDb() . "\0" . $table;
+        if (!isset($this->bitColumns[$key])) {
+            $this->bitColumns[$key] = array_column($this->fetchAll(
+                "SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND DATA_TYPE = 'bit'",
+                [$this->requireDb(), $table],
+            ), 'name');
+        }
+        return $this->bitColumns[$key];
+    }
+
+    /** @param mixed $value */
+    private static function bitNumber($value, string $column): int
+    {
+        if (is_int($value) || is_bool($value)) {
+            return (int) $value;
+        }
+        $text = is_scalar($value) ? trim((string) $value) : '';
+        if (preg_match('/^-\d+$/', $text) && (string) (int) $text === $text) {
+            return (int) $text; // how a BIT(64) above the range of int is shown
+        }
+        $digits = str_pad(ltrim($text, '0'), 20, '0', STR_PAD_LEFT);
+        if ($text === '' || !ctype_digit($text) || strlen($digits) > 20 || strcmp($digits, '18446744073709551615') > 0) {
+            throw new ApiException('Invalid value for column ' . $column . ' (BIT: a whole number is expected)', 'bad_request', 400);
+        }
+        if (strcmp($digits, '09223372036854775807') <= 0) {
+            return (int) $digits;
+        }
+        // BIT(64) above the range of int: the negative number with the same bits, i.e. minus 2^64, in steps that don't overflow
+        return ((int) substr($digits, 0, 11) - 18446744072) * 1000000000 + ((int) substr($digits, 11) - 1709551616);
+    }
+
     protected function singleRowSuffix(string $verb): string
     {
         return ' LIMIT 1';
@@ -960,7 +1007,14 @@ class MySqlDriver extends AbstractPdoDriver
 
     public function users(): array
     {
-        $rows = $this->executeRaw('SELECT * FROM mysql.user')->fetchAll(PDO::FETCH_ASSOC);
+        try {
+            $rows = $this->executeRaw('SELECT * FROM mysql.user')->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\PDOException $e) {
+            if ((int) ($e->errorInfo[1] ?? 0) === 1142) { // ER_TABLEACCESS_DENIED_ERROR: an ordinary account
+                throw new ApiException('This account may not read the list of users', 'forbidden', 403, null, $e);
+            }
+            throw $e;
+        }
         $locked = $this->mariaDb ? $this->mariaDbAccountLocks() : [];
         $grantedRoles = $this->mariaDb ? [] : $this->mySqlGrantedRoles();
         $out = [];

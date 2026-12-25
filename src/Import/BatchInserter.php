@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ldb\Import;
 
+use Ldb\Db\ColumnKind;
 use Ldb\Db\DriverInterface;
 use PDO;
 use PDOStatement;
@@ -29,8 +30,10 @@ final class BatchInserter
     /** @var array<int,array{line:int,message:string}> */
     private array $errors = [];
     private bool $aborted = false;
+    /** SQL Server refuses explicit identity values unless this is switched on; null = not needed */
+    private ?string $identityInsert = null;
 
-    /** @param string[] $columns columns of $table, in the order of the row values */
+    /** @param array<int,array> $columns TableInfo columns of $table, in the order of the row values */
     public function __construct(DriverInterface $db, string $table, array $columns, int $batchSize, int $maxErrors)
     {
         $n = count($columns);
@@ -40,8 +43,47 @@ final class BatchInserter
         $this->maxErrors = $maxErrors;
         $this->pdo = $db->pdo();
         $this->prefix = 'INSERT INTO ' . $db->quoteTable($table)
-            . ' (' . implode(', ', array_map([$db, 'quoteIdentifier'], $columns)) . ') VALUES ';
-        $this->placeholders = '(' . implode(', ', array_fill(0, $n, '?')) . ')';
+            . ' (' . implode(', ', array_map([$db, 'quoteIdentifier'], array_column($columns, 'name'))) . ')'
+            . ($id === 'pgsql' && array_filter($columns, [ColumnKind::class, 'isAlwaysIdentity']) ? ' OVERRIDING SYSTEM VALUE' : '') . ' VALUES ';
+        $this->placeholders = '(' . implode(', ', array_map(static fn(array $c): string => self::placeholder($id, ColumnKind::of($id, $c)), $columns)) . ')';
+        if ($id === 'sqlsrv' && in_array(true, array_column($columns, 'auto_increment'), true)) {
+            $this->identityInsert = 'SET IDENTITY_INSERT ' . $db->quoteTable($table);
+        }
+    }
+
+    /** Binary values arrive as hex (see BinaryValue), except on SQLite, where they are bound as blobs. */
+    private static function placeholder(string $driverId, string $kind): string
+    {
+        if ($kind === ColumnKind::BIT) {
+            return 'CAST(? AS UNSIGNED)';
+        }
+        if ($kind !== ColumnKind::BINARY) {
+            return '?';
+        }
+        switch ($driverId) {
+            case 'mysql':
+                return 'UNHEX(?)';
+            case 'pgsql':
+                return "decode(?, 'hex')";
+            case 'sqlsrv':
+                return 'CONVERT(varbinary(max), ?, 2)';
+        }
+        return '?';
+    }
+
+    /** Call before the first add() and, in any case, finish() after the last flush(). */
+    public function start(): void
+    {
+        if ($this->identityInsert !== null) {
+            $this->pdo->exec($this->identityInsert . ' ON');
+        }
+    }
+
+    public function finish(): void
+    {
+        if ($this->identityInsert !== null) {
+            $this->pdo->exec($this->identityInsert . ' OFF');
+        }
     }
 
     public function add(int $line, array $values): void
@@ -150,10 +192,23 @@ final class BatchInserter
             );
         }
         try {
-            $this->statements[$rows]->execute($params);
+            $this->bind($this->statements[$rows], $params);
+            $this->statements[$rows]->execute();
         } catch (\Throwable $e) {
             unset($this->statements[$rows]); // PHP 8.4 pdo_sqlite: a failed statement cannot be re-executed
             throw $e;
+        }
+    }
+
+    private function bind(PDOStatement $statement, array $params): void
+    {
+        $isSqlite = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+        foreach ($params as $i => $value) {
+            if ($value instanceof BinaryValue) {
+                $statement->bindValue($i + 1, $isSqlite ? $value->bytes : bin2hex($value->bytes), $isSqlite ? PDO::PARAM_LOB : PDO::PARAM_STR);
+            } else {
+                $statement->bindValue($i + 1, $value, $value === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
+            }
         }
     }
 }

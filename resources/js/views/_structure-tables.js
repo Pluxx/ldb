@@ -21,7 +21,7 @@ function grid(head, rows, emptyText) {
       : h('tr', {}, h('td', { colspan: String(head.length + 1), class: 'py-6 text-center text-[13px] text-muted' }, emptyText)))));
 }
 
-const stateBadge = (kind) => h('span', { class: cls('badge', kind === 'drop' ? 'badge-danger' : kind === 'new' ? 'badge-success' : 'badge-warning') }, t(`structure.state.${kind}`));
+const stateBadge = (kind) => h('span', { class: cls('badge', kind === 'drop' ? 'badge-danger' : kind === 'new' ? 'badge-success' : 'badge-warning') }, kind === 'new' ? icon('plus') : null, t(`structure.state.${kind}`));
 
 function undoButton(name, onClick) {
   const label = t('structure.undoFor', { name });
@@ -64,7 +64,7 @@ function extraText(col, d, P) {
 function defaultValue(d) {
   if (d.default_kind === 'null') return d.nullable && !d.auto_increment ? h('span', { class: 'badge badge-null' }, 'NULL') : h('span', { class: 'text-subtle' }, '—');
   const label = defaultLabel(d);
-  return label ? h('span', { class: 'font-mono text-[12px]', dir: 'auto', title: label }, label) : h('span', { class: 'text-subtle' }, '—');
+  return label ? h('span', { class: 'font-mono text-xs', dir: 'auto', title: label }, label) : h('span', { class: 'text-subtle' }, '—');
 }
 
 /**
@@ -137,10 +137,10 @@ export function columnsTable({ ctx, info, P, changes, editable, onEdit, redraw }
           h('span', { class: cls('truncate font-mono text-[13px] font-medium', dropped && 'line-through'), dir: 'auto' }, d.name !== col.name ? `${col.name} → ${d.name}` : col.name),
           badges(col, d, dropped ? 'drop' : modified ? 'modified' : null))),
       h('td', {}, h('span', { class: cls('font-mono text-[12.5px]', dropped && 'line-through'), dir: 'ltr' }, typeLabel(d, P)),
-        d.collation && P.driver === 'mysql' ? h('div', { class: 'hidden font-mono text-[11px] text-muted lg:block' }, d.collation) : null),
+        d.collation && P.driver === 'mysql' ? h('div', { class: 'hidden font-mono text-xs text-muted lg:block' }, d.collation) : null),
       h('td', { class: 'text-[12.5px]' }, d.nullable ? t('structure.yes') : h('span', { class: 'text-muted' }, t('structure.no'))),
       h('td', { class: 'max-w-[12rem] truncate max-md:hidden' }, defaultValue(d)),
-      h('td', { class: 'max-w-[14rem] truncate font-mono text-[11.5px] text-muted max-md:hidden', title: extra, dir: 'ltr' }, extra),
+      h('td', { class: 'max-w-[14rem] truncate font-mono text-xs text-muted max-md:hidden', title: extra, dir: 'ltr' }, extra),
       h('td', { class: 'max-w-[16rem] truncate text-[12.5px] text-muted max-lg:hidden', dir: 'auto', title: d.comment || '' }, d.comment || ''),
       h('td', { class: 'w-px whitespace-nowrap text-end' }, actions(col, i)));
   }
@@ -164,7 +164,7 @@ export function indexesTable({ info, changes, editable, redraw }) {
     const dropped = changes.dropIndex.has(ix.name);
     return h('tr', { class: cls(dropped && 'text-muted line-through') },
       nameCell(ix.name, dropped ? 'drop' : null),
-      h('td', {}, h('span', { class: cls('badge', ix.primary && 'badge-accent') }, kindOf(ix)), ix.type && !special(ix) ? h('span', { class: 'ms-1.5 text-[11px] text-muted max-sm:hidden' }, ix.type) : null),
+      h('td', {}, h('span', { class: cls('badge', ix.primary && 'badge-accent') }, kindOf(ix)), ix.type && !special(ix) ? h('span', { class: 'ms-1.5 text-xs text-muted max-sm:hidden' }, ix.type) : null),
       monoCell(ix.columns.join(', ')),
       editable ? dropCell(ix.name, changes.dropIndex, { title: t('structure.idx.drop'), label: t('structure.idx.dropNamed', { name: ix.name }) }, redraw) : h('td', { class: 'w-px whitespace-nowrap text-end' }));
   });
@@ -180,7 +180,7 @@ export function indexesTable({ info, changes, editable, redraw }) {
 export function foreignKeysTable({ ctx, info, changes, editable, redraw }) {
   const { conn, db, schema } = ctx;
   const target = (fk) => `${fk.ref_schema && fk.ref_schema !== (schema || db) ? `${fk.ref_schema}.` : ''}${fk.ref_table}`;
-  const actionsCell = (fk) => h('td', { class: 'text-[11.5px] text-muted max-md:hidden' },
+  const actionsCell = (fk) => h('td', { class: 'text-xs text-muted max-md:hidden' },
     [fk.on_delete ? `ON DELETE ${fk.on_delete}` : null, fk.on_update ? `ON UPDATE ${fk.on_update}` : null].filter(Boolean).join(' · '));
   const existing = info.foreign_keys.map((fk) => {
     const dropped = changes.dropFk.has(fk.name);
@@ -206,7 +206,7 @@ export function triggersTable({ ctx, triggers, onShowDdl }) {
   const rows = triggers.map((tr) => h('tr', {},
     h('td', {}, h('span', { class: 'font-mono text-[13px] font-medium', dir: 'auto' }, tr.name)),
     h('td', {}, h('span', { class: 'badge' }, `${tr.timing || ''} ${tr.event || ''}`.trim())),
-    h('td', { class: 'max-w-[28rem] truncate font-mono text-[12px] text-muted max-md:hidden', dir: 'ltr', title: tr.statement || '' }, String(tr.statement || '').replace(/\s+/g, ' ')),
+    h('td', { class: 'max-w-[28rem] truncate font-mono text-xs text-muted max-md:hidden', dir: 'ltr', title: tr.statement || '' }, String(tr.statement || '').replace(/\s+/g, ' ')),
     h('td', { class: 'w-px whitespace-nowrap text-end' },
       h('a', { class: 'btn btn-ghost btn-sm', href: href.dbObject(conn, db, schema, 'trigger', tr.name, { table }), 'aria-label': t('routines.editNamed', { name: tr.name }) }, icon(readOnly ? 'eye' : 'pencil'), h('span', { class: 'max-sm:hidden' }, readOnly ? t('routines.view') : t('routines.edit'))),
       h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': `${t('structure.trg.ddl')}: ${t('structure.trg.ddlFor', { name: tr.name })}`, onClick: () => onShowDdl(tr) }, icon('file-code'), h('span', { class: 'max-sm:hidden' }, t('structure.trg.ddl'))))));
@@ -217,7 +217,7 @@ export function triggersTable({ ctx, triggers, onShowDdl }) {
 export function referencesList({ conn, db, schema }, references) {
   return h('ul', { class: 'divide-y divide-border' }, references.map((r) => h('li', { class: 'flex flex-wrap items-center gap-x-2 gap-y-0.5 px-4 py-2 text-[13px]' },
     icon('link', 'text-muted'),
-    h('a', { class: 'font-mono font-medium hover:link', dir: 'auto', href: href.table(conn, db, r.schema && r.schema !== db ? r.schema : schema, r.table, 'structure') }, r.table),
+    h('a', { class: 'link inline-flex min-h-[24px] items-center font-mono font-medium', dir: 'auto', href: href.table(conn, db, r.schema && r.schema !== db ? r.schema : schema, r.table, 'structure') }, r.table),
     h('span', { class: 'font-mono text-xs text-muted', dir: 'ltr' }, `(${r.columns.join(', ')}) → (${r.ref_columns.join(', ')})`),
     h('span', { class: 'text-xs text-muted' }, r.name))));
 }

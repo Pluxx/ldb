@@ -257,7 +257,7 @@ export function createDataGrid(o) {
 
   function renderRow(r) {
     const di = model.order[r];
-    const tr = h('tr', { role: 'row', class: cls((rowOffset() + r) % 2 === 1 && 'dg-band', o.rowClass?.(di)) || null, 'aria-rowindex': String(rowOffset() + r + 2), 'aria-selected': selectable ? String(selection.has(di)) : null, 'data-r': String(r) });
+    const tr = h('tr', { role: 'row', class: o.rowClass?.(di) || null, 'aria-rowindex': String(rowOffset() + r + 2), 'aria-selected': selectable ? String(selection.has(di)) : null, 'data-r': String(r) });
     const rowState = o.rowLabel?.(di) || null;
     if (selectable) tr.appendChild(renderCheckCell(r, di, rowState));
     model.display.forEach((ci, dc) => tr.appendChild(renderCell(r, dc, di, ci, rowState)));

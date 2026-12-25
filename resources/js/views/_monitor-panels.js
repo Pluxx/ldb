@@ -28,7 +28,7 @@ function adviceParams(p) {
 
 const hintText = (code) => h('div', { class: 'space-y-1.5' },
   h('p', {}, t(`monitor.top.hint.${code}`)),
-  h('pre', { class: 'overflow-auto bg-surface-2 p-2 font-mono text-xs', dir: 'ltr' }, t(`monitor.top.hint.${code}Sql`)));
+  h('pre', { class: 'overflow-auto rounded-lg bg-surface-2 p-3 font-mono text-xs', dir: 'ltr' }, t(`monitor.top.hint.${code}Sql`)));
 
 async function explain(conn, r) {
   try {
@@ -61,7 +61,7 @@ function statementTable(allRows, { conn, caps, isPg }) {
   ].filter(([k]) => allRows.some((r) => r[k] !== null && r[k] !== undefined));
   const row = (r) => h('tr', {}, colsDef.map(([k, , isNum]) => {
     if (k === 'text') {
-      return h('td', { class: 'max-w-[26rem]' }, h('button', { type: 'button', class: 'block max-w-full truncate text-start font-mono text-[12px] hover:text-accent', dir: 'ltr', title: r.text, onClick: () => viewerDialog({ title: t('monitor.top.col.query'), text: r.text || '', language: 'sql' }) }, r.text || '—'));
+      return h('td', { class: 'max-w-[26rem]' }, h('button', { type: 'button', class: 'link block max-w-full truncate text-start font-mono text-xs', dir: 'ltr', title: r.text, onClick: () => viewerDialog({ title: t('monitor.top.col.query'), text: r.text || '', language: 'sql' }) }, r.text || '—'));
     }
     const v = r[k];
     const shown = v === null || v === undefined ? '—' : /_ms$/.test(k) ? fmtDuration(v) : isNum ? fmtNumber(v) : v;

@@ -21,14 +21,14 @@ export const CSS = `
 .erd{font-family:var(--o-font-sans)}
 .erd-bg{fill:var(--o-bg)}
 .erd-card{fill:var(--o-surface);stroke:var(--o-border-strong);stroke-width:1}
-.erd-head{fill:var(--o-surface-3)}
+.erd-head{fill:var(--o-surface-3);stroke-linejoin:round}
 .erd-sep{stroke:var(--o-border);stroke-width:1}
-.erd-title{font-size:12.5px;font-weight:600;fill:var(--o-fg)}
+.erd-title{font-size:13px;font-weight:600;fill:var(--o-fg)}
 .erd-col{font-size:12px;fill:var(--o-fg)}
 .erd-pkc{font-weight:600}
-.erd-type{font-family:var(--o-font-mono);font-size:10.5px;fill:var(--o-muted)}
-.erd-null{font-family:var(--o-font-mono);font-size:10.5px;fill:var(--o-warning)}
-.erd-more{font-size:11px;fill:var(--o-muted);font-style:italic}
+.erd-type{font-family:var(--o-font-mono);font-size:11px;fill:var(--o-muted)}
+.erd-null{font-family:var(--o-font-mono);font-size:11px;fill:var(--o-warning)}
+.erd-more{font-size:12px;fill:var(--o-muted);font-style:italic}
 .erd-pk{color:var(--o-warning)}
 .erd-fk{color:var(--o-accent)}
 .erd-rowbg{fill:transparent}
@@ -38,7 +38,7 @@ export const CSS = `
 .erd-e{cursor:pointer}
 .erd-e:focus{outline:none}
 .erd-e:focus-visible .erd-edge{stroke:var(--o-focus);stroke-width:3.2;stroke-dasharray:6 3}
-.erd-hd{opacity:0;cursor:crosshair;transition:opacity .12s}
+.erd-hd{opacity:0;cursor:crosshair;transition:opacity .3s cubic-bezier(.4,0,.2,1)}
 .erd-hh{fill:transparent}
 .erd-h{fill:var(--o-surface);stroke:var(--o-accent);stroke-width:1.5}
 .erd-t:hover .erd-hd,.erd-t:focus-within .erd-hd,.erd.is-link .erd-hd{opacity:1}
@@ -60,6 +60,7 @@ export const CSS = `
 let mctx = null;
 function measure(text, font) {
   if (!mctx) mctx = document.createElement('canvas').getContext('2d');
+  mctx.textRendering = 'geometricPrecision'; // as in app.css
   mctx.font = font;
   return mctx.measureText(text).width;
 }
@@ -74,11 +75,14 @@ function fit(text, font, max) {
   return `${text.slice(0, lo)}…`;
 }
 
+/** The web fonts have to be there before the first measurement. */
+export const loadCardFonts = () => Promise.all(Object.values(cardFonts()).map((font) => document.fonts.load(font))).catch(() => {});
+
 function cardFonts() {
   const rootCs = getComputedStyle(document.documentElement);
   const sans = rootCs.getPropertyValue('--o-font-sans').trim() || 'sans-serif';
   const mono = rootCs.getPropertyValue('--o-font-mono').trim() || 'monospace';
-  return { head: `600 12.5px ${sans}`, col: `12px ${sans}`, pk: `600 12px ${sans}`, type: `10.5px ${mono}` };
+  return { head: `600 13px ${sans}`, col: `12px ${sans}`, pk: `600 12px ${sans}`, type: `11px ${mono}` };
 }
 
 function markerIcon(name, cls, x, y) {
@@ -163,7 +167,7 @@ export function createDiagram({ tables, rels, canFk, keysOnly }) {
       s('text', { class: c.primary ? 'erd-col erd-pkc' : 'erd-col', x: PAD + 14, y: y + 15 }, name),
       s('text', { class: 'erd-type', x: n.w - PAD - nullW, y: y + 15, 'text-anchor': 'end' }, type),
       c.nullable ? s('text', { class: 'erd-null', x: n.w - PAD, y: y + 15, 'text-anchor': 'end' }, ' ?') : null,
-      canFk ? s('g', { class: 'erd-hd' }, s('title', {}, t('erd.linkHandle')), s('rect', { class: 'erd-hh', x: n.w - 12, y: y + ROW / 2 - 12, width: 24, height: 24 }), s('rect', { class: 'erd-h', x: n.w - 4.5, y: y + ROW / 2 - 4.5, width: 9, height: 9 })) : null);
+      canFk ? s('g', { class: 'erd-hd' }, s('title', {}, t('erd.linkHandle')), s('rect', { class: 'erd-hh', x: n.w - 12, y: y + ROW / 2 - 12, width: 24, height: 24 }), s('rect', { class: 'erd-h', x: n.w - 4.5, y: y + ROW / 2 - 4.5, width: 9, height: 9, rx: 4.5 })) : null);
   }
 
   function buildCard(n) {
@@ -173,10 +177,10 @@ export function createDiagram({ tables, rels, canFk, keysOnly }) {
     const hidden = n.tb.columns.length - cols.length;
     // The title is the button (menu, moving); the columns are a list beside it, so both can be read.
     n.btn = s('g', { class: 'erd-btn', tabindex: '0', role: 'button', 'aria-haspopup': 'menu', 'aria-label': t('erd.tableLabel', { name: n.tb.name }) },
-      s('rect', { class: 'erd-head', x: 0.5, y: 0.5, width: n.w - 1, height: HEAD - 0.5 }),
+      s('path', { class: 'erd-head', d: `M.5 ${HEAD}V8.5a8 8 0 0 1 8-8H${n.w - 8.5}a8 8 0 0 1 8 8V${HEAD}z` }),
       s('text', { class: 'erd-title', x: PAD, y: 19 }, fit(n.tb.name, fonts.head, n.w - PAD * 2)));
     const g = s('g', { class: 'erd-t', dataset: { name: n.tb.name } },
-      s('rect', { class: 'erd-card', x: 0, y: 0, width: n.w, height: n.h }),
+      s('rect', { class: 'erd-card', x: 0, y: 0, width: n.w, height: n.h, rx: 8 }),
       s('line', { class: 'erd-sep', x1: 0, y1: HEAD, x2: n.w, y2: HEAD }),
       n.btn,
       cols.length ? s('g', { role: 'list', 'aria-label': t('structure.columns') }, [...n.rows.values()].map((row) => row.el)) : null,

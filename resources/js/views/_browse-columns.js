@@ -63,7 +63,7 @@ export function createColumnChoice({ scope, limit, names }) {
  * @param {() => void} o.onClearHiddenSort
  */
 export function createColumnButtons({ choice, order, onOpen, onClearLimit, onClearHiddenSort }) {
-  const hiddenCount = h('span', { class: 'badge badge-accent h-4 px-1 text-[10px]', hidden: true });
+  const hiddenCount = h('span', { class: 'badge badge-count', hidden: true });
   const openBtn = h('button', { type: 'button', class: 'btn btn-sm max-sm:hidden', 'aria-haspopup': 'dialog', 'aria-label': t('browse.columns'), title: t('browse.columns'), onClick: onOpen },
     icon('eye-off'), h('span', { class: 'tb-label tb-label-low hidden 2xl:inline' }, t('browse.columns')), hiddenCount);
   const limitBtn = h('button', {
@@ -120,11 +120,11 @@ export function openColumnsDialog({ table, columns, choice, onChange }) {
   };
   const list = h('ul', { class: 'grid gap-0.5', 'aria-label': t('browse.columns') }, columns.map((c) => {
     const input = h('input', { type: 'checkbox', class: 'checkbox', checked: shown.has(c.name), onChange: commit });
-    const li = h('li', {}, h('label', { class: 'flex min-h-9 cursor-pointer items-center gap-2.5 px-2 py-1 hover:bg-surface-2' },
+    const li = h('li', {}, h('label', { class: 'flex min-h-9 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1 hover:bg-surface-2' },
       input,
       c.primary ? icon('key-round', 'size-3 shrink-0 text-warning') : null,
       h('span', { class: 'min-w-0 flex-1 truncate text-[13px]', dir: 'auto' }, c.name),
-      c.type ? h('span', { class: 'max-w-[40%] shrink-0 truncate font-mono text-[11px] text-subtle', dir: 'ltr' }, String(c.type).toLowerCase()) : null));
+      c.type ? h('span', { class: 'max-w-[40%] shrink-0 truncate font-mono text-xs text-subtle', dir: 'ltr' }, String(c.type).toLowerCase()) : null));
     boxes.push({ name: c.name, input, li });
     return li;
   }));

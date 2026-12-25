@@ -55,9 +55,9 @@ class ExcelXmlExporter extends AbstractExporter
                     $v = $this->scalar($v);
                     if ($v === null) {
                         $row .= '<Cell/>';
-                    } elseif (is_int($v) || is_float($v)) {
+                    } elseif (is_int($v) || (is_float($v) && is_finite($v))) {
                         $s = is_int($v) ? (string) $v : $this->floatStr($v);
-                        $row .= $s === '' ? '<Cell/>' : '<Cell><Data ss:Type="Number">' . $s . '</Data></Cell>';
+                        $row .= '<Cell><Data ss:Type="Number">' . $s . '</Data></Cell>';
                     } else {
                         $s = $this->textCell($v);
                         if ($s !== null && preg_match('/^-?(0|[1-9]\d{0,14})(\.\d{1,14})?$/', $s) === 1) {

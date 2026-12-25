@@ -176,6 +176,11 @@ export const refresh = () => handle();
 /** Current route descriptor. */
 export const currentRoute = () => current;
 
+/** Dialogs belong to the page that opened them: the Back button must not leave them over the next one. */
+function closeDialogs() {
+  for (const dialog of document.querySelectorAll('dialog[open]:not([data-keep-open])')) dialog.close();
+}
+
 async function handle() {
   if (leaveGuard) {
     const target = location.hash;
@@ -190,6 +195,8 @@ async function handle() {
     if (moved) history.pushState(history.state, '', target);
   }
   leaveGuard = null;
+  const pathChanged = (hash) => hash !== null && hash.split('?')[0] !== location.hash.split('?')[0];
+  if (pathChanged(lastHash)) closeDialogs();
   lastHash = location.hash;
   const token = ++seq;
   const route = parseHash(location.hash);
@@ -201,6 +208,7 @@ async function handle() {
     try { currentView.destroy?.(); } catch (e) { console.error(e); }
     currentView = null;
   }
+  const newPage = current?.path !== route.path; // else only its data loads again
   current = route;
   const outlet = await hooks.mount(route);
   if (token !== seq) return;
@@ -220,9 +228,9 @@ async function handle() {
   if (token !== seq) return;
 
   const view = mod.default;
-  const fullCtx = { conn: route.conn, db: route.db, schema: route.schema, table: route.table, tab: route.tab, params: route.params, name: route.name, kind: route.kind, object: route.object, ...ctx };
+  const fullCtx = { conn: route.conn, db: route.db, schema: route.schema, table: route.table, tab: route.tab, params: route.params, name: route.name, kind: route.kind, object: route.object, newPage, ...ctx };
   // the table view keeps its header steady between tabs and fades only the tab content
-  const container = h('div', { class: `view flex h-full min-h-0 flex-col${route.name === 'table' ? '' : ' view-enter'}`, 'data-view': route.name });
+  const container = h('div', { class: `view flex h-full min-h-0 flex-col${newPage && route.name !== 'table' ? ' view-enter' : ''}`, 'data-view': route.name });
   const hadFocusInside = outlet.contains(document.activeElement);
   outlet.replaceChildren(container);
   currentView = view;

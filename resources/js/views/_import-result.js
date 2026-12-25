@@ -11,9 +11,9 @@ import { href } from '../router.js';
 import { highlightSql } from '../sql/highlight.js';
 
 export function createUploadProgress() {
-  const bar = h('div', { class: 'h-full bg-accent transition-[width]', style: { width: '0%' } });
+  const bar = h('div', { class: 'h-full rounded-full bg-accent transition-[width]', style: { width: '0%' } });
   const text = h('span', { class: 'text-xs text-muted tabular-nums' });
-  const track = h('div', { class: 'h-2 overflow-hidden bg-surface-2', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-label': t('import.uploading') }, bar);
+  const track = h('div', { class: 'h-2 overflow-hidden rounded-full bg-surface-3', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-label': t('import.uploading') }, bar);
   return {
     el: h('div', { class: 'space-y-1.5', hidden: true }, track, text),
     /** @param {number} loaded  bytes @param {number} total */
@@ -32,7 +32,7 @@ function errorItem(e) {
   return h('li', { class: 'space-y-1.5 p-3 text-[13px]' },
     h('div', { class: 'flex items-start gap-2 text-danger' }, icon('circle-alert', 'mt-0.5'),
       h('span', { class: 'min-w-0 break-words', dir: 'auto' }, e.line ? t('import.errorLine', { line: fmtNumber(e.line), message: e.message }) : e.message)),
-    e.statement ? h('pre', { class: 'max-h-32 overflow-auto bg-surface-2 p-2 font-mono text-xs whitespace-pre-wrap break-all', dir: 'ltr' }, highlightSql(e.statement)) : null);
+    e.statement ? h('pre', { class: 'max-h-32 overflow-auto rounded-lg bg-surface-2 p-3 font-mono text-xs whitespace-pre-wrap break-all', dir: 'ltr' }, highlightSql(e.statement)) : null);
 }
 
 /**
@@ -46,7 +46,7 @@ export function importResult(r, { csv, target, onResume }) {
   const errs = r.errors || [];
   const schema = target.schema || undefined;
   return h('section', { class: 'space-y-3', 'aria-live': 'polite' },
-    h('h2', { class: 'flex items-center gap-2 text-[14px] font-semibold' },
+    h('h2', { class: 'flex items-center gap-2 text-[15px] font-semibold' },
       icon(errs.length ? 'warning' : 'circle-check', errs.length ? 'text-warning' : 'text-success'), t('import.result')),
     h('div', { class: 'grid grid-cols-2 gap-2 sm:grid-cols-4' },
       csv ? stat(t('import.stat.rows'), fmtNumber(r.rows)) : stat(t('import.stat.statements'), fmtNumber(r.statements)),

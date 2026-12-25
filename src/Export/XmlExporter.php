@@ -49,11 +49,14 @@ class XmlExporter extends AbstractExporter
             }
             if ($data) {
                 $this->write($out, "    <data>\n");
-                $this->stream($src, function (array $cols) {}, function (array $row) use ($out) {
+                $names = [];
+                $this->stream($src, function (array $cols) use (&$names) {
+                    $names = $cols;
+                }, function (array $row) use ($out, &$names) {
                     $s = '      <row>';
-                    foreach ($row as $k => $v) {
+                    foreach ($row as $i => $v) {
                         $v = $this->scalar($v);
-                        $name = ' name="' . $this->esc((string) $k) . '"';
+                        $name = ' name="' . $this->esc($names[$i]) . '"';
                         if ($v === null) {
                             $s .= '<field' . $name . ' null="true"/>';
                             continue;

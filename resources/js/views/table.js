@@ -3,7 +3,7 @@
  * insert, ddl, stats, ops); lazily loads the sub-view module for the active tab. Routines and
  * triggers (?type=routine|procedure|function|trigger) only get the DDL tab.
  */
-import { h } from '../ui/dom.js';
+import { h, cls } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { createTabs } from '../ui/tabs.js';
 import { t } from '../i18n/index.js';
@@ -48,7 +48,7 @@ export default {
       className: 'px-2 sm:px-3',
       items: ids.map((id) => ({ id, label: t(`table.tab.${id}`), icon: TABS[id].icon, href: href.table(ctx.conn, ctx.db, ctx.schema, ctx.table, id, isRoutine ? { type: objType } : undefined) })),
     });
-    const body = tabs.panel(h('div', { class: 'view-enter flex min-h-0 flex-1 flex-col' }));
+    const body = tabs.panel(h('div', { class: cls('flex min-h-0 flex-1 flex-col', ctx.newPage && 'view-enter') }));
     last = { key, tab };
     el.replaceChildren(
       h('div', { class: 'shrink-0 bg-surface' },

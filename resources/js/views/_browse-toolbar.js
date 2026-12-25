@@ -26,7 +26,7 @@ const toolButton = (ic, label, onClick, extra = '', low = false) => h('button', 
  * @param {(filters: object[]) => Promise<void>} onApply
  */
 export function createFilterPanel(state, scope, onApply) {
-  const count = h('span', { class: 'badge badge-accent h-4 px-1 text-[10px]', hidden: true });
+  const count = h('span', { class: 'badge badge-count', hidden: true });
   const button = h('button', { type: 'button', class: 'btn btn-sm', 'aria-pressed': 'false', 'aria-controls': 'browse-filters', 'aria-label': t('filter.title'), title: t('filter.title'), onClick: () => show(panel.hidden) },
     icon('list-filter'), h('span', { class: 'tb-label hidden md:inline' }, t('filter.title')), ' ', count);
   const panel = h('div', { id: 'browse-filters', class: 'reveal', hidden: true });
@@ -70,7 +70,7 @@ export function createFilterPanel(state, scope, onApply) {
 
 /** Executed SQL and its time, with "open in SQL editor". */
 export function createSqlBar(onOpenInEditor) {
-  const code = h('code', { class: 'min-w-0 flex-1 truncate font-mono text-[12px]', dir: 'ltr' });
+  const code = h('code', { class: 'min-w-0 flex-1 truncate font-mono text-xs', dir: 'ltr' });
   const time = h('span', { class: 'shrink-0 text-xs text-muted tabular-nums' });
   const el = h('div', { class: 'flex items-center gap-2 border-b border-border bg-surface-2/40 px-3 py-1.5', hidden: true },
     icon('terminal', 'size-3.5 text-muted'), code, time,
@@ -150,6 +150,8 @@ export function createToolbar({ state, readOnly, actions, filterButton, columnBu
 
   return {
     el,
+    /** Show state.search in the search field. */
+    syncSearch() { searchIn.value = state.search; },
     /** Row buttons follow the selection. */
     update() {
       const n = state.selection.length;

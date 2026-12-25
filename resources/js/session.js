@@ -45,7 +45,7 @@ export function isSystemDatabase(conn, name) {
 }
 
 /** Environment tags a preset may carry (config `'env'`), mapped to a badge style. */
-const ENV_BADGE = { production: 'badge-danger', staging: 'badge-warning', development: 'badge-success', test: 'badge-accent' };
+const ENV_BADGE = { production: 'badge-danger', staging: 'badge-warning', development: 'badge-accent', test: 'badge-info' };
 
 /**
  * Environment tag of a connection ('production' | 'staging' | 'development' | 'test'), or null.

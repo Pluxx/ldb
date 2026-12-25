@@ -78,11 +78,12 @@ final class LoginService
      */
     public function login(array $input, string $rateKey, ?bool $allowArbitrary = null, string $via = self::VIA_FORM): array
     {
-        if ($this->limiter->tooManyAttempts($rateKey)) {
+        // Counted up front, so policy failures (wrong SQLite password, bad preset …) count too.
+        $rateTag = self::rateTag($input);
+        if (!$this->limiter->reserve($rateKey, $rateTag, 2.0)) {
             throw ApiException::rateLimited();
         }
         try {
-            // Inside the try: policy failures (wrong SQLite password, bad preset …) count as attempts too.
             $params = $this->factory->resolveLogin($input, $allowArbitrary);
             $db = $this->factory->connect($params);
             $info = $db->serverInfo();
@@ -92,27 +93,60 @@ final class LoginService
                     . ' rejected: two-factor authentication is enabled for it (set sso_bypass_2fa to let the panel vouch for the user)');
                 throw new ApiException('Two-factor authentication is enabled for this login; SSO is not allowed', 'twofa_required', 403);
             }
-        } catch (\PDOException $e) {
-            $this->limiter->hit($rateKey);
-            throw new ApiException('Login failed: ' . self::preview($e->getMessage(), 300), 'db_error', 401, null, $e);
         } catch (ApiException $e) {
-            $this->limiter->hit($rateKey);
+            $this->limiter->settle($rateKey, $rateTag);
             throw $e;
+        } catch (\PDOException $e) {
+            $this->limiter->settle($rateKey, $rateTag);
+            $reason = self::failureReason($e);
+            throw (new ApiException('Login failed: ' . self::preview($e->getMessage(), 300), 'db_error', 401, null, $e))
+                ->withDetails($reason === null ? [] : ['reason' => $reason]);
         }
         $meta = $this->meta($input, $params, $info);
 
         if ($state === TwoFactor::ENABLED) {
-            // Password was right, but the login limiter is only cleared after the second factor.
-            $this->session->putTransient(self::PENDING, ['params' => $params, 'meta' => $meta], self::PENDING_TTL);
+            // Password was right, but earlier failures are only forgiven after the second factor.
+            $this->limiter->release($rateKey, $rateTag);
+            $pending = ['params' => $params, 'meta' => $meta, 'rate_tag' => $rateTag];
+            $this->session->putTransient(self::PENDING, $pending, self::PENDING_TTL);
             return ['twofa_required' => true];
         }
-        $this->limiter->clear($rateKey);
+        $this->limiter->forgive($rateKey, $rateTag);
         if ($state === TwoFactor::ENROLL) {
             $meta['twofa_enroll'] = true;
         }
         $conn = $this->session->addConnection($params, $meta);
         $this->session->csrf()->regenerate();
         return ['conn' => $conn] + ($state === TwoFactor::ENROLL ? ['twofa_enroll' => true] : []);
+    }
+
+    /** 'unreachable' (no database server answered), 'denied' (wrong user or password) or null. */
+    private static function failureReason(\PDOException $e): ?string
+    {
+        $state = (string) ($e->errorInfo[0] ?? '');
+        $code = (int) ($e->errorInfo[1] ?? 0);
+        if ($code === 1045 || $code === 18456 || $state === '28P01' || strpos($e->getMessage(), 'password authentication failed') !== false) {
+            return 'denied';
+        }
+        // MySQL client errors, ODBC timeout, FreeTDS; libpq reports everything as 08006.
+        if (in_array($code, [2002, 2003, 2005, 20009], true) || in_array($state, ['HYT00', '08001'], true)
+            || preg_match('/Connection refused|could not translate host name|timeout expired|timed out|Network is unreachable|No route to host|No such file or directory/', $e->getMessage()) === 1) {
+            return 'unreachable';
+        }
+        return null;
+    }
+
+    /**
+     * Which login the input is for: everything resolveLogin() derives server and user from.
+     * @param array<string,mixed> $input
+     */
+    private static function rateTag(array $input): string
+    {
+        $parts = [];
+        foreach (['preset', 'driver', 'host', 'port', 'user', 'file', 'database'] as $k) {
+            $parts[] = is_scalar($input[$k] ?? null) ? (string) $input[$k] : '';
+        }
+        return hash('sha256', (string) json_encode($parts, JSON_INVALID_UTF8_SUBSTITUTE));
     }
 
     /**
@@ -143,14 +177,18 @@ final class LoginService
         $meta = is_array($pending['data']['meta'] ?? null) ? $pending['data']['meta'] : [];
         $identity = TwoFactor::identity($params);
         $idKey = 'twofa|' . hash('sha256', $identity);
-        if ($this->limiter->tooManyAttempts($rateKey) || $this->identityLimiter->tooManyAttempts($idKey)) {
+        $rateTag = is_string($pending['data']['rate_tag'] ?? null) ? $pending['data']['rate_tag'] : '';
+        if (!$this->limiter->reserve($rateKey, $rateTag)) {
+            throw ApiException::rateLimited();
+        }
+        if (!$this->identityLimiter->reserve($idKey)) {
+            $this->limiter->release($rateKey, $rateTag); // no code was checked
             throw ApiException::rateLimited();
         }
         $method = (($code ?? '') === '' && ($recoveryCode ?? '') === '')
             ? null : $this->twoFactor->verify($identity, $code, $recoveryCode);
         if ($method === null) {
-            $this->limiter->hit($rateKey);
-            $this->identityLimiter->hit($idKey);
+            $this->limiter->settle($rateKey, $rateTag);
             $attempts = $this->session->bumpTransientAttempts(self::PENDING);
             $remaining = max(0, self::MAX_CODE_ATTEMPTS - $attempts);
             if ($remaining === 0) {
@@ -161,7 +199,7 @@ final class LoginService
             throw (new ApiException('Invalid authentication code', 'twofa_invalid', 401))->withDetails(['remaining' => $remaining]);
         }
         $this->session->forgetTransient(self::PENDING);
-        $this->limiter->clear($rateKey);
+        $this->limiter->forgive($rateKey, $rateTag);
         $this->identityLimiter->clear($idKey);
         if ($method === 'recovery') {
             error_log('[ldb] 2FA: recovery code used for ' . TwoFactor::describe($identity));

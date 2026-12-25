@@ -57,7 +57,7 @@ function gridLines({ yt, sy, labels, left, right }) {
     const y = sy(v).toFixed(1);
     return [
       s('line', { x1: left, x2: right, y1: y, y2: y, class: v === yt.min ? 'stroke-border-strong' : 'stroke-border', 'stroke-width': 1, 'shape-rendering': 'crispEdges' }),
-      s('text', { x: left - 6, y, dy: '0.32em', 'text-anchor': 'end', class: 'fill-subtle text-[10.5px] tabular-nums' }, labels[i]),
+      s('text', { x: left - 6, y, dy: '0.32em', 'text-anchor': 'end', class: 'fill-subtle text-[11px] tabular-nums' }, labels[i]),
     ];
   });
 }
@@ -71,16 +71,16 @@ function timeLabels({ sx, left, right }, { t0, t1, width }) {
   for (let ts = Math.ceil(t0 / step) * step; ts <= t1; ts += step) {
     const x = sx(ts);
     if (x < left + 12 || x > right - 12) continue;
-    nodes.push(s('text', { x: x.toFixed(1), y: H - 6, 'text-anchor': 'middle', class: 'fill-subtle text-[10.5px] tabular-nums' },
+    nodes.push(s('text', { x: x.toFixed(1), y: H - 6, 'text-anchor': 'middle', class: 'fill-subtle text-[11px] tabular-nums' },
       fmtDate(ts, withSec ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' })));
   }
   return nodes;
 }
 
-const line = (d, color) => s('path', { d, fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'miter', 'stroke-miterlimit': 2 });
+const line = (d, color) => s('path', { d, fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'round' });
 const area = (d, color, opacity) => s('path', { d, fill: color, 'fill-opacity': opacity });
 /** Marks a value; the surface edge keeps marks legible where lines cross. */
-const dot = ({ sx, sy, yt }, ts, v, color) => s('rect', { x: (sx(ts) - 4).toFixed(1), y: (sy(Math.min(v, yt.max)) - 4).toFixed(1), width: 8, height: 8, fill: color, class: 'stroke-surface', 'stroke-width': 2 });
+const dot = ({ sx, sy, yt }, ts, v, color) => s('circle', { cx: sx(ts).toFixed(1), cy: sy(Math.min(v, yt.max)).toFixed(1), r: 4, fill: color, class: 'stroke-surface', 'stroke-width': 2 });
 
 /** @param {Plot} plot */
 function stackedBands({ sx, sy, visible }, series) {
@@ -139,7 +139,7 @@ export function timeChart(o) {
   const current = h('span', { class: 'ms-auto text-[13px] font-semibold tabular-nums' });
   const legend = single ? null : h('ul', { class: 'flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted' });
   const svg = s('svg', { class: 'block w-full touch-pan-y', height: H, tabindex: '0', role: 'img', 'aria-label': o.title });
-  const tip = h('div', { class: 'pointer-events-none absolute top-1 z-10 hidden min-w-32 border border-border bg-surface px-2.5 py-1.5 text-xs shadow-pop', role: 'presentation' });
+  const tip = h('div', { class: 'pointer-events-none absolute top-1 z-10 hidden min-w-32 popover px-2.5 py-1.5 text-xs', role: 'presentation' });
   const sr = h('p', { class: 'sr-only' });
   const wrap = h('div', { class: 'relative', dir: 'ltr' }, svg, tip);
   const el = h('figure', { class: 'card min-w-0 space-y-2 p-3 sm:p-4' },
@@ -164,7 +164,7 @@ export function timeChart(o) {
     plot = layoutPlot(o, visible, view);
     svg.setAttribute('viewBox', `0 0 ${width} ${H}`);
     if (!plot) {
-      setChildren(svg, s('text', { x: width / 2, y: H / 2, 'text-anchor': 'middle', class: 'fill-subtle text-[12px]' }, t(pts.length > 1 ? 'monitor.chart.noData' : 'monitor.chart.collecting')));
+      setChildren(svg, s('text', { x: width / 2, y: H / 2, 'text-anchor': 'middle', class: 'fill-subtle text-xs' }, t(pts.length > 1 ? 'monitor.chart.noData' : 'monitor.chart.collecting')));
       return;
     }
     hover = hoverTs === null ? -1 : nearest(visible, hoverTs);
@@ -182,7 +182,7 @@ export function timeChart(o) {
     setChildren(tip,
       h('div', { class: 'mb-1 text-subtle tabular-nums' }, fmtDate(p.ts, { hour: '2-digit', minute: '2-digit', second: '2-digit' })),
       o.series.map((ser) => h('div', { class: 'flex items-center gap-2', dir: 'auto' },
-        h('span', { class: 'inline-block h-0.5 w-3 shrink-0', style: { background: ser.color } }),
+        h('span', { class: 'inline-block h-0.5 w-3 shrink-0 rounded-full', style: { background: ser.color } }),
         h('span', { class: 'font-semibold tabular-nums' }, valueOf(p, ser.key) === null ? '—' : o.fmt(p[ser.key])),
         h('span', { class: 'text-muted' }, ser.label))));
     tip.classList.remove('hidden');
@@ -225,8 +225,8 @@ export function timeChart(o) {
     ser.valueEl = h('span', { class: 'font-semibold tabular-nums text-fg' }, '—');
     return h('li', { class: 'flex items-center gap-1.5' },
       o.stacked
-        ? h('span', { class: 'inline-block size-2.5 shrink-0', style: { background: ser.color } })
-        : h('span', { class: 'inline-block h-0.5 w-3.5 shrink-0', style: { background: ser.color } }),
+        ? h('span', { class: 'inline-block size-2.5 shrink-0 rounded-full', style: { background: ser.color } })
+        : h('span', { class: 'inline-block h-0.5 w-3.5 shrink-0 rounded-full', style: { background: ser.color } }),
       h('span', { dir: 'auto' }, ser.label), ser.valueEl);
   }));
 

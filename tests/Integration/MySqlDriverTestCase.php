@@ -62,6 +62,23 @@ abstract class MySqlDriverTestCase extends TestCase
         self::$d = $d;
     }
 
+    public function testOrdinaryAccountGetsAClearAnswerForTheUserList(): void
+    {
+        $driver = self::$d;
+        $user = 'ldb_it_' . bin2hex(random_bytes(4));
+        $driver->query("CREATE USER '$user'@'%' IDENTIFIED BY 'Ldb-test-1'", 0);
+        try {
+            $ordinary = new MySqlDriver();
+            $ordinary->connect(['user' => $user, 'password' => 'Ldb-test-1'] + self::$params);
+            $ordinary->users();
+            $this->fail('the user list was readable');
+        } catch (ApiException $e) {
+            $this->assertSame('forbidden', $e->getErrorCode());
+        } finally {
+            $driver->query("DROP USER '$user'@'%'", 0);
+        }
+    }
+
     public static function tearDownAfterClass(): void
     {
         if (self::$d !== null) {
@@ -242,6 +259,42 @@ abstract class MySqlDriverTestCase extends TestCase
         $this->assertCount(2, $m['rows']);
         self::$d->dropTable('books_old');
         $this->assertNotContains('books_old', array_column(self::$d->listTables(), 'name'));
+    }
+
+    /** Changing one thing in the structure form must keep everything the form does not show. */
+    public function testModifyColumnKeepsOtherAttributes(): void
+    {
+        $d = self::$d;
+        $isMariaDb = $d->isMariaDb();
+        $check = $isMariaDb ? "CHECK (n > 1 or 'n' = 'it\\'s `n`')" : '';
+        $invisible = $d->capabilities()['invisible_columns'] ? 'INVISIBLE' : '';
+        $d->pdo()->exec("CREATE TABLE keep_columns (id INT(5) UNSIGNED ZEROFILL AUTO_INCREMENT PRIMARY KEY,
+            z DECIMAL(5,2) UNSIGNED ZEROFILL DEFAULT 1.5, i INT DEFAULT 3 $invisible, n INT NULL $check,
+            c VARCHAR(100) " . ($isMariaDb ? 'COMPRESSED' : '') . " CHARACTER SET latin1 DEFAULT 'it''s \\\\',
+            g VARCHAR(30) GENERATED ALWAYS AS (CONCAT('it\\'s \\\\ \\n', c)) STORED COMMENT 'q',
+            b VARBINARY(4) DEFAULT 0x61006200, bi BINARY(2) DEFAULT 'x', ff VARBINARY(4) DEFAULT 0xFF00FE,
+            d VARCHAR(20) DEFAULT (CONCAT('a', '\\'')), bt BIT(3) DEFAULT b'101', j JSON,
+            p POINT NOT NULL " . ($isMariaDb ? '' : 'SRID 4326') . ', SPATIAL INDEX ix_p (p))');
+        $before = $d->createStatement('keep_columns');
+        $formFields = array_flip(['name', 'type', 'length', 'unsigned', 'nullable', 'default_kind', 'default', 'auto_increment', 'comment', 'collation', 'generated', 'extra']);
+        $modify = static fn(array $c, array $changes): array => ['column' => $c['name'], 'definition' => $changes + array_intersect_key($c, $formFields)];
+        foreach ([['comment' => 'changed'], []] as $changes) {
+            foreach ($d->tableInfo('keep_columns')['columns'] as $c) {
+                $restore = $changes ? $changes : ['comment' => $c['name'] === 'g' ? 'q' : null];
+                foreach ($d->buildAlterTable('keep_columns', ['modify' => [$modify($c, $restore)]]) as $sql) {
+                    $d->pdo()->exec($sql);
+                }
+            }
+        }
+        $withoutCharset = static fn(string $ddl): string => str_replace(' CHARACTER SET utf8mb4', '', $ddl);
+        $this->assertSame($withoutCharset($before), $withoutCharset($d->createStatement('keep_columns')));
+
+        if ($isMariaDb) {
+            $n = array_column($d->tableInfo('keep_columns')['columns'], null, 'name')['n'];
+            $d->pdo()->exec($d->buildAlterTable('keep_columns', ['modify' => [$modify($n, ['name' => 'renamed'])]])[0]);
+            $this->assertStringContainsString("CHECK (`renamed` > 1 or 'n' = 'it\\'s `n`')", $d->createStatement('keep_columns'));
+        }
+        $d->dropTable('keep_columns');
     }
 
     public function testObjects(): void

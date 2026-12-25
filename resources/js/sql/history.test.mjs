@@ -5,6 +5,11 @@ import { normalizeSql, summarizeRows, makeEntry, percentile, runStats, groupHist
 test('normalizeSql collapses whitespace and case but keeps literals distinct', () => {
   assert.equal(normalizeSql('  SELECT *\n FROM  t ;'), 'select * from t');
   assert.notEqual(normalizeSql("select 'A'"), normalizeSql("select 'B'"));
+  assert.notEqual(normalizeSql("select 'A'"), normalizeSql("select 'a'"));
+  for (const [a, b] of [["SELECT 'a\\' B'", "SELECT 'a\\' b'"], ['SELECT $$A$$', 'SELECT $$a$$'], ["/* don't */ SELECT 'A'", "/* don't */ SELECT 'a'"]]) {
+    assert.notEqual(normalizeSql(a), normalizeSql(b));
+  }
+  assert.equal(normalizeSql("SELECT  'it''s  A'"), "select 'it''s  A'");
 });
 
 test('summarizeRows prefers returned rows, else affected, else null', () => {

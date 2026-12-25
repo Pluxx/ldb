@@ -46,6 +46,18 @@ final class ReadOnlyGuard
     ];
 
     /**
+     * T-SQL statements. SQL Server needs no ";" in front of them and accepts them right after "1.",
+     * so they are refused everywhere. All are reserved words: no unquoted name is lost.
+     */
+    private const BLOCKED_SQLSRV = [
+        'INSERT', 'UPDATE', 'DELETE', 'MERGE', 'CREATE', 'ALTER', 'DROP', 'TRUNCATE', 'GRANT', 'REVOKE', 'DENY',
+        'EXEC', 'EXECUTE', 'SET', 'INTO', 'BACKUP', 'RESTORE', 'DBCC', 'BULK', 'KILL', 'SHUTDOWN', 'CHECKPOINT',
+        'BEGIN', 'COMMIT', 'ROLLBACK', 'SETUSER', 'REVERT', 'WAITFOR', 'DEALLOCATE', 'WRITETEXT', 'UPDATETEXT',
+        'RECONFIGURE', 'RAISERROR', 'ADD', 'OPEN', 'CLOSE', 'SAVE', 'DECLARE', 'PRINT', 'USE', 'IF', 'WHILE',
+        'GOTO', 'RETURN',
+    ];
+
+    /**
      * Keywords that double as ordinary functions when directly followed by "(" — e.g. MySQL
      * REPLACE(str,a,b), INSERT(str,pos,len,new), TRUNCATE(x,d). None of them can start a
      * statement with a "(" right after it.
@@ -58,16 +70,30 @@ final class ReadOnlyGuard
         'SET_CONFIG', 'NEXTVAL', 'SETVAL', 'PG_TERMINATE_BACKEND', 'PG_CANCEL_BACKEND', 'PG_RELOAD_CONF',
         'PG_ROTATE_LOGFILE', 'PG_SWITCH_WAL', 'PG_CREATE_RESTORE_POINT', 'PG_PROMOTE', 'PG_STAT_RESET',
         'PG_ADVISORY_LOCK', 'PG_ADVISORY_XACT_LOCK', 'PG_ADVISORY_LOCK_SHARED', 'PG_TRY_ADVISORY_LOCK',
+        'PG_ADVISORY_XACT_LOCK_SHARED', 'PG_TRY_ADVISORY_LOCK_SHARED', 'PG_TRY_ADVISORY_XACT_LOCK',
+        'PG_TRY_ADVISORY_XACT_LOCK_SHARED',
         'PG_FILE_WRITE', 'PG_READ_FILE', 'PG_READ_BINARY_FILE', 'PG_LS_DIR', 'LO_IMPORT', 'LO_EXPORT',
         'LO_UNLINK', 'LO_CREATE', 'LO_CREAT', 'LO_FROM_BYTEA', 'LO_PUT', 'LO_TRUNCATE', 'DBLINK',
-        'DBLINK_EXEC', 'DBLINK_CONNECT', 'DBLINK_SEND_QUERY', 'QUERY_TO_XML', 'QUERY_TO_XMLSCHEMA',
+        'DBLINK_EXEC', 'DBLINK_CONNECT', 'DBLINK_CONNECT_U', 'DBLINK_OPEN', 'DBLINK_SEND_QUERY', 'QUERY_TO_XML', 'QUERY_TO_XMLSCHEMA',
         'QUERY_TO_XML_AND_XMLSCHEMA', 'PG_LOGICAL_EMIT_MESSAGE',
         // MySQL / MariaDB
         'SLEEP', 'BENCHMARK', 'GET_LOCK', 'RELEASE_LOCK', 'RELEASE_ALL_LOCKS', 'LOAD_FILE', 'SYS_EXEC',
         'SYS_EVAL', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT',
+        'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'MASTER_GTID_WAIT',
         // SQL Server
         'OPENQUERY', 'OPENROWSET', 'OPENDATASOURCE',
     ];
+
+    /**
+     * PostgreSQL functions for administrators that also work in a read-only transaction: replication
+     * slots and origins, backups, WAL replay, statistics, notifications.
+     */
+    private const BLOCKED_FUNCTION_PATTERN = '/^(BINARY_UPGRADE_\w+|BRIN_(DE)?SUMMARIZE_\w+|GIN_CLEAN_PENDING_LIST'
+        . '|LOWRITE|LO_TRUNCATE64|PG_NOTIFY|PG_EXPORT_SNAPSHOT|PG_LOG_\w+|PG_IMPORT_SYSTEM_COLLATIONS|PG_NEXTOID'
+        . '|PG_BACKUP_(START|STOP)|PG_(START|STOP)_BACKUP|PG_SWITCH_XLOG|PG_WAL_REPLAY_(PAUSE|RESUME)|PG_SYNC_REPLICATION_SLOTS'
+        . '|PG_(CREATE|COPY|DROP)_\w*REPLICATION_SLOT|PG_REPLICATION_SLOT_ADVANCE|PG_LOGICAL_SLOT_GET_\w+'
+        . '|PG_REPLICATION_ORIGIN_(ADVANCE|CREATE|DROP|SESSION_SETUP|SESSION_RESET|XACT_SETUP|XACT_RESET)'
+        . '|PG_STAT_RESET_\w+|PG_STAT_STATEMENTS_RESET|PG_ADVISORY_UNLOCK\w*)$/D';
 
     private string $dialect;
     private SqlLexer $lexer;
@@ -158,6 +184,9 @@ final class ReadOnlyGuard
 
         for ($k = $start; $k < $count; $k++) {
             [$type, $word] = $tokens[$k];
+            if ($type === 'u') {
+                return 'U&"…" identifiers are not allowed'; // U&"\0073et_config"(…) is set_config(…)
+            }
             if ($type !== 'w' && $type !== 'q') {
                 continue;
             }
@@ -165,11 +194,14 @@ final class ReadOnlyGuard
             $next = $tokens[$k + 1] ?? null;
             $isCall = $next !== null && $next[0] === 'p' && $next[1] === '(';
             // Checked before the qualified-name exemption: pg_catalog.set_config(…), "nextval"(…)
-            if ($isCall && in_array($word, self::BLOCKED_FUNCTIONS, true)) {
+            if ($isCall && (in_array($word, self::BLOCKED_FUNCTIONS, true) || preg_match(self::BLOCKED_FUNCTION_PATTERN, $word) === 1)) {
                 return 'function ' . strtolower($word) . '() is not allowed';
             }
             if ($type === 'q') {
                 continue;
+            }
+            if ($this->dialect === 'sqlsrv' && in_array($word, self::BLOCKED_SQLSRV, true)) {
+                return $word . ' is not allowed';
             }
             if ($prev !== null && $prev[0] === 'p' && $prev[1] === '.') {
                 continue; // qualified name part: t.delete, x.update
@@ -180,6 +212,9 @@ final class ReadOnlyGuard
             if ($word === 'FOR' && $next !== null && $next[0] === 'w'
                 && in_array($next[1], ['UPDATE', 'SHARE', 'NO', 'KEY'], true)) {
                 return 'locking reads (FOR UPDATE / FOR SHARE) are not allowed';
+            }
+            if ($word === 'NEXT' && $next !== null && $next === ['w', 'VALUE'] && ($tokens[$k + 2] ?? null) === ['w', 'FOR']) {
+                return 'NEXT VALUE FOR changes the sequence';
             }
             if (!in_array($word, self::BLOCKED, true)) {
                 continue;

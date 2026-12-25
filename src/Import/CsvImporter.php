@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Ldb\Import;
 
+use Ldb\Db\ColumnKind;
 use Ldb\Db\DriverInterface;
+use Ldb\Export\CsvExporter;
 
 class CsvImporter
 {
@@ -134,7 +136,8 @@ class CsvImporter
             if ($mapping === null) {
                 return $this->result(0, [], false, $start);
             }
-            $mapped = array_filter($mapping, static fn($c) => $c !== null);
+            // values of generated columns are ignored: the server computes them again
+            $mapped = array_filter($mapping, fn(?array $c): bool => $c !== null && ColumnKind::isWritable($this->db::id(), $c));
             if (!$mapped) {
                 throw new \RuntimeException('No CSV column maps to a table column');
             }
@@ -144,19 +147,27 @@ class CsvImporter
             }
 
             $inserter = new BatchInserter($this->db, $table, array_values($mapped), $batchSize, $maxErrors);
-            $this->insertRecords($csv, $inserter, count($mapping), array_keys($mapped));
+            $inserter->start();
+            try {
+                $this->insertRecords($csv, $inserter, count($mapping), array_map(
+                    fn(array $c): bool => ColumnKind::of($this->db::id(), $c) === ColumnKind::BINARY,
+                    $mapped,
+                ));
+            } finally {
+                $inserter->finish();
+            }
             return $this->result($inserter->rows(), $inserter->errors(), $inserter->aborted(), $start);
         } finally {
             $csv->close();
         }
     }
 
-    /** @return array<string,string> lower-case name => name */
+    /** @return array<string,array> lower-case name => TableInfo column */
     private function tableColumns(string $table): array
     {
         $cols = [];
         foreach (($this->db->tableInfo($table)['columns'] ?? []) as $c) {
-            $cols[strtolower((string) $c['name'])] = (string) $c['name'];
+            $cols[strtolower((string) $c['name'])] = $c;
         }
         if (!$cols) {
             throw new \RuntimeException('Table has no columns: ' . $table);
@@ -167,8 +178,8 @@ class CsvImporter
     /**
      * Table column of every CSV field, null = ignore the field: from the `columns` option, else
      * the header line, else the table's column order. Reads the header line if there is one.
-     * @param array<string,string> $tableCols
-     * @return array<int,?string>|null null when the file ends before the header
+     * @param array<string,array> $tableCols
+     * @return array<int,?array>|null null when the file ends before the header
      */
     private function columnMapping(CsvReader $csv, bool $header, array $tableCols): ?array
     {
@@ -187,7 +198,7 @@ class CsvImporter
         $unknown = [];
         foreach ($first as $name) {
             $name = trim($this->convert((string) $name));
-            $col = $tableCols[strtolower($name)] ?? null;
+            $col = $tableCols[strtolower($name)] ?? $tableCols[strtolower($this->restoreFormula($name))] ?? null;
             if ($name !== '' && $col === null) {
                 $unknown[] = $name;
             }
@@ -199,7 +210,7 @@ class CsvImporter
         return $mapping;
     }
 
-    /** @param int[] $fields indexes of the fields to insert, in column order */
+    /** @param array<int,bool> $fields index of each field to insert => whether its column is binary, in column order */
     private function insertRecords(CsvReader $csv, BatchInserter $inserter, int $expectedFields, array $fields): void
     {
         $nullAs = $this->opt('null_as', '\\N');
@@ -214,7 +225,7 @@ class CsvImporter
                 continue;
             }
             $vals = [];
-            foreach ($fields as $i) {
+            foreach ($fields as $i => $isBinary) {
                 $v = $rec[$i];
                 if ($v !== null) {
                     $v = $this->convert((string) $v);
@@ -222,13 +233,39 @@ class CsvImporter
                 if (($nullAs !== null && $v === (string) $nullAs) || ($emptyAsNull && $v === '')) {
                     $v = null;
                 }
-                $vals[] = $v;
+                $vals[] = $v === null ? null : $this->cellValue($v, $isBinary);
             }
             $inserter->add($csv->line(), $vals);
         }
         if (!$inserter->aborted()) {
             $inserter->flush();
         }
+    }
+
+    /**
+     * Undoes what CsvExporter does to a cell.
+     * @return string|BinaryValue
+     */
+    private function cellValue(string $cell, bool $isBinary)
+    {
+        $cell = $this->restoreFormula($cell);
+        if (!$isBinary) {
+            return $cell;
+        }
+        if (strpos($cell, CsvExporter::BINARY_PREFIX) === 0) {
+            $bytes = base64_decode(substr($cell, strlen(CsvExporter::BINARY_PREFIX)), true);
+            if ($bytes !== false) {
+                return new BinaryValue($bytes);
+            }
+        }
+        // SQLite: other values in such a column are numbers or text
+        return $this->db::id() === 'sqlite' ? $cell : new BinaryValue($cell);
+    }
+
+    /** Files that were not protected against formulas can be imported literally with excel_safe = false. */
+    private function restoreFormula(string $cell): string
+    {
+        return $this->bool('excel_safe', true) ? CsvExporter::restoreFormula($cell) : $cell;
     }
 
     private function result(int $rows, array $errors, bool $aborted, float $start): array
@@ -248,7 +285,7 @@ class CsvImporter
      * @param mixed $name
      * @param array $tableCols
      */
-    private function resolveColumn($name, array $tableCols): ?string
+    private function resolveColumn($name, array $tableCols): ?array
     {
         if ($name === null || $name === false) {
             return null;

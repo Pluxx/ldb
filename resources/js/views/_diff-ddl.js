@@ -54,6 +54,6 @@ export function ddlDiff(before, after, mode) {
   const st = diffStats(ops);
   const caption = h('caption', { class: 'sr-only' }, t('diff.ddlCaption', { added: st.added, removed: st.removed }));
   const table = mode === 'split' ? splitTable(ops, caption) : unifiedTable(ops, caption);
-  return h('div', { class: 'max-h-[65vh] overflow-auto border border-border bg-surface font-mono text-[12px]', dir: 'ltr', tabindex: '0', role: 'region', 'aria-label': t('diff.ddlDiff') },
+  return h('div', { class: 'max-h-[65vh] overflow-auto rounded-lg border border-border bg-surface font-mono text-xs', dir: 'ltr', tabindex: '0', role: 'region', 'aria-label': t('diff.ddlDiff') },
     ops.length ? table : h('p', { class: 'p-3 text-muted' }, t('diff.noDdl')));
 }

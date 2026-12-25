@@ -53,7 +53,7 @@ export function createTableList({ conn, db, schema, caps, readOnly: ro }, reload
     onInput: debounce(() => { filter = filterInput.value.trim().toLowerCase(); draw(); }, 100),
   });
   const box = h('div', { class: 'card overflow-hidden' });
-  const bulkBar = h('div', { class: 'flex flex-wrap items-center gap-2 border border-accent/30 bg-accent-soft px-3 py-2 text-[13px]', hidden: true, role: 'region', 'aria-label': t('db.bulk.label') });
+  const bulkBar = h('div', { class: 'flex flex-wrap items-center gap-2 rounded-lg bg-accent-soft px-3 py-2 text-[13px]', hidden: true, role: 'region', 'aria-label': t('db.bulk.label') });
 
   function drawBulk() {
     const n = selected.size;
@@ -134,7 +134,7 @@ export function createTableList({ conn, db, schema, caps, readOnly: ro }, reload
     return h('tr', { 'aria-selected': String(selected.has(x.name)), 'data-name': x.name, 'data-type': x.type },
       h('td', { class: 'w-10' }, cb),
       h('td', { class: 'max-w-[16rem]' },
-        h('a', { href: href.table(conn, db, schema, x.name, 'browse'), class: 'inline-flex max-w-full items-center gap-2 font-medium hover:text-accent' },
+        h('a', { href: href.table(conn, db, schema, x.name, 'browse'), class: 'link inline-flex max-w-full items-center gap-2 font-medium' },
           icon(isView ? 'eye' : 'table', 'text-muted'), h('span', { class: 'truncate', dir: 'auto' }, x.name)),
         isView ? h('span', { class: 'badge ms-2' }, t('db.view')) : null),
       h('td', { class: 'num' }, x.rows === null || x.rows === undefined ? '—' : fmtNumber(x.rows)),
@@ -194,7 +194,7 @@ export function createTableList({ conn, db, schema, caps, readOnly: ro }, reload
   async function maintenance(names, op) {
     try {
       const res = await api('table.maintenance', { conn, db, schema, tables: names, op });
-      const grid = createDataGrid({ columns: (res.columns || []).map((c) => (typeof c === 'string' ? { name: c } : c)), rows: res.rows || [], selectable: false, className: 'h-80 border border-border' });
+      const grid = createDataGrid({ columns: (res.columns || []).map((c) => (typeof c === 'string' ? { name: c } : c)), rows: res.rows || [], selectable: false, className: 'h-80 overflow-hidden rounded-lg border border-border' });
       openModal({ title: t('db.maintenanceResult', { op }), body: grid.el, size: 'xl' }).closed.then(() => grid.destroy());
       invalidate(conn, db);
     } catch (e) { toastError(e); }

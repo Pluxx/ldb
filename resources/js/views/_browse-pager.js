@@ -21,7 +21,7 @@ export function createPager(state, change) {
     class: 'input input-sm w-18 text-center tabular-nums', inputmode: 'numeric', 'aria-label': t('browse.page'),
     onChange: () => change(() => {
       const p = Math.max(1, Number(pageIn.value) || 1);
-      state.page = state.result?.total_estimated ? p : Math.min(p, state.totalPages() || p);
+      state.page = state.isEstimate() ? p : Math.min(p, state.totalPages() || p);
     }, () => { pageIn.value = String(state.page); }),
   });
   const pageCount = h('span', { class: 'text-[12.5px] text-muted tabular-nums' });

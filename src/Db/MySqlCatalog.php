@@ -243,39 +243,80 @@ final class MySqlCatalog
 
     private function columns(string $db, string $table): array
     {
-        $jsonColumns = $this->db->isMariaDb() ? $this->mariaDbJsonColumns($db, $table) : [];
+        $checks = $this->db->isMariaDb() ? $this->mariaDbColumnChecks($db, $table) : [];
         $columns = [];
         foreach ($this->db->fetchAll('SELECT * FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION', [$db, $table]) as $c) {
             $col = $this->columnFromInfoSchema(array_change_key_case($c, CASE_UPPER));
-            if (isset($jsonColumns[$col['name']]) && $col['type'] === 'longtext') {
+            $check = $checks[$col['name']] ?? null;
+            // JSON is LONGTEXT + CHECK (json_valid(`col`))
+            if ($check !== null && $col['type'] === 'longtext' && strcasecmp($check, 'json_valid(' . $this->db->quoteIdentifier($col['name']) . ')') === 0) {
                 $col['type'] = 'json';
                 $col['full_type'] = 'json';
                 $col['collation'] = null;
+                $check = null;
             }
+            $col['attributes']['check'] = $check;
             $columns[] = $col;
         }
-        return $columns;
+        return $this->db->isMariaDb() ? $columns : $this->withBinaryDefaults($db, $table, $columns);
     }
 
-    /** MariaDB: JSON is LONGTEXT + column CHECK (json_valid(`col`)). @return array<string,bool> keyed by column name */
-    private function mariaDbJsonColumns(string $db, string $table): array
+    /** @return array<string,string> column name => CHECK expression of the column itself */
+    private function mariaDbColumnChecks(string $db, string $table): array
     {
-        $columns = [];
+        $checks = [];
         try {
             foreach ($this->db->fetchAll(
-                // No LEVEL filter: the column is missing before 10.5.10 / 10.4.19; column-level
-                // constraints are named after their column, which is checked below instead.
-                'SELECT CONSTRAINT_NAME AS name, CHECK_CLAUSE AS clause FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = ?',
+                'SELECT * FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = ?',
                 [$db, $table],
             ) as $ck) {
-                if (preg_match('/^json_valid\(`((?:[^`]|``)+)`\)$/i', trim((string) $ck['clause']), $m)
-                    && str_replace('``', '`', $m[1]) === (string) $ck['name']) {
-                    $columns[str_replace('``', '`', $m[1])] = true;
+                $ck = array_change_key_case($ck, CASE_UPPER);
+                // LEVEL is missing before 10.5.10 / 10.4.19; column checks are named after their column
+                if (strcasecmp((string) ($ck['LEVEL'] ?? 'Column'), 'Column') === 0) {
+                    $checks[(string) $ck['CONSTRAINT_NAME']] = trim((string) $ck['CHECK_CLAUSE']);
                 }
             }
         } catch (\PDOException $e) {
         }
+        return $checks;
+    }
+
+    /** MySQL cuts binary defaults in information_schema at the first zero byte. */
+    private function withBinaryDefaults(string $db, string $table, array $columns): array
+    {
+        $select = [];
+        foreach ($columns as $i => $c) {
+            if ($c['default_kind'] === 'value' && self::isBinaryType($c['type']) && $c['default'] !== '') {
+                $select[$i] = 'HEX(DEFAULT(t.' . $this->db->quoteIdentifier($c['name']) . '))';
+            }
+        }
+        if (!$select) {
+            return $columns;
+        }
+        try {
+            // one row without reading the table
+            $row = $this->db->executeRaw('SELECT ' . implode(', ', $select) . ' FROM (SELECT 1) AS one LEFT JOIN '
+                . $this->db->quoteIdentifier($db) . '.' . $this->db->quoteIdentifier($table) . ' AS t ON FALSE')->fetch(PDO::FETCH_NUM);
+        } catch (\PDOException $e) {
+            return $columns; // no SELECT privilege, or a view
+        }
+        foreach (array_keys($select) as $n => $i) {
+            $columns[$i]['default'] = isset($row[$n]) ? '0x' . $row[$n] : $columns[$i]['default'];
+        }
         return $columns;
+    }
+
+    public static function isBinaryType(string $type): bool
+    {
+        return in_array(strtolower($type), ['binary', 'varbinary'], true);
+    }
+
+    /** Expression as written: MySQL 8 escapes it in information_schema (a quote is never without a backslash then). */
+    public static function expression(string $e): string
+    {
+        return preg_match("/(?<!\\\\)'/", $e)
+            ? $e
+            : strtr($e, ['\\\\' => '\\', "\\'" => "'", '\\n' => "\n", '\\r' => "\r", '\\0' => "\0", '\\Z' => "\x1A"]);
     }
 
     private function indexes(string $db, string $table): array
@@ -294,9 +335,12 @@ final class MySqlCatalog
                     'unique' => (int) $s['NON_UNIQUE'] === 0,
                     'primary' => $name === 'PRIMARY',
                     'type' => $s['INDEX_TYPE'] ?? null,
+                    'desc' => [],
+                    'invisible' => ($s['IS_VISIBLE'] ?? 'YES') === 'NO' || ($s['IGNORED'] ?? 'NO') === 'YES',
                 ];
             }
             $indexes[$name]['columns'][] = self::indexPart($s);
+            $indexes[$name]['desc'][] = strtoupper((string) ($s['COLLATION'] ?? '')) === 'D';
         }
         return array_values($indexes);
     }
@@ -305,9 +349,9 @@ final class MySqlCatalog
     private static function indexPart(array $s): string
     {
         if ($s['COLUMN_NAME'] === null && !empty($s['EXPRESSION'])) {
-            return '(' . $s['EXPRESSION'] . ')';
+            return '(' . self::expression((string) $s['EXPRESSION']) . ')';
         }
-        $prefix = $s['SUB_PART'] !== null && $s['SUB_PART'] !== '' ? '(' . (int) $s['SUB_PART'] . ')' : '';
+        $prefix = $s['SUB_PART'] !== null && $s['SUB_PART'] !== '' && ($s['INDEX_TYPE'] ?? '') !== 'SPATIAL' ? '(' . (int) $s['SUB_PART'] . ')' : '';
         return $s['COLUMN_NAME'] . $prefix;
     }
 
@@ -321,7 +365,7 @@ final class MySqlCatalog
         [$kind, $default] = $this->db->isMariaDb()
             ? self::mariaDbDefault($c['COLUMN_DEFAULT'], $nullable)
             : self::mySqlDefault($c['COLUMN_DEFAULT'], $nullable, $fullType, $extra);
-        $generated = isset($c['GENERATION_EXPRESSION']) && $c['GENERATION_EXPRESSION'] !== '' ? (string) $c['GENERATION_EXPRESSION'] : null;
+        $generated = isset($c['GENERATION_EXPRESSION']) && $c['GENERATION_EXPRESSION'] !== '' ? self::expression((string) $c['GENERATION_EXPRESSION']) : null;
         $cleanExtra = trim(preg_replace('/\bDEFAULT_GENERATED\b/i', '', $extra));
         return [
             'name' => $c['COLUMN_NAME'],
@@ -338,6 +382,13 @@ final class MySqlCatalog
             'collation' => $c['COLLATION_NAME'] ?? null,
             'extra' => $cleanExtra === '' ? null : $cleanExtra,
             'generated' => $generated,
+            'attributes' => [
+                'zerofill' => stripos($fullType, 'zerofill') !== false,
+                'compressed' => stripos($fullType, 'COMPRESSED*/') !== false,
+                'invisible' => stripos($extra, 'INVISIBLE') !== false,
+                'srid' => isset($c['SRS_ID']) ? (int) $c['SRS_ID'] : null,
+                'check' => null,
+            ],
         ];
     }
 
@@ -370,7 +421,7 @@ final class MySqlCatalog
         }
         $isExpression = stripos($extra, 'DEFAULT_GENERATED') !== false
             || (preg_match('/^(timestamp|datetime)/i', $fullType) && preg_match('/^current_timestamp(\(\d*\))?$/i', $def));
-        return [$isExpression ? 'expression' : 'value', $def];
+        return $isExpression ? ['expression', self::expression($def)] : ['value', $def];
     }
 
     /** ForeignKey list; with $withTable each entry also has table (+schema) of the referencing side. */

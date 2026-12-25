@@ -58,7 +58,7 @@ export function createBrowseState(params, { readOnly }) {
     isEstimate: () => !!state.result?.total_estimated && state.counted === null,
     hasNext() {
       const pages = state.totalPages();
-      if (!pages || state.result.total_estimated) return (state.result?.rows?.length || 0) === state.pageSize();
+      if (!pages || state.isEstimate()) return (state.result?.rows?.length || 0) === state.pageSize();
       return state.page < pages;
     },
     /** 0 = unknown (no total). */

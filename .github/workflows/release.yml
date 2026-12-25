@@ -81,6 +81,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             "dist/ldb-${VERSION}.zip" \
             "dist/ldb-${VERSION}.tar.gz" \
+            dist/ldb-installer.php \
             dist/SHA256SUMS \
             --title "LDB ${VERSION}" \
             --notes-file release-notes.md \

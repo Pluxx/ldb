@@ -13,6 +13,6 @@ export const isMissing = (v) => v === null || v === undefined;
 /** Horizontal bar (pure CSS) with a tone. */
 export function bar(widthPct, tone = 'accent', className = 'h-1.5') {
   const toneCls = { accent: 'bg-accent', warning: 'bg-warning', danger: 'bg-danger', success: 'bg-success', muted: 'bg-muted' }[tone] || 'bg-accent';
-  return h('div', { class: cls('w-full overflow-hidden bg-surface-2', className), 'aria-hidden': 'true' },
+  return h('div', { class: cls('w-full overflow-hidden rounded-full bg-surface-3', className), 'aria-hidden': 'true' },
     h('div', { class: cls('h-full', toneCls), style: { width: `${widthPct}%` } }));
 }

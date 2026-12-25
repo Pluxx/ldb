@@ -28,7 +28,7 @@ export default {
       h('div', { class: 'w-full space-y-4 p-4 sm:p-6' },
         h('div', { class: 'flex flex-wrap items-end justify-between gap-3' },
           h('div', { class: 'min-w-0' },
-            h('h1', { class: 'flex items-center gap-2 text-xl font-semibold tracking-tight' }, icon('chart-line', 'size-5 text-muted'),
+            h('h1', { class: 'page-title min-w-0 flex items-center gap-2.5' }, icon('chart-line', 'size-5 text-muted'),
               h('span', {}, t('insights.title')), h('span', { class: 'truncate font-normal text-muted', dir: 'auto' }, schema ? `${db}.${schema}` : db)),
             h('p', { class: 'mt-0.5 text-[13px] text-muted' }, t('insights.subtitle'))),
           refreshButton(() => load(true))),

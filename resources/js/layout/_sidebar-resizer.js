@@ -21,7 +21,7 @@ export function createSidebarResizer() {
   const resizer = h('div', {
     role: 'separator', 'aria-orientation': 'vertical', 'aria-label': t('sidebar.resize'), title: t('a11y.resizeCycle'), tabindex: '0',
     'aria-valuemin': String(MIN), 'aria-valuemax': String(MAX), 'aria-valuenow': String(width),
-    class: 'absolute inset-y-0 -end-1 z-10 hidden w-2 cursor-col-resize touch-none after:absolute after:inset-y-0 after:start-[3px] after:w-px hover:after:w-0.5 hover:after:bg-accent focus-visible:after:bg-accent lg:block',
+    class: 'absolute inset-y-0 -end-1 z-10 sidebar-word hidden w-2 cursor-col-resize touch-none after:absolute after:inset-y-0 after:start-[3px] after:w-px hover:after:w-0.5 hover:after:bg-accent focus-visible:after:bg-accent lg:block',
     onPointerdown: (e) => {
       const start = width;
       const mul = isRtl() ? -1 : 1;

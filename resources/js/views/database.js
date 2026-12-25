@@ -19,7 +19,7 @@ function heading({ db, schema }, objects) {
   const totalRows = tables.reduce((s, x) => s + (Number(x.rows) || 0), 0);
   const totalSize = tables.reduce((s, x) => s + (Number(x.data_size) || 0) + (Number(x.index_size) || 0), 0);
   return h('div', { class: 'min-w-0' },
-    h('h1', { class: 'flex items-center gap-2 text-xl font-semibold tracking-tight' }, icon('database', 'size-5 text-muted'), h('span', { class: 'truncate', dir: 'auto' }, schema ? `${db}.${schema}` : db)),
+    h('h1', { class: 'page-title min-w-0 flex items-center gap-2.5' }, icon('database', 'size-5 text-muted'), h('span', { class: 'truncate', dir: 'auto' }, schema ? `${db}.${schema}` : db)),
     h('p', { class: 'mt-0.5 text-[13px] text-muted' }, `${plural('db.tableCount', tables.length)} · ${t('db.totalRows', { n: fmtNumber(totalRows) })} · ${fmtBytes(totalSize)}`));
 }
 
@@ -51,7 +51,7 @@ function objectSections({ conn, db, schema, caps, readOnly }, objects) {
   const newBtn = (label, k, params) => (readOnly ? null : h('a', { href: objHref(k, null, params), class: 'btn btn-sm' }, icon('plus'), label));
   const section = (title, items, ic, makeHref, actions = [], meta = () => null) => (items.length || actions.some(Boolean) ? h('section', { class: 'space-y-2' },
     h('div', { class: 'flex flex-wrap items-center gap-2' },
-      h('h2', { class: 'me-auto text-[14px] font-semibold' }, title, h('span', { class: 'ms-2 text-xs font-normal text-muted' }, fmtNumber(items.length))),
+      h('h2', { class: 'me-auto text-[15px] font-semibold' }, title, h('span', { class: 'ms-2 text-xs font-normal text-muted' }, fmtNumber(items.length))),
       ...actions),
     items.length ? h('div', { class: 'card divide-y divide-border' }, items.map((r) => h('a', { href: makeHref(r), class: 'flex items-center gap-3 px-4 py-2.5 text-[13px] hover:bg-surface-2' },
       icon(ic, 'text-muted'), h('span', { class: 'min-w-0 flex-1 truncate font-medium', dir: 'auto' }, overloaded(r) ? r.signature : r.name),

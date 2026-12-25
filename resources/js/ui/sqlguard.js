@@ -180,7 +180,7 @@ export async function confirmRisks(risks) {
   ]);
   const items = risks.map((r) => {
     const sql = r.statement.length > MAX_SHOWN ? `${r.statement.slice(0, MAX_SHOWN)}…` : r.statement;
-    return h('li', { class: 'border border-border bg-surface-2 p-2.5' },
+    return h('li', { class: 'rounded-lg border border-border bg-surface-2 p-2.5' },
       h('div', { class: 'mb-1 text-xs font-medium text-danger', dir: 'auto' }, t(r.reason, { target: r.target || '' })),
       h('pre', { class: 'whitespace-pre-wrap break-all font-mono text-xs', dir: 'ltr' }, highlightSql(sql)));
   });

@@ -26,7 +26,7 @@ try {
     header('Cache-Control: no-store');
     header('X-Content-Type-Options: nosniff');
     // Web: no details for visitors (option names can hint at the setup); they are in the error log.
-    if (substr((string) ($_SERVER['SCRIPT_NAME'] ?? ''), -8) === 'api.php') {
+    if (basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')) === 'api.php') {
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode(['ok' => false, 'error' => ['code' => 'config_error', 'message' => 'LDB configuration error. See the server error log.']], JSON_UNESCAPED_SLASHES);
     } else {

@@ -22,4 +22,15 @@ DirectoryIndex index.php
 <IfModule mod_mime.c>
     AddType image/svg+xml .svg
     AddType text/javascript .js .mjs
+    AddType font/woff2 .woff2
+</IfModule>
+
+# Larger imports than PHP's default of 2 MB (mod_php; PHP-FPM and CGI read .user.ini)
+<IfModule mod_php.c>
+    php_value upload_max_filesize 64M
+    php_value post_max_size 66M
+</IfModule>
+<IfModule mod_php7.c>
+    php_value upload_max_filesize 64M
+    php_value post_max_size 66M
 </IfModule>

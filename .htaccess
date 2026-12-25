@@ -7,7 +7,7 @@ DirectoryIndex index.php
     RewriteEngine On
 
     # Never serve internals or dotfiles (.git, .env, .htaccess, .phpunit.result.cache …).
-    RewriteRule ^(src|config|vendor|tests|resources|node_modules|bin|docker|docs)(/|$) - [F,L]
+    RewriteRule ^(src|config|data|vendor|tests|resources|node_modules|bin|docker|docs|installer)(/|$) - [F,L]
     RewriteRule (^|/)\. - [F,L]
     RewriteRule ^[^/]*\.(md|json|lock|dist|yml|yaml|xml|txt|sh|mjs)$ - [F,L]
 

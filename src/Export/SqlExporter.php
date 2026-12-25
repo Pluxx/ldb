@@ -4,10 +4,16 @@ declare(strict_types=1);
 
 namespace Ldb\Export;
 
+use Ldb\Db\ColumnKind;
+use Ldb\Db\PgSqlDriver;
+use Ldb\Db\SqliteCatalog;
+use Ldb\Db\SqliteDriver;
 use Ldb\Support\DependencyOrder;
 
 class SqlExporter extends AbstractExporter
 {
+    private ?PgSqlDump $pgSql = null;
+
     public function mimeType(): string
     {
         return 'application/sql';
@@ -76,21 +82,7 @@ class SqlExporter extends AbstractExporter
             $this->write($out, $this->beginTx() . "\n");
         }
 
-        $types = $this->tableTypes();
-        foreach ($this->orderByForeignKeys($this->sources($tables), $types, $structure) as $src) {
-            $name = $src['name'];
-            $isView = isset($types[$name]) && strpos($types[$name], 'view') !== false;
-            if ($structure && $src['table'] !== null) {
-                $this->writeStructure($out, $name, $isView);
-            }
-            if ($data && !$isView) {
-                $this->writeData($out, $src);
-            }
-        }
-
-        if ($structure && $this->flag('objects', false) && !$query) {
-            $this->writeObjects($out);
-        }
+        $this->writeContent($out, $this->sources($tables), $structure, $data);
 
         if ($tx) {
             $this->write($out, "COMMIT;\n");
@@ -98,6 +90,113 @@ class SqlExporter extends AbstractExporter
         if ($fk) {
             $this->write($out, $this->fkOn());
         }
+    }
+
+    /**
+     * Tables with their data, then what may depend on them. Triggers come last, so that they do not
+     * fire for imported rows.
+     * @param resource $out
+     * @param array<int,array> $sources
+     */
+    private function writeContent($out, array $sources, bool $structure, bool $data): void
+    {
+        $types = $this->tableTypes();
+        $tables = [];
+        $views = [];
+        foreach ($this->orderByForeignKeys($sources, $types, $structure) as $src) {
+            if (strpos($types[$src['name']] ?? '', 'view') !== false) {
+                $views[] = $src['name'];
+            } else {
+                $tables[] = $src;
+            }
+        }
+        $names = array_merge(array_column($tables, 'name'), $views);
+        if ($this->db instanceof PgSqlDriver && array_column($sources, 'table') !== [null]) {
+            $this->pgSql = new PgSqlDump($this->db, $names, array_diff(array_keys($types), $names) === []);
+            $tables = $this->withoutForeignTables($out, $tables);
+        }
+
+        $objects = $structure && $this->flag('objects', false);
+        $routines = $objects ? $this->routines($out) : [];
+        $order = $structure ? (new ObjectOrder($this->db))->sort(array_map('strval', array_keys($routines)), $views) : [];
+        if ($structure) {
+            $this->writePreamble($out, array_column($tables, 'name'), $order);
+        }
+        foreach ($tables as $src) {
+            if ($structure && $src['table'] !== null) {
+                $this->writeStructure($out, $src['name'], false);
+            }
+            if ($data) {
+                $this->writeData($out, $src);
+            }
+        }
+        if ($data && $this->pgSql !== null) {
+            $this->write($out, $this->pgSql->sequenceValues());
+        }
+        foreach ($order as [$kind, $name]) {
+            if ($kind === 'view') {
+                $this->writeStructure($out, $name, true);
+                continue;
+            }
+            foreach ($routines[$name] as $type) {
+                $this->writeRoutine($out, $name, $type);
+            }
+        }
+        if ($structure) {
+            $this->writeTriggersAndEvents($out, $names, $objects);
+        }
+    }
+
+    /**
+     * @param resource $out
+     * @param array<int,array> $tables
+     * @return array<int,array>
+     */
+    private function withoutForeignTables($out, array $tables): array
+    {
+        return array_filter($tables, function (array $src) use ($out): bool {
+            $isForeign = $this->pgSql !== null && $this->pgSql->isForeignTable($src['name']);
+            if ($isForeign) {
+                $this->write($out, '-- Not included: foreign table ' . $this->oneLine($src['name']) . "\n");
+            }
+            return !$isForeign;
+        });
+    }
+
+    /**
+     * What has to exist (or be gone) before the first table. PostgreSQL and SQL Server refuse to drop
+     * a table that something else uses, so there everything is dropped first, dependents before the rest.
+     * @param resource $out
+     * @param string[] $tables
+     * @param array<int,array{0:string,1:string}> $order of ObjectOrder
+     */
+    private function writePreamble($out, array $tables, array $order): void
+    {
+        if ($this->pgSql !== null) {
+            $this->write($out, $this->pgSql->schema());
+        }
+        if ($this->dropsFirst()) {
+            foreach (array_reverse($order) as [$kind, $name]) {
+                $this->write($out, $kind === 'view' ? $this->dropSql($name, true) : '');
+            }
+            foreach (array_reverse($tables) as $name) {
+                $this->write($out, $this->dropSql($name, false));
+            }
+        }
+        if ($this->pgSql !== null) {
+            $this->write($out, $this->pgSql->omissions() . $this->pgSql->typesAndSequences());
+        }
+    }
+
+    private function dropsFirst(): bool
+    {
+        return in_array($this->driverId, ['pgsql', 'sqlsrv'], true) && $this->flag('drop_table', false);
+    }
+
+    private function dropSql(string $name, bool $isView): string
+    {
+        $isMaterialized = $isView && $this->pgSql !== null && $this->pgSql->isMaterializedView($name);
+        return 'DROP ' . ($isMaterialized ? 'MATERIALIZED ' : '') . ($isView ? 'VIEW' : 'TABLE') . ' IF EXISTS ' . $this->dumpTable($name) . ";\n";
     }
 
     private function header(): string
@@ -230,24 +329,36 @@ class SqlExporter extends AbstractExporter
     /** @param resource $out */
     private function writeStructure($out, string $name, bool $isView): void
     {
-        $q = $this->dumpTable($name);
         $this->write($out, "\n-- Structure of " . ($isView ? 'view ' : 'table ') . $this->oneLine($name) . "\n");
-        if ($this->flag('drop_table', false)) {
-            $this->write($out, 'DROP ' . ($isView ? 'VIEW' : 'TABLE') . ' IF EXISTS ' . $q . ";\n");
+        if ($this->flag('drop_table', false) && !$this->dropsFirst()) {
+            $this->write($out, $this->dropSql($name, $isView));
         }
-        $ddl = $this->db->createStatement($name, $isView ? 'view' : 'table');
+        $ddl = $isView ? $this->db->createStatement($name, 'view') : $this->tableDdl($name);
         if (!$isView && $this->flag('if_not_exists', false)) {
             $ddl = preg_replace('/^(\s*CREATE\s+TABLE\s+)(?!IF\s+NOT\s+EXISTS)/i', '$1IF NOT EXISTS ', $ddl, 1) ?? $ddl;
-        }
-        if ($this->driverId === 'sqlsrv' && !$isView) {
-            // table DDL is followed by its triggers in "GO" batches; those belong to the "objects" option
-            $ddl = preg_split('/\R^GO\s*$/m', $ddl, 2)[0];
         }
         if ($this->driverId === 'sqlsrv' && $isView) {
             $this->write($out, "GO\n" . rtrim($ddl, "; \t\r\n") . "\nGO\n");
             return;
         }
         $this->write($out, rtrim($ddl, "; \t\r\n") . ";\n");
+        if ($this->pgSql !== null) {
+            $this->write($out, $isView ? $this->pgSql->viewIndexes($name) : $this->pgSql->partitions($name, $this->flag('if_not_exists', false)));
+        }
+    }
+
+    /** CREATE TABLE and indexes, without the triggers that createStatement() adds for the UI. */
+    private function tableDdl(string $name): string
+    {
+        if ($this->pgSql !== null) {
+            return $this->pgSql->table($name);
+        }
+        if ($this->db instanceof SqliteDriver) {
+            return (new SqliteCatalog($this->db))->createStatement($name, 'table', false);
+        }
+        $ddl = $this->db->createStatement($name, 'table');
+        // SQL Server: the triggers follow in "GO" batches
+        return $this->driverId === 'sqlsrv' ? preg_split('/\R^GO\s*$/m', $ddl, 2)[0] : $ddl;
     }
 
     /**
@@ -259,7 +370,19 @@ class SqlExporter extends AbstractExporter
         [$verb, $suffix] = $this->insertSyntax();
         $per = $this->rowsPerInsert();
         $target = $src['table'] !== null ? $this->dumpTable($src['table']) : $this->db->quoteIdentifier('query');
-        $identity = $this->driverId === 'sqlsrv' && $src['table'] !== null && $this->hasIdentity($src['table']);
+        $columns = $src['table'] !== null ? $this->tableInfoSafe($src['table'])['columns'] ?? [] : [];
+        $identity = $this->driverId === 'sqlsrv' && in_array(true, array_column($columns, 'auto_increment'), true);
+        if ($columns !== []) {
+            $columns = array_filter($columns, fn(array $c): bool => ColumnKind::isWritable($this->driverId, $c));
+            if ($columns === []) {
+                $this->write($out, "\n-- No data of " . $this->oneLine($src['name']) . ": the server fills all of its columns\n");
+                return;
+            }
+            $src['sql'] = $this->selectSql($src, $columns);
+        }
+        $override = $this->driverId === 'pgsql' && array_filter($columns, [ColumnKind::class, 'isAlwaysIdentity']) !== []
+            ? ' OVERRIDING SYSTEM VALUE'
+            : '';
 
         $head = '';
         $pending = [];
@@ -272,20 +395,20 @@ class SqlExporter extends AbstractExporter
         };
 
         $started = false;
-        $this->stream($src, function (array $cols) use (&$head, $verb, $target, $out, $src, $identity, &$started) {
+        $this->stream($src, function (array $cols) use (&$head, $verb, $target, $out, $src, $identity, $override, &$started) {
             $q = array_map(function ($c) {
                 return $this->db->quoteIdentifier($c);
-            }, $cols);
-            $head = $verb . ' ' . $target . ' (' . implode(', ', $q) . ") VALUES\n";
+            }, $src['table'] === null ? self::uniqueNames($cols) : $cols);
+            $head = $verb . ' ' . $target . ' (' . implode(', ', $q) . ')' . $override . " VALUES\n";
             $this->write($out, "\n-- Data of " . $this->oneLine($src['name']) . "\n");
             if ($identity) {
                 $this->write($out, 'SET IDENTITY_INSERT ' . $target . " ON;\n");
             }
             $started = true;
-        }, function (array $row) use (&$pending, $per, $flush) {
+        }, function (array $row, array $kinds) use (&$pending, $per, $flush) {
             $vals = [];
-            foreach ($row as $v) {
-                $vals[] = $this->sqlValue($v);
+            foreach ($row as $i => $v) {
+                $vals[] = $this->sqlValue($v, $kinds[$i]);
             }
             $pending[] = '(' . implode(', ', $vals) . ')';
             if (count($pending) >= $per) {
@@ -296,6 +419,22 @@ class SqlExporter extends AbstractExporter
         if ($started && $identity) {
             $this->write($out, 'SET IDENTITY_INSERT ' . $target . " OFF;\n");
         }
+    }
+
+    /** @param array<int,array> $columns of TableInfo */
+    private function selectSql(array $src, array $columns): string
+    {
+        $from = $this->pgSql !== null ? $this->pgSql->source($src['table']) : $this->db->quoteTable($src['table']);
+        return 'SELECT ' . implode(', ', array_map([$this, 'selectItem'], $columns)) . ' FROM ' . $from . $src['where'];
+    }
+
+    private function selectItem(array $column): string
+    {
+        $name = $this->db->quoteIdentifier((string) $column['name']);
+        // pdo_dblib returns NULL for CLR types
+        return $this->driverId === 'sqlsrv' && preg_match('/^(geography|geometry|hierarchyid)$/i', (string) ($column['type'] ?? ''))
+            ? 'CAST(' . $name . ' AS varbinary(max)) AS ' . $name
+            : $name;
     }
 
     /** @return array{0:string,1:string} [INSERT verb, suffix after the rows] for the chosen insert_style */
@@ -332,18 +471,11 @@ class SqlExporter extends AbstractExporter
         return $this->driverId === 'sqlsrv' ? min($per, 1000) : $per;
     }
 
-    private function hasIdentity(string $table): bool
-    {
-        foreach (($this->tableInfoSafe($table)['columns'] ?? []) as $c) {
-            if (!empty($c['auto_increment'])) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** @param mixed $v */
-    public function sqlValue($v): string
+    /**
+     * @param mixed  $v
+     * @param string $kind ColumnKind of the value
+     */
+    public function sqlValue($v, string $kind = ColumnKind::PLAIN): string
     {
         $v = $this->scalar($v);
         if ($v === null) {
@@ -359,20 +491,18 @@ class SqlExporter extends AbstractExporter
             return (string) $v;
         }
         if (is_float($v)) {
-            $s = $this->floatStr($v);
-            return $s === '' ? 'NULL' : $s;
+            return $this->floatLiteral($v);
         }
         $v = (string) $v;
+        if ($kind === ColumnKind::BIT && ctype_digit($v)) {
+            return $v;
+        }
+        if ($kind === ColumnKind::BINARY) {
+            return $this->binaryLiteral($v);
+        }
         if ($v !== '' && (!mb_check_encoding($v, 'UTF-8') || strpos($v, "\0") !== false)) {
-            $hex = bin2hex($v);
-            switch ($this->driverId) {
-                case 'pgsql':
-                    return "decode('" . $hex . "', 'hex')";
-                case 'sqlite':
-                    return "X'" . $hex . "'";
-                default:
-                    return '0x' . $hex;
-            }
+            $hex = $this->binaryLiteral($v);
+            return $this->driverId === 'sqlite' ? 'CAST(' . $hex . ' AS TEXT)' : $hex;
         }
         $q = $this->db->pdo()->quote($v);
         if ($q === false) {
@@ -385,38 +515,99 @@ class SqlExporter extends AbstractExporter
         return $q;
     }
 
+    private function binaryLiteral(string $bytes): string
+    {
+        $hex = bin2hex($bytes);
+        switch ($this->driverId) {
+            case 'pgsql':
+                return "decode('" . $hex . "', 'hex')";
+            case 'sqlite':
+                return "X'" . $hex . "'";
+            case 'mysql':
+                return $hex === '' ? "''" : '0x' . $hex; // a bare 0x is an identifier there
+            default:
+                return '0x' . $hex;
+        }
+    }
+
+    private function floatLiteral(float $f): string
+    {
+        if (is_finite($f)) {
+            return $this->floatStr($f);
+        }
+        if ($this->driverId === 'pgsql') {
+            return "'" . $this->floatStr($f) . "'";
+        }
+        if ($this->driverId === 'sqlite' && !is_nan($f)) {
+            return $f > 0 ? '9e999' : '-9e999';
+        }
+        return 'NULL';
+    }
+
+    private function supports(string $capability): bool
+    {
+        try {
+            return !empty($this->db->capabilities()[$capability]);
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
+     * @param resource $out
+     * @return array<string,string[]> types by name; MySQL allows a function and a procedure of the same name
+     */
+    private function routines($out): array
+    {
+        $routines = [];
+        if (!$this->supports('routines')) {
+            return $routines;
+        }
+        try {
+            foreach ($this->db->listRoutines() as $r) {
+                $routines[(string) $r['name']][] = strtoupper((string) ($r['type'] ?? 'FUNCTION'));
+            }
+        } catch (\Throwable $e) {
+            $this->write($out, '-- Could not list routines: ' . $this->oneLine($e->getMessage()) . "\n");
+        }
+        // PostgreSQL overloads: createStatement() returns all of them
+        return array_map(static fn(array $types): array => array_values(array_unique($types)), $routines);
+    }
+
     /** @param resource $out */
-    private function writeObjects($out): void
+    private function writeRoutine($out, string $name, string $type): void
+    {
+        // PostgreSQL needs the arguments to drop an overload, and CREATE OR REPLACE does not need the drop
+        $drop = $this->flag('drop_table', false) && $this->driverId !== 'pgsql';
+        $dropSql = $drop ? 'DROP ' . $type . ' IF EXISTS ' . $this->db->quoteIdentifier($name) : '';
+        $this->writeObject($out, strtolower($type), $dropSql, $name, strtolower($type));
+    }
+
+    /**
+     * @param resource $out
+     * @param string[] $tables exported tables and views; triggers of others would fail
+     */
+    private function writeTriggersAndEvents($out, array $tables, bool $include): void
     {
         $drop = $this->flag('drop_table', false);
-        $caps = [];
-        try {
-            $caps = $this->db->capabilities();
-        } catch (\Throwable $e) {
-        }
-
-        if (!empty($caps['routines'])) {
+        if ($this->supports('triggers')) {
             try {
-                foreach ($this->db->listRoutines() as $r) {
-                    $type = strtoupper((string) ($r['type'] ?? 'FUNCTION'));
-                    $n = (string) $r['name'];
-                    $this->writeObject($out, strtolower($type), $drop ? 'DROP ' . $type . ' IF EXISTS ' . $this->db->quoteIdentifier($n) : '', $n, strtolower($type));
-                }
-            } catch (\Throwable $e) {
-                $this->write($out, '-- Could not list routines: ' . $this->oneLine($e->getMessage()) . "\n");
-            }
-        }
-        if (!empty($caps['triggers'])) {
-            try {
-                foreach ($this->db->listTriggers() as $t) {
-                    $n = (string) $t['name'];
-                    $this->writeObject($out, 'trigger', $drop && $this->driverId === 'mysql' ? 'DROP TRIGGER IF EXISTS ' . $this->db->quoteIdentifier($n) : '', $n, 'trigger');
+                $triggers = array_filter($this->db->listTriggers(), static fn(array $t): bool => in_array((string) $t['table'], $tables, true));
+                if ($include && $this->pgSql !== null) {
+                    $this->write($out, $this->pgSql->triggers());
+                } elseif ($include) {
+                    foreach ($triggers as $t) {
+                        $n = (string) $t['name'];
+                        $this->writeObject($out, 'trigger', $drop && $this->driverId === 'mysql' ? 'DROP TRIGGER IF EXISTS ' . $this->db->quoteIdentifier($n) : '', $n, 'trigger');
+                    }
+                } elseif ($triggers !== []) {
+                    $this->write($out, "\n-- Not included: triggers (option \"Include routines, triggers and events\")\n");
                 }
             } catch (\Throwable $e) {
                 $this->write($out, '-- Could not list triggers: ' . $this->oneLine($e->getMessage()) . "\n");
             }
         }
-        if (!empty($caps['events'])) {
+        if ($include && $this->supports('events')) {
             try {
                 foreach ($this->db->listEvents() as $ev) {
                     $n = (string) $ev['name'];

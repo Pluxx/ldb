@@ -85,7 +85,14 @@ function accountBadges(u, isPg) {
 /** @param {{conn: string, driver: string, readOnly: boolean, onCleanup: (fn: () => void) => void}} admin */
 export async function usersTab(body, { conn, driver, readOnly, onCleanup }) {
   const isPg = driver === 'pgsql';
-  let users = await api('server.users', { conn });
+  let users;
+  try {
+    users = await api('server.users', { conn });
+  } catch (e) {
+    if (e.code !== 'forbidden') throw e;
+    setChildren(body, emptyState({ icon: 'lock', title: t('admin.user.noAccess') }));
+    return;
+  }
   let filter = '';
   const box = h('div', { class: 'card overflow-x-auto' });
   const overview = await getOverview(conn).catch(() => null);
@@ -123,11 +130,11 @@ export async function usersTab(body, { conn, driver, readOnly, onCleanup }) {
     bindMenu(more, () => accountMenu(u), { align: 'end' });
     const selected = privileges.shows(u);
     return h('tr', { 'aria-selected': selected ? 'true' : null },
-      h('td', {}, h('button', { type: 'button', class: 'flex w-full min-w-0 flex-col items-start gap-1 text-start hover:text-accent', 'aria-current': selected ? 'true' : null, onClick: () => openAccount(u) },
+      h('td', {}, h('button', { type: 'button', class: 'flex w-full min-w-0 flex-col items-start gap-1 text-start hover:underline', 'aria-current': selected ? 'true' : null, onClick: () => openAccount(u) },
         h('span', { class: 'flex min-w-0 max-w-full items-center gap-2 font-medium' },
           icon(u.is_role ? 'users' : 'key', 'text-muted'),
           h('span', { class: 'truncate font-mono text-[12.5px]', dir: 'ltr' }, u.user === '' ? t('admin.user.anonymous') : u.user),
-          u.host !== null && u.host !== undefined ? h('span', { class: 'truncate font-mono text-[12px] font-normal text-muted', dir: 'ltr' }, `@${u.host}`) : null),
+          u.host !== null && u.host !== undefined ? h('span', { class: 'truncate font-mono text-xs font-normal text-muted', dir: 'ltr' }, `@${u.host}`) : null),
         h('span', { class: 'flex flex-wrap gap-1' }, accountBadges(u, isPg)))),
       h('td', { class: 'w-10 text-end' }, more));
   }

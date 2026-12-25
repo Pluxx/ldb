@@ -237,6 +237,28 @@ test.describe('browse', () => {
     }
   });
 
+  test('a late auto-refresh keeps the changes made meanwhile @desktop-only', { tag: '@slow' }, async ({ page, conn }) => {
+    await openTable(page, conn, db.name, null, 'items');
+    let answer;
+    const held = new Promise((resolve) => { answer = resolve; });
+    let asked = false;
+    await page.route('**/api.php?action=table.browse', async (route) => { asked = true; await held; await route.continue(); });
+    await toolbar(page).getByRole('button', { name: /^Auto-refresh/ }).click();
+    await page.getByRole('menuitemradio', { name: 'Every 5 s', exact: true }).click();
+    await expect.poll(() => asked).toBe(true);
+    await cell(page, 0, 'name').dblclick();
+    const editor = page.getByRole('textbox', { name: 'Edit name' });
+    await editor.fill('Edited during the refresh');
+    await editor.press('Enter');
+    await expect(pendingBar(page)).toContainText('1 edited');
+    const loaded = waitForApi(page, 'table.browse');
+    answer();
+    await (await loaded).finished();
+    await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }));
+    await expect(pendingBar(page)).toContainText('1 edited');
+    await expect(cell(page, 0, 'name')).toContainText('Edited during the refresh');
+  });
+
   test('Stop cancels a slow page query on the server', async ({ page, conn }) => {
     const loaded = waitForApi(page, 'table.browse');
     await page.evaluate((h) => { location.hash = h; }, `#/c/${conn}/db/${db.name}/t/slow_items/browse`);

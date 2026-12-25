@@ -1,7 +1,8 @@
 // Accessibility and design rules on every screen, in the light and the dark theme: axe-core reports no
-// WCAG 2.0-2.2 A/AA violation of any impact, no corner is rounded, and nothing scrolls sideways
+// WCAG 2.0-2.2 A/AA violation of any impact, corners follow the scale of DESIGN.md, and nothing scrolls sideways
 // (also at 320 px, WCAG 1.4.10). Runs in the desktop project, and tagged screens in the RTL project.
 import AxeBuilder from '@axe-core/playwright';
+import { oddCorners } from '../a11y/corners.mjs';
 import { test, expect, routes, go, openTable, cell, dialog, waitForGrid, DEMO_DB } from './fixtures.mjs';
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -11,21 +12,6 @@ async function axeViolations(page) {
   return violations.map((v) => `${v.id} (${v.impact}): ${v.help}\n    ${v.nodes.slice(0, 5).map((n) => n.target.join(' ')).join('\n    ')}`);
 }
 
-/** Visible elements (and pseudo-elements) with a rounded corner. */
-const roundedElements = (page) => page.evaluate(() => {
-  const corners = ['TopLeft', 'TopRight', 'BottomLeft', 'BottomRight'];
-  const rounded = (cs) => corners.some((c) => !/^0(px|%)?( 0(px|%)?)?$/.test(cs[`border${c}Radius`]));
-  const out = new Set();
-  for (const el of document.querySelectorAll('body *')) {
-    if (!el.getClientRects().length) continue;
-    const round = rounded(getComputedStyle(el))
-      || ['::before', '::after'].some((p) => { const cs = getComputedStyle(el, p); return cs.content !== 'none' && rounded(cs); })
-      || (el.tagName === 'rect' && parseFloat(getComputedStyle(el).rx) > 0);
-    if (round) out.add(`${el.tagName.toLowerCase()}.${el.getAttribute('class') || ''}`);
-  }
-  return [...out];
-});
-
 async function expectAccessible(page, label) {
   await page.emulateMedia({ reducedMotion: 'reduce' }); // colours are measured, not mid-transition values
   await page.waitForTimeout(300); // scroll boxes become tab stops shortly after rendering (ui/scrollfocus.js)
@@ -33,7 +19,7 @@ async function expectAccessible(page, label) {
     await page.evaluate((x) => document.documentElement.setAttribute('data-theme', x), theme);
     expect.soft(await axeViolations(page), `${label}, ${theme}: axe violations`).toEqual([]);
   }
-  expect.soft(await roundedElements(page), `${label}: rounded corners`).toEqual([]);
+  expect.soft(await page.evaluate(oddCorners), `${label}: corners outside of the scale`).toEqual([]);
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect.soft(await overflow(), `${label}: horizontal overflow`).toBeLessThanOrEqual(1);
 }
@@ -79,7 +65,7 @@ const SCREENS = [
   ['SQL editor', (c) => routes.sql(c, { db: DEMO_DB }), (p) => p.locator('main textarea').first(), '@rtl'],
 ];
 
-test.describe('accessible and square', () => {
+test.describe('accessible and in style', () => {
   test('login page', { tag: '@rtl' }, async ({ page }) => {
     await page.goto('/#/login');
     await expect(page.locator('form button[type=submit]')).toBeVisible();
@@ -106,7 +92,7 @@ test.describe('accessible and square', () => {
   });
 });
 
-test.describe('accessible and square: dialogs, menus and states', () => {
+test.describe('accessible and in style: dialogs, menus and states', () => {
   test('grid: context menu, record view, pending changes', { tag: '@desktop-only' }, async ({ page, conn }) => {
     await go(page, routes.table(conn, DEMO_DB, null, 'customers', 'browse'));
     await waitForGrid(page);

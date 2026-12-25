@@ -49,7 +49,7 @@ export function createPendingChanges({ state, base, readOnly, grid, onChange, re
   const { pending } = state;
   let batch = storage.get(MODE_KEY) !== 'immediate';
   let announced = 0;
-  const bar = h('div', { 'data-toast-avoid': true, class: 'reveal reveal-up border-t border-accent/30 bg-surface px-3 py-2 sm:px-4', role: 'region', 'aria-label': t('browse.pending.label'), hidden: true });
+  const bar = h('div', { 'data-toast-avoid': true, class: 'reveal reveal-up border-t border-border bg-surface px-3 py-2 sm:px-4', role: 'region', 'aria-label': t('browse.pending.label'), hidden: true });
 
   const hasPending = () => batch && !readOnly && pending.count() > 0;
 
@@ -75,7 +75,7 @@ export function createPendingChanges({ state, base, readOnly, grid, onChange, re
       .filter(([k]) => k).map(([k, key]) => t(key, { n: fmtNumber(k) }));
     const shortcut = isMac() ? '⌘S' : 'Ctrl+S';
     bar.replaceChildren(h('div', { class: 'flex items-center gap-2' },
-      h('span', { class: 'size-2 shrink-0 bg-warning', 'aria-hidden': 'true' }),
+      h('span', { class: 'size-2 shrink-0 rounded-full bg-warning', 'aria-hidden': 'true' }),
       h('span', { class: 'shrink-0 whitespace-nowrap text-[13px] font-medium' }, plural('browse.pending.count', n)),
       h('span', { class: 'hidden min-w-0 truncate text-xs text-muted sm:inline' }, `· ${parts.join(' · ')}`),
       h('div', { class: 'min-w-0 flex-1' }),
@@ -147,7 +147,10 @@ export function createPendingChanges({ state, base, readOnly, grid, onChange, re
     pending.reset(state.result.rows);
     toast.success(plural('browse.pending.applied', changes.length));
     drawBar();
-    if (opts.reload !== false) await reload({ selectKeys });
+    if (opts.reload !== false) {
+      await reload({ selectKeys });
+      if (document.activeElement === document.body) grid.focus(); // the bar with the button is gone
+    }
     return true;
   }
 

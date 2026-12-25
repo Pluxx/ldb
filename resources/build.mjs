@@ -3,7 +3,7 @@
  *   node resources/build.mjs          production build (minified)
  *   node resources/build.mjs --watch  rebuild on change
  * Output (public/assets/dist): app.js (entry, stable name), chunks/*.js (lazy views, locales,
- * with --watch also the dev mock), theme.js (pre-paint bootstrap, copied verbatim), favicon.svg.
+ * with --watch also the dev mock), theme.js (pre-paint bootstrap), favicon.svg and chevron.svg (arrow of selects), copied verbatim.
  */
 import * as esbuild from 'esbuild';
 import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
@@ -20,6 +20,7 @@ const copyStatic = {
     build.onEnd(() => {
       copyFileSync('resources/js/theme-boot.js', `${outdir}/theme.js`);
       copyFileSync('resources/favicon.svg', `${outdir}/favicon.svg`);
+      copyFileSync('resources/chevron.svg', `${outdir}/chevron.svg`);
     });
   },
 };

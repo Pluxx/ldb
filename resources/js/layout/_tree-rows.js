@@ -49,7 +49,7 @@ export function treeRow(o) {
   };
   const chevron = o.expandable
     ? h('span', {
-      class: 'hit-24 inline-flex size-4 items-center justify-center hover:bg-surface-3',
+      class: 'hit-24 inline-flex size-4 items-center justify-center rounded-sm hover:bg-surface-3',
       'data-toggle': '1',
       onClick: (e) => { e.preventDefault(); e.stopPropagation(); o.onToggle(); },
     }, icon(o.open ? 'chevron-down' : 'chevron-right', 'size-3.5'))
@@ -58,12 +58,12 @@ export function treeRow(o) {
     chevron,
     icon(o.icon),
     h('span', { class: 'min-w-0 flex-1 truncate', dir: 'auto' }, o.label),
-    o.count !== undefined && o.count !== null ? h('span', { class: 'tree-count ms-1 text-[11px] tabular-nums' }, fmtNumber(o.count)) : null,
+    o.count !== undefined && o.count !== null ? h('span', { class: 'tree-count ms-1 text-xs tabular-nums' }, fmtNumber(o.count)) : null,
   ];
   const row = o.href
     ? h('a', { ...attrs, href: o.href }, content)
     : h('button', { ...attrs, type: 'button', onClick: o.onToggle }, content);
-  return h('li', { role: 'none', class: o.expandable ? (o.animate ? 'tree-toggled' : null) : 'tree-leaf' }, row, o.children && o.open ? h('ul', { role: 'group', class: 'flex flex-col gap-px' }, o.children) : null);
+  return h('li', { role: 'none', class: o.expandable ? (o.animate ? 'tree-toggled' : null) : o.current ? null : 'tree-leaf' }, row, o.children && o.open ? h('ul', { role: 'group', class: 'flex flex-col gap-px' }, o.children) : null);
 }
 
 /** Stand-in for children that are loading or failed to load. */

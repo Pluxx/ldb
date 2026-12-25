@@ -11,7 +11,7 @@ SQL Server databases.
 - **Task:** find a table, read and change rows, run SQL, change structure, check the server. People
   are in the middle of work: speed, density and certainty about what will change come first.
 - **Register:** a tool. Familiar controls, plain words, no decoration that does not carry state.
-- **Constraints:** no Node on the server, no CDN, works offline, strict CSP, system fonts only, small
-  bundles, desktop and phone, light and dark.
+- **Constraints:** no Node on the server, no CDN, works offline, strict CSP, fonts from the own server,
+  small bundles, desktop and phone, light and dark.
 - **Accessibility:** WCAG 2.2 AA everywhere.
-- **Not:** a marketing surface or a rounded, soft-shadowed SaaS dashboard.
+- **Not:** a marketing surface or a decorated dashboard. It shares its look with the hosting panel BulwarkCP, see DESIGN.md.

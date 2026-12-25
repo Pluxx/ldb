@@ -1,14 +1,15 @@
 /**
- * Sidebar: database tree (databases → [schemas →] tables / views / routines), filter box,
- * counts, active highlight, per-item context menus, keyboard tree navigation, resizable on
- * desktop and an off-canvas drawer below the lg breakpoint.
+ * Sidebar: logo, database tree (databases → [schemas →] tables / views / routines), filter box,
+ * counts, active highlight, per-item context menus, keyboard tree navigation. On desktop it is resizable
+ * and closes to a rail, below the lg breakpoint it is an off-canvas drawer. Dark in both themes.
  * @module layout/sidebar
  */
-import { h, cls, debounce, on, setChildren } from '../ui/dom.js';
+import { h, debounce, on, reducedMotion, setChildren } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
+import { logo } from '../ui/logo.js';
 import { bindContextMenu } from '../ui/menu.js';
 import { t } from '../i18n/index.js';
-import { appStore, bus } from '../store.js';
+import { appStore, bus, storage } from '../store.js';
 import { href } from '../router.js';
 import { invalidate } from '../data.js';
 import { isReadOnly, withoutWrites } from '../session.js';
@@ -41,43 +42,66 @@ function distinctItems({ kind, items }) {
  */
 export function createSidebar() {
   const data = new TreeData(() => render());
+  const { version } = appStore.get().auth || {};
   let filter = '';
   let route = null;
   const offs = [];
 
   const filterInput = h('input', {
     type: 'search', class: 'input input-sm ps-8', placeholder: t('sidebar.filter'), 'aria-label': t('sidebar.filter'),
-    onInput: debounce(() => { filter = filterInput.value.trim().toLowerCase(); render(); }, 120),
+    onInput: debounce(() => { filter = filterInput.value.trim().toLowerCase(); delete tree.dataset.glide; render(); }, 120),
     onKeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); rowsOf(tree)[0]?.focus(); } },
   });
-  const tree = h('ul', { role: 'tree', class: 'flex flex-col gap-px px-2 pb-4', 'aria-label': t('sidebar.databases') });
-  const footer = h('div', { class: 'flex items-center gap-1 border-t border-border p-2' });
+  const tree = h('ul', { role: 'tree', class: 'tree flex flex-col gap-0.5 px-2.5 pt-1 pb-4', 'aria-label': t('sidebar.databases') });
+  const footer = h('div', { class: 'sidebar-part sidebar-word flex shrink-0 items-center gap-1 border-t border-border p-2' });
+
+  // ----- closed to a rail (wide screens)
+  const switchBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-icon is-plain shrink-0 max-lg:hidden', 'aria-label': t('topbar.toggleSidebar'), title: t('topbar.toggleSidebar'), 'aria-controls': 'sidebar', onClick: () => setNarrow(!narrow) });
+  const findBtn = h('button', { type: 'button', class: 'sidebar-rail btn btn-ghost btn-icon absolute start-2.5 top-0 max-lg:hidden', 'aria-label': t('sidebar.filter'), title: t('sidebar.filter'), onClick: () => { setNarrow(false); filterInput.focus(); } }, icon('search'));
+  let narrow = storage.get('sidebar') === 'narrow';
+  function showNarrow() {
+    el.classList.toggle('is-narrow', narrow);
+    switchBtn.setAttribute('aria-expanded', String(!narrow));
+    switchBtn.replaceChildren(icon(narrow ? 'panel-left-open' : 'panel-left-close'));
+  }
+  function setNarrow(value) {
+    narrow = value;
+    storage.set('sidebar', narrow ? 'narrow' : 'wide');
+    el.classList.toggle('is-moving', !reducedMotion()); // only now: dragging the edge must follow the pointer at once
+    showNarrow();
+  }
+
   const el = h('aside', {
     id: 'sidebar',
     tabindex: '-1',
-    class: cls(
-      'fixed inset-y-0 start-0 z-50 flex w-[86vw] max-w-[320px] flex-col border-e border-border bg-surface shadow-modal drawer',
-      '-translate-x-full rtl:translate-x-full',
-      'lg:relative lg:z-auto lg:w-[var(--o-sidebar-w)] lg:max-w-none lg:translate-x-0 lg:shadow-none rtl:lg:translate-x-0',
-    ),
+    'data-theme': 'dark',
+    class: 'sidebar drawer fixed inset-y-0 start-0 z-50 shrink-0 border-e border-border bg-bg text-fg shadow-modal lg:relative lg:z-auto lg:shadow-none',
     'aria-label': t('sidebar.label'),
+    onTransitionend: (e) => { if (e.target === el && e.propertyName === 'width') el.classList.remove('is-moving'); },
   },
-  h('div', { class: 'flex items-center gap-1.5 p-2 pt-[max(0.5rem,env(safe-area-inset-top))] lg:pt-2' },
-    h('div', { class: 'relative min-w-0 flex-1' },
-      icon('search', 'pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle'),
-      filterInput),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', title: t('sidebar.refresh'), 'aria-label': t('sidebar.refresh'), onClick: () => invalidate(data.conn) }, icon('refresh')),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon lg:hidden', 'aria-label': t('common.close'), onClick: () => appStore.set({ sidebarOpen: false }) }, icon('x'))),
-  h('nav', { class: 'min-h-0 flex-1 overflow-auto', 'aria-label': t('sidebar.databases') }, tree),
-  footer);
+  h('div', { class: 'flex h-full flex-col overflow-clip pt-[env(safe-area-inset-top)] lg:pt-0' },
+    h('div', { class: 'sidebar-part flex h-14 shrink-0 items-center gap-1.5 px-2.5' },
+      switchBtn,
+      h('a', { href: '#/', class: 'sidebar-word flex min-w-0 items-center gap-2.5 rounded-md whitespace-nowrap' },
+        logo('size-[28px]'),
+        h('span', {}, h('span', { class: 'block text-[15px] leading-5 font-semibold tracking-tight' }, 'LDB'),
+          version ? h('span', { class: 'block text-xs leading-4 text-subtle', dir: 'ltr' }, `v ${version}`) : null)),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon ms-auto lg:hidden', 'aria-label': t('common.close'), onClick: () => appStore.set({ sidebarOpen: false }) }, icon('x'))),
+    h('div', { class: 'relative shrink-0 pb-1.5' },
+      findBtn,
+      h('div', { class: 'sidebar-part sidebar-word flex items-center gap-1 px-2.5' },
+        h('div', { class: 'relative min-w-0 flex-1' },
+          icon('search', 'pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle'),
+          filterInput),
+        h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', title: t('sidebar.refresh'), 'aria-label': t('sidebar.refresh'), onClick: () => invalidate(data.conn) }, icon('refresh')))),
+    h('nav', { class: 'sidebar-part sidebar-word min-h-0 flex-1 overflow-x-hidden overflow-y-auto', 'aria-label': t('sidebar.databases') }, tree),
+    footer));
+  showNarrow();
 
   // ----- drawer behaviour
   const backdrop = h('div', { class: 'drawer-backdrop fixed inset-0 z-40 bg-black/40 lg:hidden', onClick: () => appStore.set({ sidebarOpen: false }) });
   document.body.appendChild(backdrop);
   offs.push(appStore.select('sidebarOpen', (open) => {
-    el.classList.toggle('-translate-x-full', !open);
-    el.classList.toggle('rtl:translate-x-full', !open);
-    el.classList.toggle('translate-x-0', open);
     el.classList.toggle('is-open', open);
     backdrop.classList.toggle('is-open', open);
     // on touch screens focusing the filter would raise the keyboard over the opening drawer
@@ -92,12 +116,16 @@ export function createSidebar() {
   // ----- rendering
   const match = (name) => !filter || String(name).toLowerCase().includes(filter);
 
-  let toggled = null; // key just opened / closed by the user: animated once
+  let marked = null; // row that has the marker
+  let toggled = null; // key just opened / closed by the user: animated, also when its rows arrive a moment later
+  let toggledTimer;
   function toggle(key, load) {
     data.toggle(key, load);
     toggled = key.replace(/\|closed$/, '');
+    delete tree.dataset.glide;
     render();
-    toggled = null;
+    clearTimeout(toggledTimer);
+    toggledTimer = setTimeout(() => { toggled = null; }, 300);
   }
   const expandableRow = (o) => treeRow({ ...o, expandable: true, animate: toggled === o.key });
 
@@ -231,6 +259,12 @@ export function createSidebar() {
     // keep one row tabbable (roving tabindex)
     const rows = rowsOf(tree);
     const target = (focusedKey && rows.find((x) => rowId(x) === focusedKey)) || rows.find((x) => x.getAttribute('aria-current') === 'page') || rows[0];
+    const current = tree.querySelector('.is-current');
+    const currentId = current && rowId(current);
+    if (currentId !== marked) { // the marker glides to another row, but not after one that moves
+      if (marked && current) tree.dataset.glide = '';
+      marked = currentId;
+    }
     if (target) {
       target.tabIndex = 0;
       if (focusedKey && rowId(target) === focusedKey) target.focus({ preventScroll: true });

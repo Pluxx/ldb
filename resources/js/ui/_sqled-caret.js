@@ -14,6 +14,7 @@ export function createCaret(ta, scroll, gutter) {
   function metrics() {
     const cs = getComputedStyle(ta);
     if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+    measureCtx.textRendering = cs.textRendering; // other widths than with 'auto'
     measureCtx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
     return { lh: parseFloat(cs.lineHeight) || 20, pt: parseFloat(cs.paddingTop) || 0, pl: parseFloat(cs.paddingLeft) || 0 };
   }

@@ -50,7 +50,7 @@ export function createGridHeader(model, on) {
     c.primary ? icon('key-round', 'size-3 text-warning') : (c.fk ? icon('link', 'size-3 text-info') : null),
     h('span', { class: 'min-w-0 truncate text-[12.5px] font-semibold', dir: 'auto' }, c.name),
     c.type ? h('span', { class: 'hidden min-w-0 shrink-[1000] truncate font-mono text-[10.5px] font-normal text-subtle sm:inline' }, c.type.toLowerCase()) : null,
-    h('span', { class: 'ms-auto flex items-center text-accent' },
+    h('span', { class: 'ms-auto flex items-center text-fg' },
       sdir ? icon(sdir === 'ASC' ? 'arrow-up' : 'arrow-down', 'size-3.5') : null,
       sdir && model.sort.length > 1 ? h('span', { class: 'text-[10px]' }, String(si + 1)) : null));
     return h('th', {

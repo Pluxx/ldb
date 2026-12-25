@@ -21,7 +21,7 @@ function databaseList({ conn, caps, readOnly: ro }, initial) {
   let filter = '';
   const canCreate = caps.create_database !== false && !ro;
   const canDrop = (name) => canCreate && !isSystemDatabase(conn, name);
-  const listBox = h('div', { class: 'card overflow-hidden' });
+  const listBox = h('div', { class: 'card overflow-hidden', tabindex: '-1' });
   const filterIn = h('input', { type: 'search', class: 'input input-sm w-full sm:w-56', placeholder: t('server.filterDbs'), 'aria-label': t('server.filterDbs'), onInput: debounce(() => { filter = filterIn.value.trim().toLowerCase(); renderList(); }, 100) });
 
   const databaseMenu = (name) => [
@@ -39,7 +39,7 @@ function databaseList({ conn, caps, readOnly: ro }, initial) {
     if (!rows.length) { listBox.replaceChildren(emptyState({ icon: 'database', title: filter ? t('sidebar.noMatches') : t('sidebar.noDatabases') })); return; }
     const totalSize = rows.reduce((s, d) => s + (Number(d.size) || 0), 0);
     const tbody = h('tbody', {}, rows.map((d) => h('tr', { 'data-db': d.name },
-      h('td', {}, h('a', { href: href.db(conn, d.name), class: 'inline-flex max-w-full items-center gap-2 font-medium hover:text-accent' }, icon('database', 'text-muted'), h('span', { class: 'truncate', dir: 'auto' }, d.name))),
+      h('td', {}, h('a', { href: href.db(conn, d.name), class: 'link inline-flex max-w-full items-center gap-2 font-medium' }, icon('database', 'text-muted'), h('span', { class: 'truncate', dir: 'auto' }, d.name))),
       h('td', { class: 'hidden text-muted sm:table-cell' }, h('span', { class: 'font-mono text-xs' }, d.collation || '—')),
       h('td', { class: 'num' }, d.tables === undefined || d.tables === null ? '—' : fmtNumber(d.tables)),
       h('td', { class: 'num' }, fmtBytes(d.size)),
@@ -87,7 +87,7 @@ function databaseList({ conn, caps, readOnly: ro }, initial) {
     if (!res) return;
     toast.success(t('server.dbCreated', { name: res.name }));
     invalidate(conn);
-    await reloadDbs();
+    navigate(href.db(conn, res.name));
   }
 
   async function dropDb(name) {
@@ -98,6 +98,7 @@ function databaseList({ conn, caps, readOnly: ro }, initial) {
       toast.success(t('server.dbDropped', { name }));
       invalidate(conn);
       await reloadDbs();
+      listBox.focus(); // the button that opened the question is gone
     } catch (e) { toastError(e); }
   }
 
@@ -129,7 +130,7 @@ export default {
     setChildren(body,
       h('div', { class: 'flex flex-wrap items-end justify-between gap-3' },
         h('div', { class: 'min-w-0' },
-          h('h1', { class: 'flex min-w-0 items-center gap-2 text-xl font-semibold tracking-tight' },
+          h('h1', { class: 'page-title min-w-0 flex items-center gap-2.5' },
             h('span', { class: 'truncate', dir: 'auto' }, info.name || info.host || t('nav.server')),
             ro || overview.read_only ? h('span', { class: 'badge badge-warning', title: t('readonly.badgeTitle') }, icon('lock'), t('readonly.badge')) : null),
           h('p', { class: 'mt-0.5 truncate text-[13px] text-muted', dir: 'auto' }, [info.version_comment, info.version].filter(Boolean).join(' · '))),

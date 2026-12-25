@@ -51,7 +51,7 @@ export default {
       h('div', { class: 'mx-auto w-full max-w-[1400px] space-y-4 p-4 sm:p-6' },
         h('div', { class: 'flex flex-wrap items-end justify-between gap-3' },
           h('div', { class: 'min-w-0' },
-            h('h1', { class: 'flex items-center gap-2 text-xl font-semibold tracking-tight' }, icon('git-compare', 'size-5 text-muted'), t('diff.title')),
+            h('h1', { class: 'page-title min-w-0 flex items-center gap-2.5' }, icon('git-compare', 'size-5 text-muted'), t('diff.title')),
             h('p', { class: 'mt-0.5 max-w-3xl text-[13px] text-muted' }, t('diff.intro')))),
         setup.box, resultBox, script.box)));
 

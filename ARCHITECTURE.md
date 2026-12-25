@@ -73,6 +73,8 @@ src/Db/{MySqlDatabaseCopy,SqliteTableRebuild,SqliteCreateTableParser,DatabaseCha
 src/Db/DriverFactory.php
 src/Sql/{SqlSplitter,BlockTracker,SqlFormatter}.php   (BlockTracker: compound statements such as CREATE PROCEDURE bodies)
 src/Sql/{SqlLexer,ReadOnlyGuard,TransactionPolicy,ScriptRunner,RunRegistry}.php   editor guards, tx modes, cancel
+src/Setup/                 config file writer and server detection for bin/setup and the installer
+installer/installer.php    template of ldb-installer.php (PHP 5.6 syntax for its version message); bin/build-installer adds the release
 src/Support/PrivateDir.php   private (0700, owner-checked) state dirs (rate limiter, run registry)
 src/Support/DependencyOrder.php   dependency sort (migration planner, SQL export)
 src/Controller/*Controller.php
@@ -116,7 +118,7 @@ SQL Server; optional elsewhere), `table`.
 Success: `{"ok":true,"data":…}`  Error: `{"ok":false,"error":{"message":"…","code":"…","sql":"…?"}}`
 with HTTP 4xx/5xx. Codes: `auth_required`, `csrf`, `bad_request`, `not_found`, `twofa_invalid` (details.remaining
 on login), `twofa_expired`, `twofa_unavailable`, `twofa_enroll_required`, `twofa_policy`, `twofa_required` (SSO), `conflict`,
-`db_error`, `unsupported`, `rate_limited`, `read_only`, `self_lockout` (privileges editor: the change could lock the login account out), `in_use` (database busy: PG rename/template copy, SQL Server collation/rename), `cancelled` (query stopped via `sql.cancel`), `stale` (`diff.apply`: the schemas changed since `diff.plan`), `internal`.
+`db_error`, `unsupported`, `rate_limited`, `read_only`, `forbidden` (the database account may not read this, e.g. the list of users), `self_lockout` (privileges editor: the change could lock the login account out), `in_use` (database busy: PG rename/template copy, SQL Server collation/rename), `cancelled` (query stopped via `sql.cancel`), `stale` (`diff.apply`: the schemas changed since `diff.plan`), `internal`.
 Read-only connections (`read_only` in connection meta / `server.overview`): routes flagged
 `WRITE` in `Kernel` answer 403 `read_only`; `sql.execute`/`sql.explain` go through
 `Sql\ReadOnlyGuard`; drivers switch the session via `DriverInterface::setReadOnly()`. See SECURITY.md.
@@ -219,14 +221,18 @@ TableSummary = {name,type:'table'|'view',rows:int|null,data_size:int|null,index_
                 engine:?string,collation:?string,comment:?string,auto_increment:?int,updated:?string}
 Column = {name,type,full_type,length:?string,unsigned:bool,nullable:bool,default:?string,
           default_kind:'none'|'null'|'value'|'expression',auto_increment:bool,primary:bool,
-          comment:?string,collation:?string,extra:?string,generated:?string}
-Index = {name,columns:[string],unique:bool,primary:bool,type:?string}
+          comment:?string,collation:?string,extra:?string,generated:?string,
+          attributes?:{zerofill:bool,compressed:bool,invisible:bool,srid:?int,check:?string} (MySQL/MariaDB; the
+          structure form does not send it back, buildAlterTable then keeps the current values),
+          read_only?:bool (SQL Server rowversion)}
+Index = {name,columns:[string],unique:bool,primary:bool,type:?string,desc?:[bool],invisible?:bool (MySQL/MariaDB),
+         deferrable?:?string (PostgreSQL)}
 ForeignKey = {name,columns:[string],ref_schema:?string,ref_table,ref_columns:[string],
-              on_delete:?string,on_update:?string}
+              on_delete:?string,on_update:?string,deferrable?:?string (PostgreSQL)}
 Trigger = {name,timing,event,statement}
 TableInfo = {name,type,columns:[Column],indexes:[Index],foreign_keys:[ForeignKey],
              referenced_by:[ForeignKey+{table}],triggers:[Trigger],options:{engine,collation,comment,rows,auto_increment}}
-BrowseResult = {columns:[{name,type,nullable,primary,fk:?{table,column}}],rows:[[…]],
+BrowseResult = {columns:[{name,type,nullable,primary,fk:?{table,column},comment,generated:bool,read_only:bool}],rows:[[…]],
                 page:int,per_page:int (capped by max_rows_browse),total:int|null,total_estimated?:true (rows may exist beyond total),referenced_by:[{table,schema,columns,ref_columns}],primary_key:[string],editable:bool,sql:string,time_ms:float}
 QueryResult = {sql,is_result_set:bool,columns:[{name,type?,table?}],rows:[[…]],
                affected:?int,insert_id:?string,time_ms:float,truncated:bool,error:?string,
@@ -339,18 +345,18 @@ MySQL `CALL p(?, @ldb_pN)` + `SELECT @ldb_pN` for OUT/INOUT, PG `SELECT * FROM f
 - View module contract: `export default { title(ctx), async render(el, ctx) , destroy?() }`
   where `ctx = {conn, db, schema, table, tab, params, caps}`.
 - `ui/` contains shared components: `dom.js` (`h()` hyperscript helper), `toast.js`,
-  `modal.js` (confirm/prompt/form dialogs), `datagrid.js`, `sqleditor.js`, `tabs.js`,
+  `modal.js` (confirm/prompt/form dialogs), `datagrid.js`, `sqleditor.js`, `tabs.js`, `segmented.js` (one of a few), `motion.js`,
   `icons.js` (inline SVG), `palette.js` (dialog of the Ctrl/Cmd+K command palette; `resources/js/palette.js` loads it and its items from `palette-items.js` on first use), `menu.js` (context menus),
   `rowform.js` / `recordview.js` (row dialogs).
 - Modules named `_<name>.js` are private parts of the module or view next to them: `ui/_grid-*` (datagrid), `ui/_sqled-*`
   (SQL editor), `layout/_tree-*` (sidebar), `views/_browse-*`, `_sql-*`, `_import-*`, `_structure-*`, `_table-stats-*`,
   `_erd-*`, `_diff-*`, `_routine-*`, `_privileges-*`, `_database-*`, `_insights-*`, `_admin-*`, `_monitor-*`. A view's
   `render()` wires these parts; each part owns its own state.
-- Theming: light/dark/system via `data-theme` on `<html>` (Tailwind `dark:` variant); semantic colors as `@theme` CSS variables (bg, surface, border, fg, muted, accent, danger, success, warning). Visual style: white or very dark grey, ruled, square corners, a little dark red, see [DESIGN.md](DESIGN.md); system font stacks, monospace for data & SQL.
+- Theming: light/dark/system via `data-theme` on `<html>` (Tailwind `dark:` variant); semantic colors as `@theme` CSS variables (bg, surface, border, fg, muted, accent, brand, danger, success, warning, info). Visual style and motion: see [DESIGN.md](DESIGN.md). `data-motion="on|off"` on `<html>` (`theme-boot.js`, `ui/motion.js`) switches every animation; scripts ask `reducedMotion()`.
 - Accessibility: WCAG 2.2 AA on every screen in both themes, checked by `tests/e2e/a11y.spec.mjs`. Everything that is dragged also works with a click and the keyboard (sidebar, SQL split, column widths, diagram tables); `ui/scrollfocus.js` makes scroll boxes without focusable content tab stops.
 - Persisted per-browser in localStorage (wrapped in try/catch): insights growth history (`insights.growth.<driver>:<server>|<db>[@schema]`,
   plus the day marker `insights.growthDay.<same>` for the database overview's once-a-day recording; one size snapshot per day, ≤ 90 days, ≤ 200 tables, compact columnar JSON, shrunk on quota errors; `views/_insights-growth.js`), theme, query history (last 200),
-  saved queries (`sql.saved`, max 500, JSON export/import; migrated from the old `sql.snippets`), sidebar width, grid page size.
+  saved queries (`sql.saved`, max 500, JSON export/import; migrated from the old `sql.snippets`), sidebar width and whether it is closed (`sidebar`), animations (`motion`), grid page size.
 - Share links: browse `Copy link` (where/order/search/cols/page/per_page) and SQL `?q=<base64url, ≤8 KB>` (opens a new tab, never auto-runs) carry only a non-secret `srv` hint (preset id or driver); a link to a connection not open in this session goes to `#/login?next=…&srv=…` and continues on the new connection id after login (`share.js`, app.js guard, login.js).
 
 ## Internationalisation, RTL, mobile, weight (added requirements)
@@ -366,7 +372,8 @@ MySQL `CALL p(?, @ldb_pN)` + `SELECT @ldb_pN` for OUT/INOUT, PG `SELECT * FROM f
   text-start text-end border-s border-e`), never left/right variants; directional
   icons (chevrons, arrows) flipped with `rtl:-scale-x-100`. SQL editor, code, identifiers and data
   cells are always `dir="ltr"`/`dir="auto"` (cells `dir="auto"` so Arabic/Hebrew data renders right).
-- Fonts: system stacks only (no web fonts, lightweight): sans `ui-sans-serif, system-ui, -apple-system,
+- Fonts: Noto Sans and Noto Sans Mono, cut down, from `public/assets/fonts` (SIL Open Font License, `OFL.txt`); each script loads only when a
+  page shows it. vi, he, hi, bn, zh, ja and ko use the system stacks, which are also the fallback: sans `ui-sans-serif, system-ui, -apple-system,
   "Segoe UI", Roboto, "Noto Sans", "Hiragino Sans", "Yu Gothic UI", "Microsoft YaHei", "PingFang SC",
   "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK JP", sans-serif`; mono `ui-monospace,
   "JetBrains Mono", "Cascadia Code", Menlo, Consolas, "Noto Sans Mono CJK JP", monospace`. Use `:lang()`

@@ -6,6 +6,7 @@ namespace Ldb\Db;
 
 use Ldb\Http\ApiException;
 use PDO;
+use PDOStatement;
 
 /**
  * Microsoft SQL Server driver via pdo_sqlsrv (preferred) or pdo_dblib (FreeTDS fallback). Officially
@@ -77,6 +78,8 @@ class SqlSrvDriver extends AbstractPdoDriver
             if (array_key_exists('encrypt', $o)) {
                 $dsn .= ';Encrypt=' . (!empty($o['encrypt']) ? '1' : '0');
             }
+            // With MARS a transaction cannot outlive the statement that started it (BEGIN TRAN; …; COMMIT).
+            $dsn .= ';MultipleActiveResultSets=0';
             $dsn .= ';LoginTimeout=' . $this->connectTimeout();
             return $dsn;
         }
@@ -505,7 +508,7 @@ class SqlSrvDriver extends AbstractPdoDriver
     {
         // consume all results: sp_rename emits a caution message; dblib would otherwise mix it
         // into the next statement's result sets
-        $stmt = $this->run('EXEC sp_rename ?, ?', [$this->schemaName() . '.' . $table, $newName]);
+        $stmt = $this->run('EXEC sp_rename ?, ?', [$this->quoteTable($table), $newName]);
         while ($stmt->nextRowset()) {
         }
         $stmt->closeCursor();
@@ -533,7 +536,7 @@ class SqlSrvDriver extends AbstractPdoDriver
         }
         foreach ($info['indexes'] as $ix) {
             if ($ix['primary']) {
-                $this->exec('ALTER TABLE ' . $dst . ' ADD CONSTRAINT ' . $this->quoteIdentifier(substr('PK_' . $newName, 0, 128))
+                $this->exec('ALTER TABLE ' . $dst . ' ADD CONSTRAINT ' . $this->quoteIdentifier(mb_substr('PK_' . $newName, 0, 128, 'UTF-8'))
                     . ' PRIMARY KEY (' . $this->columnList($ix['columns']) . ')');
             }
         }
@@ -554,7 +557,7 @@ class SqlSrvDriver extends AbstractPdoDriver
         }
         $rows = [];
         foreach ($tables as $t) {
-            $target = $op === 'check' ? $this->nLiteral($this->schemaName() . '.' . $t) : $this->quoteTable((string) $t);
+            $target = $op === 'check' ? $this->nLiteral($this->quoteTable((string) $t)) : $this->quoteTable((string) $t);
             try {
                 $this->exec(sprintf($map[$op], $target));
                 $rows[] = [(string) $t, $op, 'status', 'OK'];
@@ -608,6 +611,11 @@ class SqlSrvDriver extends AbstractPdoDriver
         return (bool) preg_match('/^(tinyint|smallint|int|bigint|decimal|numeric|float|real|money|smallmoney|bit)\b/i', trim($type));
     }
 
+    public function canCompareNumber(array $col, string $number): bool
+    {
+        return NumberRange::holds((string) $col['type'], $col['length'] ?? null, $number);
+    }
+
     public function castToText(string $quotedColumn, array $col): ?string
     {
         if (preg_match('/^(binary|varbinary|image|timestamp|rowversion|geography|geometry|hierarchyid|sql_variant)\b/i', (string) ($col['type'] ?? ''))) {
@@ -636,7 +644,6 @@ class SqlSrvDriver extends AbstractPdoDriver
         return '0x' . $hex;
     }
 
-    /** INSERT + SCOPE_IDENTITY() in one batch (a separate batch would see another scope). */
     public function insertRow(string $table, array $values): array
     {
         $qt = $this->quoteTable($table);
@@ -653,29 +660,53 @@ class SqlSrvDriver extends AbstractPdoDriver
             unset($values[$identity]);
         }
         [$sql, $params] = $this->buildInsertSql($table, $values);
-        if ($explicitIdentity) {
-            $sql = 'SET IDENTITY_INSERT ' . $qt . ' ON; ' . $sql . '; SET IDENTITY_INSERT ' . $qt . ' OFF';
-        }
-        $sql = 'SET NOCOUNT OFF; ' . $sql . '; SELECT CAST(SCOPE_IDENTITY() AS varchar(40)) AS insert_id';
-        $stmt = $this->run($sql, $params);
-        $affected = 0;
-        $id = null;
-        do {
-            if ($stmt->columnCount() > 0) {
-                $v = $stmt->fetchColumn();
-                if ($v !== false && $v !== null) {
-                    $id = (string) $v;
-                }
-            } elseif ($stmt->rowCount() > 0) {
-                $affected += $stmt->rowCount();
-            }
-        } while ($stmt->nextRowset());
-        $stmt->closeCursor();
+        [$before, $after] = $explicitIdentity
+            ? ['SET IDENTITY_INSERT ' . $qt . ' ON; ', '; SET IDENTITY_INSERT ' . $qt . ' OFF']
+            : ['', ''];
+        [$affected, $id] = $this->writeResult($sql, $params, $before, $after);
         $this->forgetTableInfo();
-        if ($explicitIdentity) {
-            $id = (string) $values[$identity];
+        return ['affected' => $affected, 'insert_id' => $explicitIdentity ? (string) $values[$identity] : $id];
+    }
+
+    public function runWrite(string $sql, array $params): int
+    {
+        if ($this->pdoDriver === 'dblib') {
+            // FreeTDS hides the error message of a write that is followed by another statement
+            $this->lastResult($this->run($sql, $params));
+            return (int) $this->fetchValue('SELECT @@ROWCOUNT');
         }
-        return ['affected' => $affected, 'insert_id' => $id];
+        return $this->writeResult($sql, $params)[0];
+    }
+
+    /**
+     * Run one INSERT, UPDATE or DELETE. PDO's rowCount() is that of the first statement, which can be one in a trigger;
+     * @@ROWCOUNT right after the write is the write's own. SCOPE_IDENTITY() needs the same batch, too.
+     * @return array{0:int,1:?string} [rows, identity value]
+     */
+    private function writeResult(string $sql, array $params, string $before = '', string $after = ''): array
+    {
+        $stmt = $this->run(
+            'SET NOCOUNT ON; ' . $before . $sql . '; SELECT @@ROWCOUNT, CAST(SCOPE_IDENTITY() AS varchar(40))' . $after . '; SET NOCOUNT OFF',
+            $params,
+        );
+        $row = $this->lastResult($stmt) ?? [0, null];
+        return [(int) $row[0], isset($row[1]) ? (string) $row[1] : null];
+    }
+
+    /** First row of the last result set (triggers may return rows before); reads all results, so that a late error is thrown. */
+    private function lastResult(PDOStatement $stmt): ?array
+    {
+        $row = null;
+        try {
+            do {
+                if ($stmt->columnCount() > 0) {
+                    $row = $stmt->fetch(PDO::FETCH_NUM) ?: null;
+                }
+            } while ($stmt->nextRowset());
+        } finally {
+            $stmt->closeCursor(); // also after an error: pending results would block the rollback
+        }
+        return $row;
     }
 
     public function explain(string $sql): array

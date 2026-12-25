@@ -33,7 +33,7 @@ import { api } from '../api.js';
 import { storage } from '../store.js';
 import { invalidate } from '../data.js';
 import { href, navigate } from '../router.js';
-import { CSS, createDiagram, relEnds, relText } from './_erd-diagram.js';
+import { CSS, createDiagram, loadCardFonts, relEnds, relText } from './_erd-diagram.js';
 import { createViewport, clampZoom } from './_erd-viewport.js';
 import { createLinkMode, bindPointer, bindKeyboard } from './_erd-input.js';
 import { downloadSvg, downloadPng } from './_erd-export.js';
@@ -130,9 +130,9 @@ function textSummary(id, tables, rels) {
 }
 
 function legend() {
-  return h('div', { class: 'pointer-events-none absolute bottom-3 start-3 hidden items-center gap-3 border border-border bg-surface/90 px-2.5 py-1.5 text-[11px] text-muted shadow-pop sm:flex', dir: 'auto' },
+  return h('div', { class: 'pointer-events-none absolute bottom-3 start-3 hidden items-center gap-3 rounded-lg border border-border bg-surface/90 px-2.5 py-1.5 text-xs text-muted shadow-pop sm:flex', dir: 'auto' },
     h('span', { class: 'inline-flex items-center gap-1' }, icon('key-round', 'size-3 text-warning'), t('erd.legend.pk')),
-    h('span', { class: 'inline-flex items-center gap-1' }, icon('link', 'size-3 text-accent'), t('erd.legend.fk')),
+    h('span', { class: 'inline-flex items-center gap-1' }, icon('link', 'size-3 text-fg'), t('erd.legend.fk')),
     h('span', { class: 'inline-flex items-center gap-1' }, h('span', { class: 'font-mono text-warning' }, '?'), t('erd.legend.nullable')));
 }
 
@@ -196,7 +196,7 @@ function findBox({ diagram, viewport, highlight }) {
     highlight.pin(n);
     n.btn.focus({ preventScroll: true });
   }
-  return h('div', { class: 'min-w-[7rem] flex-1 sm:max-w-[14rem]' }, input, h('datalist', { id: listId }, names.map((name) => h('option', { value: name }))));
+  return h('div', { class: 'min-w-[8.5rem] flex-1 sm:max-w-[14rem]' }, input, h('datalist', { id: listId }, names.map((name) => h('option', { value: name }))));
 }
 
 /**
@@ -291,7 +291,7 @@ export default {
 
     let data;
     try {
-      data = opts.data || await api('db.erd', base);
+      [data] = await Promise.all([opts.data || api('db.erd', base), loadCardFonts()]);
     } catch (e) {
       body.replaceChildren(errorState(e, { onRetry: () => this.render(el, ctx) }));
       return;

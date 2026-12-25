@@ -131,8 +131,8 @@ abstract class RoutineEditorMySqlTestCase extends TestCase
         $this->assertCount(2, $info['parameters']);
         $this->assertSame(['IN', 'min_id'], [$info['parameters'][0]['mode'], $info['parameters'][0]['name']]);
         $this->assertSame(['OUT', 'total'], [$info['parameters'][1]['mode'], $info['parameters'][1]['name']]);
-        $this->assertMatchesRegularExpression('/^int(\(\d+\))?$/', $info['parameters'][0]['type']); // MariaDB reports int(11)
-        $this->assertMatchesRegularExpression('/^int(\(\d+\))?$/', $info['parameters'][1]['type']);
+        $this->assertSame('INT', $info['parameters'][0]['type'], 'as written');
+        $this->assertSame('INT', $info['parameters'][1]['type']);
         $this->assertSame($def['body'], $info['body']);
         $this->assertFalse($info['deterministic']);
         $this->assertSame('READS SQL DATA', $info['data_access']);
@@ -389,5 +389,39 @@ abstract class RoutineEditorMySqlTestCase extends TestCase
 
         $this->savePlan($e, 'event', $e->buildEventDrop('ev_it2'), null);
         $this->assertNotFound(fn() => $e->eventInfo('ev_it2'));
+    }
+
+    /** Opening and saving something unchanged must not change it: escapes, comments, character sets. */
+    public function testSavingUnchangedKeepsTheDefinition(): void
+    {
+        $e = $this->editor();
+        $db = self::$d;
+        $escapes = "REPLACE('a\\nb\\\\', '\\n', 'it\\'s /* no comment */')";
+        $db->pdo()->exec("CREATE PROCEDURE keep_p(IN a varchar(10) CHARSET latin1 /* , ) */, OUT `b,)` enum('x)','it''s') , INOUT c decimal(10,2) unsigned)\n"
+            . " COMMENT 'it''s \\\\ x\\nBEGIN' READS SQL DATA BEGIN -- the FUNCTION\n SELECT $escapes INTO `b,)`; END");
+        $db->pdo()->exec("CREATE FUNCTION keep_f(a varchar(10) CHARSET latin1) RETURNS enum('a','b)') CHARSET latin1 DETERMINISTIC RETURN $escapes");
+        $db->pdo()->exec('CREATE TRIGGER keep_t BEFORE INSERT ON items FOR EACH -- x' . "\n ROW SET NEW.label = $escapes");
+        $db->pdo()->exec("CREATE EVENT keep_e ON SCHEDULE EVERY 1 DAY STARTS '2037-01-01 00:00:00' DISABLE COMMENT 'DO \\' it' DO SET @x = $escapes");
+
+        $info = $e->routineInfo('keep_p', 'PROCEDURE');
+        $this->assertSame([
+            ['mode' => 'IN', 'name' => 'a', 'type' => 'varchar(10) CHARSET latin1'],
+            ['mode' => 'OUT', 'name' => 'b,)', 'type' => "enum('x)','it''s')"],
+            ['mode' => 'INOUT', 'name' => 'c', 'type' => 'decimal(10,2) unsigned'],
+        ], $info['parameters']);
+        $objects = [
+            'procedure' => ['keep_p', 'routine', $info, 'buildRoutineSave'],
+            'function' => ['keep_f', 'routine', $e->routineInfo('keep_f', 'FUNCTION'), 'buildRoutineSave'],
+            'trigger' => ['keep_t', 'trigger', $e->triggerInfo('keep_t'), 'buildTriggerSave'],
+            'event' => ['keep_e', 'event', $e->eventInfo('keep_e'), 'buildEventSave'],
+        ];
+        foreach ($objects as $type => [$name, $kind, $def, $build]) {
+            $this->assertStringContainsString($escapes, $def['body']);
+            $before = $db->createStatement($name, $type);
+            $this->savePlan($e, $kind, $e->$build($def, $def), $def);
+            $squeeze = static fn(string $sql): string => (string) preg_replace(['/^.*?(?=SET NEW)/s', '/\/\*.*?\) \*\//', '/[\s`]+/'], '', $sql);
+            $this->assertSame($squeeze($before), $squeeze($db->createStatement($name, $type)));
+        }
+        $db->pdo()->exec('DROP TRIGGER keep_t');
     }
 }

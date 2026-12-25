@@ -9,6 +9,9 @@ import { icon } from './icons.js';
 import { t } from '../i18n/index.js';
 import { highlightSql, highlightJson, prettyJson } from '../sql/highlight.js';
 
+/** Usual time between the two clicks of a double click. */
+const DOUBLE_CLICK_MS = 500;
+
 const SIZES = { sm: 'sm:max-w-sm', md: 'sm:max-w-lg', lg: 'sm:max-w-2xl', xl: 'sm:max-w-4xl', full: 'sm:max-w-[min(1200px,95vw)]' };
 
 /**
@@ -53,8 +56,9 @@ export function openModal(o) {
     class: cls('modal', o.sheet !== false && 'modal-sheet', SIZES[o.size || 'md']),
     'aria-labelledby': titleId,
     'aria-describedby': descId,
+    'data-keep-open': dismissible ? null : '', // the router leaves it open, e.g. recovery codes shown only once
   },
-  h('div', { class: 'flex items-start gap-3 border-b border-border px-5 py-3.5' },
+  h('div', { class: cls('flex min-h-12 gap-3 border-b border-border px-5', o.description ? 'items-start py-3' : 'items-center py-2') },
     h('div', { class: 'min-w-0 flex-1' },
       h('h2', { id: titleId, class: 'truncate text-[15px] font-semibold leading-6', dir: 'auto' }, o.title),
       o.description ? h('p', { id: descId, class: 'mt-0.5 text-[13px] text-muted', dir: 'auto' }, o.description) : null),
@@ -76,8 +80,10 @@ export function openModal(o) {
     if (previous && previous.isConnected && typeof previous.focus === 'function') previous.focus();
   });
   // backdrop click: the click target is the <dialog> itself outside the panel content
+  const openedAt = performance.now();
   dialog.addEventListener('pointerdown', (e) => {
     if (e.target !== dialog || !dismissible) return;
+    if (e.timeStamp - openedAt < DOUBLE_CLICK_MS) return; // second half of a double click on the button that opened it
     const r = dialog.getBoundingClientRect();
     const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
     if (!inside) close();
@@ -105,7 +111,7 @@ export function openModal(o) {
 }
 
 function button(label, className, onClick, extra = {}) {
-  return h('button', { type: 'button', class: `btn ${className}`, onClick, ...extra }, label);
+  return h('button', { type: 'button', class: cls('btn', className), onClick, ...extra }, label);
 }
 
 /**
@@ -124,25 +130,29 @@ export async function confirmDialog(o) {
   const confirmBtn = button(o.confirmLabel || t('common.confirm'), o.danger ? 'btn-danger' : 'btn-primary', () => m.close(true));
   const nodes = [];
   if (o.message) nodes.push(typeof o.message === 'string' ? h('p', { class: 'text-[13.5px] leading-relaxed', dir: 'auto' }, o.message) : o.message);
-  if (o.sql) nodes.push(h('pre', { class: 'mt-3 max-h-48 overflow-auto border border-border bg-surface-2 p-3 font-mono text-xs', dir: 'ltr' }, highlightSql(o.sql)));
+  if (o.sql) nodes.push(h('pre', { class: 'mt-3 max-h-48 overflow-auto rounded-lg border border-border bg-surface-2 p-3 font-mono text-xs', dir: 'ltr' }, highlightSql(o.sql)));
   if (o.requireText) {
     const id = uid('cf');
     const input = h('input', {
       id, class: 'input font-mono', autocomplete: 'off', spellcheck: 'false', dir: 'auto',
       onInput: () => { confirmBtn.disabled = input.value !== o.requireText; },
-      onKeydown: (e) => { if (e.key === 'Enter' && !confirmBtn.disabled) m.close(true); },
+      onKeydown: (e) => { if (e.key !== 'Enter' || confirmBtn.disabled) return;
+        e.preventDefault(); // else the key also presses the button that gets the focus back
+        m.close(true);
+      },
     });
     confirmBtn.disabled = true;
     nodes.push(h('div', { class: 'mt-4' },
       h('label', { class: 'label', for: id }, t('modal.typeToConfirm', { text: o.requireText })), input));
   }
+  const cancelBtn = button(o.cancelLabel || t('common.cancel'), '', () => m.close(false));
   const m = openModal({
     title: o.title,
     body: nodes,
     size: 'sm',
     sheet: false,
-    actions: [button(o.cancelLabel || t('common.cancel'), 'btn-ghost', () => m.close(false)), confirmBtn],
-    initialFocus: o.requireText ? 'input' : confirmBtn,
+    actions: [cancelBtn, confirmBtn],
+    initialFocus: o.requireText ? 'input' : (o.danger ? cancelBtn : confirmBtn), // one Enter too many must not destroy data
   });
   return (await m.closed) === true;
 }
@@ -199,7 +209,7 @@ export async function promptDialog(o) {
  */
 export async function formDialog(o) {
   const inputs = {};
-  const errorBox = h('div', { id: uid('fe'), class: 'mt-3 border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger', role: 'alert', hidden: true, dir: 'auto' });
+  const errorBox = h('div', { id: uid('fe'), class: 'mt-3 rounded-lg bg-danger-soft px-3.5 py-2.5 text-[13px] text-danger', role: 'alert', hidden: true, dir: 'auto' });
   const form = h('form', { class: 'space-y-4', novalidate: true, onSubmit: (e) => { e.preventDefault(); submit(); } });
 
   for (const f of o.fields) {
@@ -233,7 +243,7 @@ export async function formDialog(o) {
     description: o.description,
     body: form,
     size: o.size || 'md',
-    actions: [button(t('common.cancel'), 'btn-ghost', () => m.close(null)), submitBtn],
+    actions: [button(t('common.cancel'), '', () => m.close(null)), submitBtn],
   });
 
   const read = () => {
@@ -301,7 +311,7 @@ export function viewerDialog(o) {
     content = document.createTextNode(text);
   }
   const pre = h('pre', {
-    class: cls('max-h-[65dvh] overflow-auto border border-border bg-surface-2 p-3 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words', o.language !== 'text' && 'font-mono'),
+    class: cls('max-h-[65dvh] overflow-auto rounded-lg border border-border bg-surface-2 p-3 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words', o.language !== 'text' && 'font-mono'),
     dir: o.language === 'text' || !o.language ? 'auto' : 'ltr',
     tabindex: '0',
   }, content);

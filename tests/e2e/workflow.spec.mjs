@@ -99,7 +99,8 @@ test.describe('workflow @desktop-only', () => {
     await expect(page.getByRole('menu').getByText('Older')).toHaveCount(0);
   });
 
-  test('copies rows as UPDATE and WHERE; the header shows the column comment', async ({ page, conn }) => {
+  test('copies rows as UPDATE and WHERE; the header shows the column comment', async ({ page, conn, browserName }) => {
+    test.skip(browserName === 'webkit', 'WebKit does not let a test read the clipboard');
     await openTable(page, conn, db.name, null, 'people');
     await cell(page, 1, 'name').click();
     await page.keyboard.press('Space');

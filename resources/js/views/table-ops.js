@@ -28,7 +28,7 @@ let grid = null;
 /* ------------------------------------------------------------------ building blocks */
 
 const card = (id, title, desc, ...body) => h('section', { class: 'card space-y-3 p-4', 'aria-labelledby': id },
-  h('div', {}, h('h2', { id, class: 'text-[14px] font-semibold' }, title), desc ? h('p', { class: 'mt-0.5 text-[13px] text-muted' }, desc) : null),
+  h('div', {}, h('h2', { id, class: 'text-[15px] font-semibold' }, title), desc ? h('p', { class: 'mt-0.5 text-[13px] text-muted' }, desc) : null),
   ...body);
 const fieldBox = (id, label, control, help) => h('div', { class: 'min-w-0' }, h('label', { class: 'label', for: id }, label), control, help ? h('p', { class: 'help' }, help) : null);
 const nameInput = (id, value) => h('input', { id, class: 'input font-mono', value, dir: 'auto', autocomplete: 'off', spellcheck: 'false' });
@@ -82,7 +82,7 @@ function renameSection(ctx) {
       navigate(href.table(conn, db, schema, nn, 'ops'));
     } catch (e) { toastError(e); }
   });
-  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') b.click(); });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); b.click(); } });
   return card('ops-h-rename', t('ops.rename.title'), null, inlineForm(fieldBox('ops-rename', t('ops.rename.newName'), inp), b));
 }
 
@@ -174,7 +174,7 @@ function maintenanceSection(ctx, driver) {
     try {
       const res = await api('table.maintenance', { conn, db, schema, tables: [table], op });
       grid?.destroy?.();
-      grid = createDataGrid({ columns: (res.columns || []).map((c) => (typeof c === 'string' ? { name: c } : c)), rows: res.rows || [], selectable: false, ariaLabel: t('ops.maint.result', { op }), className: 'h-48 border border-border' });
+      grid = createDataGrid({ columns: (res.columns || []).map((c) => (typeof c === 'string' ? { name: c } : c)), rows: res.rows || [], selectable: false, ariaLabel: t('ops.maint.result', { op }), className: 'h-48 overflow-hidden rounded-lg border border-border' });
       result.replaceChildren(h('h3', { class: 'mb-1.5 text-[12.5px] font-medium text-muted' }, t('ops.maint.result', { op: t(`ops.maint.${op}`) })), grid.el);
       result.hidden = false;
       invalidate(conn, db);
@@ -210,7 +210,7 @@ function dangerSection({ conn, db, schema, table }) {
     } catch (e) { toastError(e); }
   };
   return h('section', { class: 'card space-y-3 border-danger/40 p-4', 'aria-labelledby': 'ops-h-danger' },
-    h('h2', { id: 'ops-h-danger', class: 'flex items-center gap-2 text-[14px] font-semibold text-danger' }, icon('warning'), t('ops.danger.title')),
+    h('h2', { id: 'ops-h-danger', class: 'flex items-center gap-2 text-[15px] font-semibold text-danger' }, icon('warning'), t('ops.danger.title')),
     h('div', { class: 'divide-y divide-border' },
       row(t('ops.danger.empty.title'), t('ops.danger.empty.desc'), t('ops.danger.empty.submit'), 'eraser', () => run('table.empty', 'empty')),
       row(t('ops.danger.truncate.title'), t('ops.danger.truncate.desc'), t('ops.danger.truncate.submit'), 'scroll', () => run('table.truncate', 'truncate')),

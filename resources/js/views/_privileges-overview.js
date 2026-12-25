@@ -125,7 +125,7 @@ function roleAttributes({ model, readOnly, changed }) {
       return h('div', { class: 'flex items-start gap-2' },
         h('input', { id, type: 'checkbox', class: 'checkbox mt-0.5', checked: !!attrs[k], disabled: readOnly, 'aria-describedby': `${id}-d`, onChange: (e) => { attrs[k] = e.target.checked; changed(); } }),
         h('label', { for: id }, h('span', { class: 'font-mono text-[12.5px] font-medium', dir: 'ltr' }, k.toUpperCase()),
-          h('span', { id: `${id}-d`, class: 'block text-[12px] text-muted' }, t(`privs.attrDesc.${k}`))));
+          h('span', { id: `${id}-d`, class: 'block text-xs text-muted' }, t(`privs.attrDesc.${k}`))));
     })),
     h('div', { class: 'grid gap-3 pt-2 sm:grid-cols-2' },
       h('div', {}, h('label', { class: 'label', for: limitId }, attrLabel('connection_limit')),

@@ -24,6 +24,8 @@ require is_file($root . '/vendor/autoload.php') ? $root . '/vendor/autoload.php'
 
 use Ldb\Config;
 use Ldb\ConfigException;
+use Ldb\Setup\ConfigFile;
+use Ldb\Setup\LocalServers;
 
 $opts = [];
 foreach (array_slice($argv, 1) as $arg) {
@@ -83,97 +85,10 @@ function checkConfig(string $file): int
     return 1;
 }
 
-/** Local servers that answer on their default port or socket. @return list<array<string,mixed>> */
-function detectServers(): array
-{
-    $found = [];
-    $tcp = static function (int $port): bool {
-        $s = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.3);
-        if ($s === false) {
-            return false;
-        }
-        fclose($s);
-        return true;
-    };
-    if ($tcp(3306) || file_exists('/var/run/mysqld/mysqld.sock') || file_exists('/run/mysqld/mysqld.sock')) {
-        $found[] = ['id' => 'local-mysql', 'label' => 'MySQL / MariaDB (local)', 'driver' => 'mysql', 'host' => $tcp(3306) ? '127.0.0.1' : 'localhost'] + ($tcp(3306) ? ['port' => 3306] : []);
-    }
-    if ($tcp(5432) || file_exists('/var/run/postgresql/.s.PGSQL.5432') || file_exists('/run/postgresql/.s.PGSQL.5432')) {
-        $found[] = ['id' => 'local-pgsql', 'label' => 'PostgreSQL (local)', 'driver' => 'pgsql', 'host' => $tcp(5432) ? '127.0.0.1' : 'localhost'] + ($tcp(5432) ? ['port' => 5432] : []);
-    }
-    if ($tcp(1433)) {
-        $found[] = ['id' => 'local-mssql', 'label' => 'SQL Server (local)', 'driver' => 'sqlsrv', 'host' => '127.0.0.1', 'port' => 1433];
-    }
-    return $found;
-}
-
-/** @param mixed $v */
-function exportValue($v, int $level = 1): string
-{
-    if (is_array($v)) {
-        if ($v === []) {
-            return '[]';
-        }
-        $pad = str_repeat('    ', $level + 1);
-        $isList = array_keys($v) === range(0, count($v) - 1);
-        $flat = !array_filter($v, 'is_array');
-        if ($flat && $level > 1) {
-            $parts = [];
-            foreach ($v as $k => $item) {
-                $parts[] = ($isList ? '' : exportValue($k) . ' => ') . exportValue($item, $level + 1);
-            }
-            return '[' . implode(', ', $parts) . ']';
-        }
-        $out = "[\n";
-        foreach ($v as $k => $item) {
-            $out .= $pad . ($isList ? '' : exportValue($k) . ' => ') . exportValue($item, $level + 1) . ",\n";
-        }
-        return $out . str_repeat('    ', $level) . ']';
-    }
-    if (is_string($v)) {
-        return "'" . str_replace(["\\", "'"], ["\\\\", "\\'"], $v) . "'";
-    }
-    return var_export($v, true);
-}
-
-/** @param array<string,mixed> $values */
-function renderConfig(array $values): string
-{
-    $out = "<?php\n\ndeclare(strict_types=1);\n\n/*\n * LDB configuration written by bin/setup on " . date('Y-m-d')
-        . ".\n * All options and their defaults: config/config.sample.php. Check with: php bin/setup --check\n"
-        . " * Keep this file out of version control and readable only by the PHP user.\n */\nreturn [\n";
-    foreach ($values as $k => $v) {
-        $out .= '    ' . exportValue($k) . ' => ' . exportValue($v) . ",\n";
-    }
-    return $out . "];\n";
-}
-
 function ensureDir(string $dir): void
 {
     if (!is_dir($dir) && !@mkdir($dir, 0700, true)) {
         fwrite(STDERR, "Warning: could not create $dir; create it (mode 0700, owned by the PHP user).\n");
-    }
-}
-
-/**
- * Write the file atomically: a new private temp file next to it (created 0600, so the secrets are
- * never readable by others, even when an older config was 0644), chmod 0640, renamed over the
- * target. rename() replaces a symlink at the target instead of writing through it.
- */
-function writeConfig(string $file, string $php): void
-{
-    $tmp = dirname($file) . DIRECTORY_SEPARATOR . '.' . basename($file) . '.' . bin2hex(random_bytes(6)) . '.tmp';
-    $old = umask(0177);
-    $fh = @fopen($tmp, 'x');
-    umask($old);
-    $ok = $fh !== false && fwrite($fh, $php) === strlen($php);
-    if ($fh !== false) {
-        $ok = fclose($fh) && $ok;
-    }
-    if (!$ok || !@chmod($tmp, 0640) || !@rename($tmp, $file)) {
-        @unlink($tmp);
-        fwrite(STDERR, "Could not write $file\n");
-        exit(1);
     }
 }
 
@@ -206,7 +121,7 @@ if ($interactive) {
 
     echo "LDB setup. Press Enter to accept the value in brackets.\n\n";
     $servers = [];
-    $detected = detectServers();
+    $detected = LocalServers::detect();
     foreach ($detected as $s) {
         if ($yes('Found ' . $s['label'] . ' on this machine. Offer it on the login page?', true)) {
             $servers[] = $s;
@@ -216,28 +131,36 @@ if ($interactive) {
         echo "No local database server detected.\n";
     }
     while ($yes($servers === [] ? 'Add a server?' : 'Add another server?', false)) {
-        $driver = strtolower($ask('Driver (mysql, pgsql, sqlsrv, sqlite)', 'mysql'));
-        if (!in_array($driver, ['mysql', 'pgsql', 'sqlsrv', 'sqlite'], true)) {
+        $driver = strtolower($ask('Driver (mysql, pgsql, sqlsrv)', 'mysql'));
+        if (!in_array($driver, ['mysql', 'pgsql', 'sqlsrv'], true)) {
             echo "Unknown driver.\n";
             continue;
         }
         $id = $ask('Short id (letters, digits, dashes)', 'db' . (count($servers) + 1));
         $entry = ['id' => $id, 'label' => $ask('Label shown on the login page', $id), 'driver' => $driver];
-        if ($driver !== 'sqlite') {
-            $entry['host'] = $ask('Host', '127.0.0.1');
-            $port = $ask('Port (empty = default)');
-            if ($port !== '' && ctype_digit($port)) {
-                $entry['port'] = (int) $port;
-            }
+        $entry['host'] = $ask('Host', '127.0.0.1');
+        $port = $ask('Port (empty = default)');
+        if ($port !== '' && ctype_digit($port)) {
+            $entry['port'] = (int) $port;
         }
         if ($yes('Force this server read-only?', false)) {
             $entry['read_only'] = true;
         }
         $servers[] = $entry;
     }
+    if ($yes('Open SQLite database files?', false)) {
+        $dir = $ask('Folder with the SQLite files (outside the web root)');
+        $password = $ask('Password for SQLite logins (visible while you type, at least 8 characters)');
+        if (is_dir($dir) && strlen($password) >= 8) {
+            $values += ConfigFile::sqliteOptions((string) realpath($dir), $password);
+        } else {
+            echo "Skipped: the folder does not exist or the password is too short.\n";
+        }
+    }
     if ($servers !== []) {
         $values['servers'] = $servers;
-        if ($yes('Allow ONLY these servers (no free host entry on the login page)?', true)) {
+        // only_presets would also switch off SQLite files, which have no preset here.
+        if (!isset($values['sqlite_paths']) && $yes('Allow ONLY these servers (no free host entry on the login page)?', true)) {
             $values['only_presets'] = true;
         }
     }
@@ -259,7 +182,7 @@ if ($interactive) {
     }
     echo "\n";
 } else {
-    $values['servers'] = isset($opts['no-detect']) ? [] : detectServers();
+    $values['servers'] = isset($opts['no-detect']) ? [] : LocalServers::detect();
     if ($values['servers'] === []) {
         unset($values['servers']);
     } elseif (isset($opts['only-presets'])) {
@@ -277,16 +200,16 @@ if ($interactive) {
     }
 }
 
-$php = renderConfig($values);
+$php = ConfigFile::render($values, 'bin/setup');
 if ($interactive) {
     // The preview hides generated secrets (terminal scrollback, screen sharing); the file has them.
     $preview = $values;
-    foreach (['secret_key', 'sso_secret'] as $k) {
+    foreach (['secret_key', 'sso_secret', 'sqlite_password_hash'] as $k) {
         if (isset($preview[$k])) {
-            $preview[$k] = '(random secret, only in the file)';
+            $preview[$k] = '(secret, only in the file)';
         }
     }
-    echo "---- $target ----\n" . renderConfig($preview) . "------------------------\n";
+    echo "---- $target ----\n" . ConfigFile::render($preview, 'bin/setup') . "------------------------\n";
     if (!$yes('Write this file?', true)) {
         echo "Nothing written.\n";
         exit(0);
@@ -299,7 +222,10 @@ if (!is_dir(dirname($target))) {
 if (isset($values['data_dir']) && is_string($values['data_dir'])) {
     ensureDir($values['data_dir']);
 }
-writeConfig($target, $php);
+if (!ConfigFile::write($target, $php)) {
+    fwrite(STDERR, "Could not write $target\n");
+    exit(1);
+}
 echo "Wrote $target (mode 0640). Make sure the PHP user can read it.\n";
 if (isset($values['sso_secret'])) {
     echo "SSO secret generated: keep it private; see docs/sso.md (php bin/sso-link) to create links.\n";

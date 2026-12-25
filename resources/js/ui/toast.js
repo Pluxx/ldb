@@ -1,11 +1,12 @@
 /**
  * Toast notifications (aria-live region, bottom-end corner, safe-area aware). Bottom bars marked
  * `data-toast-avoid` (browse pager, pending-changes bars, dialog-less footers) are kept clear: the
- * stack is lifted above them when a toast opens.
+ * stack is lifted above them while toasts are open.
  * @module ui/toast
  */
 import { h, leave } from './dom.js';
 import { icon } from './icons.js';
+import { glide } from './motion.js';
 import { t } from '../i18n/index.js';
 
 let region = null;
@@ -51,6 +52,15 @@ function placeRegion(r) {
   r.style.bottom = `${Math.max(0, Math.round(vh - top))}px`;
 }
 
+let placing = null;
+/** Keep the stack clear of bars that appear while toasts are open, e.g. on the next page. */
+function keepPlaced(r) {
+  placing ??= setInterval(() => {
+    if (r.childElementCount && r.isConnected) placeRegion(r);
+    else { clearInterval(placing); placing = null; }
+  }, 250);
+}
+
 /** Errors and toasts with an action stay until closed (WCAG 2.2.1), so the stack is limited. */
 const MAX_TOASTS = 4;
 
@@ -76,11 +86,15 @@ export function toast(message, opts = {}) {
 
   const close = () => {
     clearTimeout(timer);
-    el.style.setProperty('--toast-h', `${el.offsetHeight}px`); // the stack closes the gap smoothly
-    leave(el);
+    if (!el.isConnected || el.inert) return;
+    const { offsetLeft: left, offsetTop: top, offsetWidth: width } = el;
+    glide(region, () => {
+      Object.assign(el.style, { position: 'absolute', left: `${left}px`, top: `${top}px`, width: `${width}px` });
+      leave(el);
+    });
   };
   const el = h('div', {
-    class: 'popover animate-toast pointer-events-auto flex w-full max-w-sm items-start gap-3 p-3 text-[13px] shadow-pop',
+    class: 'toast popover pointer-events-auto flex w-full max-w-sm items-start gap-2.5 p-3 text-[13px]',
     'data-testid': 'toast', 'data-type': type, // test hooks (E2E)
     onMouseenter: () => clearTimeout(timer),
     onMouseleave: () => arm(),
@@ -91,7 +105,7 @@ export function toast(message, opts = {}) {
   h('div', { class: 'min-w-0 flex-1' },
     h('div', { class: 'font-medium break-words' }, message),
     opts.detail ? h('div', { class: 'mt-0.5 break-words font-mono text-xs text-muted line-clamp-4', dir: 'auto' }, opts.detail) : null,
-    opts.action ? h('button', { class: 'link mt-2 min-h-6 text-xs font-semibold', onClick: () => { opts.action.onClick(); close(); } }, opts.action.label) : null),
+    opts.action ? h('button', { class: 'link mt-1.5 min-h-[24px] text-[13px]', onClick: () => { opts.action.onClick(); close(); } }, opts.action.label) : null),
   h('button', { class: 'btn btn-ghost btn-sm btn-icon -m-1', 'aria-label': t('common.close'), onClick: close }, icon('x')));
 
   function arm() {
@@ -99,9 +113,12 @@ export function toast(message, opts = {}) {
     if (timeout > 0) timer = setTimeout(close, timeout);
   }
   const r = ensureRegion();
-  placeRegion(r);
-  while (r.childElementCount >= MAX_TOASTS) r.firstElementChild.remove();
-  r.appendChild(el);
+  glide(r, () => {
+    placeRegion(r);
+    while (r.childElementCount >= MAX_TOASTS) r.firstElementChild.remove();
+    r.appendChild(el);
+  });
+  keepPlaced(r);
   announce(opts.detail ? `${message}. ${opts.detail}` : message, { assertive: type === 'error' });
   arm();
   return { close };

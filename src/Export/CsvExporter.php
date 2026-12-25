@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace Ldb\Export;
 
+use Ldb\Db\ColumnKind;
+
 class CsvExporter extends AbstractExporter
 {
+    /** Marks binary cells, so that CsvImporter can tell them from text. */
+    public const BINARY_PREFIX = 'base64:';
+
     public function mimeType(): string
     {
         return 'text/csv; charset=utf-8';
@@ -85,20 +90,21 @@ class CsvExporter extends AbstractExporter
                     $c = (string) $c;
                     $parts[] = $this->field($safe ? self::neutraliseFormula($c) : $c, $delim, $enc, $esc);
                 }
-                return implode($delim, $parts);
+                // a blank line would not be read as a record
+                return $parts === [''] ? $enc . $enc : implode($delim, $parts);
             };
 
             $this->stream($src, function (array $cols) use ($out, $header, $fmt, $eol) {
                 if ($header) {
                     $this->write($out, $fmt($cols) . $eol);
                 }
-            }, function (array $row) use ($out, $fmt, $eol, $data) {
+            }, function (array $row, array $kinds) use ($out, $fmt, $eol, $data) {
                 if (!$data) {
                     return;
                 }
                 $cells = [];
-                foreach ($row as $v) {
-                    $cells[] = $this->textCell($v);
+                foreach ($row as $i => $v) {
+                    $cells[] = $this->csvCell($v, $kinds[$i]);
                 }
                 $this->write($out, $fmt($cells) . $eol);
             });
@@ -108,14 +114,48 @@ class CsvExporter extends AbstractExporter
     /**
      * CSV/formula injection: spreadsheets evaluate cells starting with = + - @ (also after a tab
      * or CR), e.g. =HYPERLINK(…) or DDE payloads stored by an attacker in the database.
-     * Such cells get a leading apostrophe; plain numbers like -5 are left alone.
+     * Such cells get a leading apostrophe; plain numbers like -5 are left alone. Cells that already
+     * look neutralised get another one, so that restoreFormula() returns every value unchanged.
      */
     public static function neutraliseFormula(string $s): string
     {
+        if (self::isNeutralised($s)) {
+            return "'" . $s;
+        }
         if ($s !== '' && strpos("=+-@\t\r", $s[0]) !== false && !is_numeric($s)) {
             return "'" . $s;
         }
         return $s;
+    }
+
+    /** Reverses neutraliseFormula(). */
+    public static function restoreFormula(string $s): string
+    {
+        return self::isNeutralised($s) ? substr($s, 1) : $s;
+    }
+
+    private static function isNeutralised(string $s): bool
+    {
+        return $s !== '' && $s[0] === "'" && preg_match('/^\'+[=+\-@\t\r]/', $s) === 1;
+    }
+
+    /**
+     * Bytes that are valid text stay readable where the import can restore them from the column type.
+     * SQLite keeps the type per value, so its blobs are always marked.
+     * @param mixed $v
+     */
+    private function csvCell($v, string $kind): ?string
+    {
+        $v = $this->scalar($v);
+        $needsMark = $kind === ColumnKind::BINARY && is_string($v)
+            && ($this->driverId === 'sqlite' || strpos($v, self::BINARY_PREFIX) === 0);
+        if ($needsMark || $this->isBinary($v)) {
+            return self::BINARY_PREFIX . base64_encode($v);
+        }
+        if ($this->driverId === 'sqlite' && is_float($v) && is_infinite($v)) {
+            return $v > 0 ? '9e999' : '-9e999'; // SQLite has no name for infinity
+        }
+        return $this->textCell($v);
     }
 
     private function field(string $s, string $delim, string $enc, string $esc): string

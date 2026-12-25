@@ -9,6 +9,7 @@
  */
 import { h, cls, setChildren, uid } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
+import { createSegmented } from '../ui/segmented.js';
 import { formDialog } from '../ui/modal.js';
 import { toast, toastError } from '../ui/toast.js';
 import { skeleton, errorState, callout, readOnlyState } from '../ui/feedback.js';
@@ -49,7 +50,7 @@ function createDropZone(onFile) {
   const highlight = (on) => ['border-accent', 'bg-accent-soft'].forEach((c) => el.classList.toggle(c, on));
   const el = h('label', {
     for: input.id,
-    class: 'flex min-h-36 cursor-pointer flex-col items-center justify-center gap-2 border-2 border-dashed border-border-strong bg-surface px-4 py-6 text-[13px] transition-colors hover:border-accent focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus',
+    class: 'flex min-h-36 cursor-pointer flex-col items-center justify-center gap-2 rounded-[10px] border-2 border-dashed border-border-strong bg-surface px-4 py-6 text-[13px] transition-colors hover:border-accent focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus',
     onDragover: (e) => { e.preventDefault(); highlight(true); },
     onDragleave: () => highlight(false),
     onDrop: (e) => { e.preventDefault(); highlight(false); const f = e.dataTransfer?.files?.[0]; if (f) onFile(f); },
@@ -164,7 +165,7 @@ export default {
       const f = state.file;
       if (!f) {
         setChildren(drop.content,
-          h('span', { class: 'mx-auto mb-1 flex size-10 items-center justify-center bg-surface-2 text-muted' }, icon('file-up', 'size-5')),
+          h('span', { class: 'mx-auto mb-1 flex size-10 items-center justify-center rounded-lg bg-surface-2 text-muted' }, icon('file-up', 'size-5')),
           h('div', { class: 'font-medium' }, t('import.dropHere')),
           h('div', { class: 'text-muted' }, t('import.orPick')),
           h('div', { class: 'mt-1 text-xs text-muted' }, t('import.accepted', { list: ACCEPT.replace(/,/g, ' ') }), limit ? ` · ${t('import.limit', { size: fmtBytes(limit) })}` : ''));
@@ -172,11 +173,11 @@ export default {
       }
       const tooBig = limit && f.size > limit;
       setChildren(drop.content,
-        h('span', { class: 'mx-auto mb-1 flex size-10 items-center justify-center bg-accent-soft text-accent' }, icon(state.format === 'csv' ? 'table-2' : 'file-code', 'size-5')),
+        h('span', { class: 'mx-auto mb-1 flex size-10 items-center justify-center rounded-lg bg-accent-soft text-fg' }, icon(state.format === 'csv' ? 'table-2' : 'file-code', 'size-5')),
         h('div', { class: 'max-w-full truncate font-medium', dir: 'auto', title: f.name }, f.name),
         h('div', { class: cls('tabular-nums', tooBig ? 'font-medium text-danger' : 'text-muted') },
           limit ? t('import.sizeOfLimit', { size: fmtBytes(f.size), limit: fmtBytes(limit) }) : fmtBytes(f.size)),
-        h('div', { class: 'mt-1 text-xs text-accent' }, t('import.changeFile')));
+        h('div', { class: 'link mt-1 text-xs' }, t('import.changeFile')));
     }
 
     async function setFile(f) {
@@ -205,18 +206,16 @@ export default {
     function drawFormat() {
       setChildren(formatBox, state.file ? h('div', { class: 'flex flex-wrap items-center gap-3' },
         h('span', { class: 'label mb-0' }, t('import.format')),
-        h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('import.format') },
-          [['sql', 'SQL', 'file-code'], ['csv', 'CSV', 'table-2']].map(([id, label, ic]) => h('button', {
-            type: 'button', role: 'radio', 'aria-checked': String(state.format === id),
-            onClick: () => setFormat(id),
-          }, icon(ic), label)))) : null);
+        createSegmented({
+          label: t('import.format'), value: state.format, onPick: setFormat,
+          items: [{ id: 'sql', label: 'SQL', icon: 'file-code' }, { id: 'csv', label: 'CSV', icon: 'table-2' }],
+        })) : null);
     }
 
     async function setFormat(id) {
       if (state.format === id) return;
       state.format = id;
       if (id === 'csv' && !state.bytes && !isCompressed(state.file.name)) await readPreviewBytes();
-      drawFormat();
       drawDrop();
       if (id === 'csv') await loadTables(); else drawOptions();
     }
@@ -375,11 +374,11 @@ export default {
     }
 
     /* -------------------------------------------------------------- layout */
-    const section = (title, ...children) => h('section', { class: 'space-y-3' }, h('h2', { class: 'text-[14px] font-semibold' }, title), ...children);
+    const section = (title, ...children) => h('section', { class: 'space-y-3' }, h('h2', { class: 'text-[15px] font-semibold' }, title), ...children);
     setChildren(body,
       h('div', { class: 'flex flex-wrap items-end justify-between gap-3' },
         h('div', { class: 'min-w-0' },
-          h('h1', { class: 'flex items-center gap-2 text-xl font-semibold tracking-tight' }, icon('upload', 'size-5 text-muted'), t('nav.import')),
+          h('h1', { class: 'page-title min-w-0 flex items-center gap-2.5' }, icon('upload', 'size-5 text-muted'), t('nav.import')),
           h('p', { class: 'mt-0.5 text-[13px] text-muted' }, t('import.subtitle'))),
         h('a', { href: href.export(conn, { db: state.db || undefined, schema: state.schema || undefined }), class: 'btn btn-sm' }, icon('download'), t('nav.export'))),
       section(t('import.target'), targetBox),

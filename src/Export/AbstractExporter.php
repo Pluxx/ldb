@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ldb\Export;
 
+use Ldb\Db\ColumnKind;
 use Ldb\Db\DriverInterface;
 use Ldb\Db\PdoAttr;
 use PDO;
@@ -114,37 +115,39 @@ abstract class AbstractExporter implements ExporterInterface
 
     /**
      * @param string[] $tables
-     * @return array list of ['name'=>string,'sql'=>string,'table'=>?string]
+     * @return array list of ['name'=>string,'sql'=>string,'table'=>?string,'where'=>string]
      */
     protected function sources(array $tables): array
     {
         $query = trim((string) $this->opt('query', ''));
         if ($query !== '') {
             $query = rtrim($query, "; \t\r\n");
-            return [['name' => 'query', 'sql' => $query, 'table' => null]];
+            return [['name' => 'query', 'sql' => $query, 'table' => null, 'where' => '']];
         }
         $where = trim((string) $this->opt('where', ''));
         $list = [];
         foreach ($tables as $t) {
             $t = (string) $t;
-            $sql = 'SELECT * FROM ' . $this->db->quoteTable($t);
-            if ($where !== '' && count($tables) === 1) {
-                $sql .= ' WHERE ' . $where;
-            }
-            $list[] = ['name' => $t, 'sql' => $sql, 'table' => $t];
+            $filter = $where !== '' && count($tables) === 1 ? ' WHERE ' . $where : '';
+            $list[] = ['name' => $t, 'sql' => 'SELECT * FROM ' . $this->db->quoteTable($t) . $filter, 'table' => $t, 'where' => $filter];
         }
         return $list;
     }
 
     /**
      * Stream rows of a source. $onColumns(string[] $names) is called once before the first row.
+     * Rows are lists, because the columns of a query may share a name.
      *
      * @param array    $source
      * @param callable $onColumns
-     * @param callable $onRow function(array $assocRow): void
+     * @param callable $onRow function(array $values, string[] $kinds ColumnKind of every value): void
      */
     protected function stream(array $source, callable $onColumns, callable $onRow): void
     {
+        // looked up first: nothing else may run on the connection while rows are streamed
+        $tableColumns = $this->driverId === 'mysql' && $source['table'] !== null
+            ? $this->tableInfoSafe($source['table'])['columns'] ?? []
+            : [];
         $pdo = $this->db->pdo();
         $restore = null;
         $buffered = $this->driverId === 'mysql' ? PdoAttr::mysql('ATTR_USE_BUFFERED_QUERY') : null;
@@ -162,31 +165,24 @@ abstract class AbstractExporter implements ExporterInterface
             if ($st === false) {
                 throw new \RuntimeException('Query failed: ' . $source['sql']);
             }
-            $names = [];
-            try {
-                $n = $st->columnCount();
-                for ($i = 0; $i < $n; $i++) {
-                    $meta = $st->getColumnMeta($i);
-                    if (!is_array($meta) || !isset($meta['name'])) {
-                        $names = [];
-                        break;
-                    }
-                    $names[] = (string) $meta['name'];
-                }
-            } catch (\Throwable $e) {
-                $names = [];
-            }
+            $meta = $this->columnMeta($st);
+            $names = array_column($meta, 'name');
+            $kinds = $this->columnKinds($meta, $tableColumns);
             $started = false;
             if ($names) {
                 $onColumns($names);
                 $started = true;
             }
-            while (($row = $st->fetch(PDO::FETCH_ASSOC)) !== false) {
+            while (($row = $st->fetch(PDO::FETCH_NUM)) !== false) {
                 if (!$started) {
-                    $onColumns(array_map('strval', array_keys($row)));
+                    $onColumns(self::uniqueNames(array_fill(0, count($row), '')));
+                    $kinds = array_fill(0, count($row), ColumnKind::PLAIN);
                     $started = true;
                 }
-                $onRow($row);
+                if ($this->driverId === 'sqlite') {
+                    $kinds = $this->sqliteKinds($st, $row);
+                }
+                $onRow($row, $kinds);
             }
             $st->closeCursor();
             if (!$started) {
@@ -201,6 +197,92 @@ abstract class AbstractExporter implements ExporterInterface
                 }
             }
         }
+    }
+
+    /** @return array<int,array> metadata of every result column, empty when the driver cannot tell */
+    private function columnMeta(\PDOStatement $st): array
+    {
+        $columns = [];
+        try {
+            for ($i = 0, $n = $st->columnCount(); $i < $n; $i++) {
+                $meta = $st->getColumnMeta($i);
+                if (!is_array($meta) || !isset($meta['name'])) {
+                    return [];
+                }
+                $meta['name'] = (string) $meta['name'];
+                $columns[] = $meta;
+            }
+        } catch (\Throwable $e) {
+            return [];
+        }
+        return $columns;
+    }
+
+    /**
+     * MySQL reports TEXT and BLOB alike, so there the types come from the table (if there is one).
+     * @param array<int,array> $meta
+     * @param array<int,array> $tableColumns
+     * @return array<int,string>
+     */
+    private function columnKinds(array $meta, array $tableColumns): array
+    {
+        $types = array_column($tableColumns, 'type', 'name');
+        $kinds = [];
+        foreach ($meta as $column) {
+            $type = (string) ($types[$column['name']] ?? $column['sqlsrv:decl_type'] ?? $column['native_type'] ?? '');
+            if ($this->driverId === 'mysql' && $types === [] && $type !== 'BIT') {
+                $type = '';
+            }
+            $kinds[] = ColumnKind::of($this->driverId, ['type' => $type]);
+        }
+        return $kinds;
+    }
+
+    /**
+     * SQLite types belong to values, not columns. PHP before 8.1 also returns every value as text and
+     * an empty blob as NULL.
+     * @param array $row corrected in place
+     * @return array<int,string>
+     */
+    private function sqliteKinds(\PDOStatement $st, array &$row): array
+    {
+        $isOldPhp = PHP_VERSION_ID < 80100;
+        $kinds = [];
+        foreach ($row as $i => $value) {
+            $kinds[$i] = ColumnKind::PLAIN;
+            if (!is_string($value) && !($isOldPhp && $value === null)) {
+                continue;
+            }
+            $meta = $st->getColumnMeta($i);
+            if (in_array('blob', (array) ($meta['flags'] ?? []), true)) {
+                $kinds[$i] = ColumnKind::BINARY;
+                $row[$i] = (string) $value;
+            } elseif ($isOldPhp && ($meta['native_type'] ?? null) === 'double' && stripos((string) $value, 'inf') !== false) {
+                $row[$i] = $value[0] === '-' ? -INF : INF;
+            }
+        }
+        return $kinds;
+    }
+
+    /**
+     * Names for formats that cannot repeat or omit one: "a", "a_2", "column_3".
+     * @param string[] $names
+     * @return string[]
+     */
+    protected static function uniqueNames(array $names): array
+    {
+        $taken = array_fill_keys($names, true);
+        $used = [];
+        $out = [];
+        foreach ($names as $i => $name) {
+            $candidate = $base = $name === '' ? 'column_' . ($i + 1) : $name;
+            for ($n = 2; isset($used[$candidate]) || ($candidate !== $name && isset($taken[$candidate])); $n++) {
+                $candidate = $base . '_' . $n;
+            }
+            $used[$candidate] = true;
+            $out[] = $candidate;
+        }
+        return $out;
     }
 
     /**
@@ -226,8 +308,11 @@ abstract class AbstractExporter implements ExporterInterface
 
     protected function floatStr(float $f): string
     {
-        if (is_nan($f) || is_infinite($f)) {
-            return '';
+        if (is_nan($f)) {
+            return 'NaN';
+        }
+        if (is_infinite($f)) {
+            return $f > 0 ? 'Infinity' : '-Infinity';
         }
         $s = var_export($f, true);
         return substr($s, -2) === '.0' ? substr($s, 0, -2) : $s;
@@ -260,7 +345,7 @@ abstract class AbstractExporter implements ExporterInterface
         return $v;
     }
 
-    /** @return string[] column names of a table's TableInfo (empty on failure) */
+    /** TableInfo, empty on failure */
     protected function tableInfoSafe(string $table): array
     {
         try {

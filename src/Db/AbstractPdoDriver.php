@@ -297,12 +297,24 @@ abstract class AbstractPdoDriver implements DriverInterface
         } elseif (is_int($value)) {
             $stmt->bindValue($pos, $value, PDO::PARAM_INT);
         } elseif (is_float($value)) {
-            $stmt->bindValue($pos, (string) $value, PDO::PARAM_STR);
+            $stmt->bindValue($pos, self::floatText($value), PDO::PARAM_STR);
         } elseif (is_array($value) || is_object($value)) {
             throw new ApiException('Invalid value for a cell (arrays/objects are not allowed)', 'bad_request', 400);
         } else {
             $stmt->bindValue($pos, (string) $value, PDO::PARAM_STR);
         }
+    }
+
+    /** Shortest text that stands for exactly this float; a (string) cast rounds to the ini setting "precision" (14 digits). */
+    protected static function floatText(float $value): string
+    {
+        return is_finite($value) ? (string) json_encode($value) : (string) $value;
+    }
+
+    /** Rows an INSERT, UPDATE or DELETE changed, without those its triggers changed. */
+    public function runWrite(string $sql, array $params): int
+    {
+        return $this->run($sql, $params)->rowCount();
     }
 
     public function fetchAll(string $sql, array $params = []): array
@@ -434,6 +446,12 @@ abstract class AbstractPdoDriver implements DriverInterface
     public function isNumericType(string $type): bool
     {
         return (bool) preg_match('/int|dec|numeric|float|double|real|money|serial|bit/i', $type);
+    }
+
+    /** Whether comparing the column with $number (is_numeric) is possible; false: the engine reports an error and no row can match. */
+    public function canCompareNumber(array $col, string $number): bool
+    {
+        return true;
     }
 
     /**
@@ -625,6 +643,7 @@ abstract class AbstractPdoDriver implements DriverInterface
         }
         $columns = [];
         foreach ($info['columns'] as $c) {
+            $isReadOnly = ($c['generated'] ?? null) !== null || !empty($c['read_only']);
             $columns[] = [
                 'name' => $c['name'],
                 'type' => $c['full_type'] ?? $c['type'],
@@ -632,7 +651,8 @@ abstract class AbstractPdoDriver implements DriverInterface
                 'primary' => in_array($c['name'], $pk, true),
                 'fk' => $fkMap[$c['name']] ?? null,
                 'comment' => $c['comment'] ?? null,
-                'generated' => ($c['generated'] ?? null) !== null || !empty($c['auto_increment']), // written by the database
+                'generated' => $isReadOnly || !empty($c['auto_increment']), // written by the database
+                'read_only' => $isReadOnly, // only by the database
             ];
         }
         return $columns;
@@ -667,8 +687,11 @@ abstract class AbstractPdoDriver implements DriverInterface
             if ($v === null) {
                 return 'NULL';
             }
-            if (is_int($v) || is_float($v)) {
+            if (is_int($v)) {
                 return (string) $v;
+            }
+            if (is_float($v)) {
+                return self::floatText($v);
             }
             return "'" . str_replace("'", "''", (string) $v) . "'";
         }, $sql);
@@ -705,12 +728,23 @@ abstract class AbstractPdoDriver implements DriverInterface
     }
 
     /**
+     * Cells as they are bound and shown in the SQL, for types that don't take their displayed text.
+     * @param array<string,mixed> $cells column => value
+     * @return array<string,mixed>
+     */
+    public function cellValues(string $table, array $cells): array
+    {
+        return $cells;
+    }
+
+    /**
      * Plain INSERT for one row (drivers whose insertRow() adds RETURNING / identity handling
      * still use this for display SQL). @return array{0:string,1:array} SQL with ? + params
      */
     public function buildInsertSql(string $table, array $values): array
     {
         $qt = $this->quoteTable($table);
+        $values = $this->cellValues($table, $values);
         if (!$values) {
             return [$this->emptyInsertSql($qt), []];
         }
@@ -728,6 +762,8 @@ abstract class AbstractPdoDriver implements DriverInterface
     {
         $params = [];
         $set = [];
+        $key = $this->cellValues($table, $key);
+        $values = $this->cellValues($table, $values);
         foreach ($values as $col => $val) {
             $set[] = $this->quoteIdentifier((string) $col) . ' = ?';
             $params[] = $val;
@@ -741,6 +777,7 @@ abstract class AbstractPdoDriver implements DriverInterface
     public function buildDeleteSql(string $table, array $key): array
     {
         $params = [];
+        $key = $this->cellValues($table, $key);
         $sql = 'DELETE FROM ' . $this->quoteTable($table) . $this->keyWhere($key, $params) . $this->singleRowSuffix('DELETE');
         return [$sql, $params];
     }
@@ -771,7 +808,7 @@ abstract class AbstractPdoDriver implements DriverInterface
         }
         [$sql, $params] = $this->buildUpdateSql($table, $key, $values);
         return $this->guardedWrite(function () use ($sql, $params) {
-            $n = $this->run($sql, $params)->rowCount();
+            $n = $this->runWrite($sql, $params);
             if ($n > 1) {
                 throw new ApiException('Row key matches more than one row; nothing was changed', 'bad_request', 400, $sql);
             }
@@ -791,7 +828,7 @@ abstract class AbstractPdoDriver implements DriverInterface
                     throw new ApiException('Each key must be an object', 'bad_request', 400);
                 }
                 [$sql, $params] = $this->buildDeleteSql($table, $key);
-                $n = $this->run($sql, $params)->rowCount();
+                $n = $this->runWrite($sql, $params);
                 if ($n > 1) {
                     throw new ApiException('Row key matches more than one row; nothing was changed', 'bad_request', 400, $sql);
                 }
@@ -892,7 +929,7 @@ abstract class AbstractPdoDriver implements DriverInterface
             return (string) $v;
         }
         if (is_float($v)) {
-            return is_finite($v) ? (string) $v : "'" . (string) $v . "'";
+            return is_finite($v) ? self::floatText($v) : "'" . (string) $v . "'";
         }
         if (!is_scalar($v)) {
             return "'…'";

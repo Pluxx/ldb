@@ -47,6 +47,7 @@ final class TargetDefinitions
             'collation' => $c['collation'],
             'generated' => $c['generated'],
             'extra' => $c['extra'],
+            'attributes' => (array) ($c['attributes'] ?? []),
         ];
         if ($this->driver === 'sqlite') {
             $full = (string) ($c['full_type'] ?? '');
@@ -83,6 +84,7 @@ final class TargetDefinitions
             'ref_columns' => array_values((array) $fk['ref_columns']),
             'on_delete' => $fk['on_delete'] ?? null,
             'on_update' => $fk['on_update'] ?? null,
+            'deferrable' => $fk['deferrable'] ?? null,
         ];
     }
 
@@ -98,12 +100,32 @@ final class TargetDefinitions
             'columns' => array_values((array) $ix['columns']),
             'unique' => (bool) $ix['unique'],
             'type' => $ix['type'] ?? null,
+            'desc' => (array) ($ix['desc'] ?? []),
+            'invisible' => !empty($ix['invisible']),
+        ];
+    }
+
+    /** Primary key of a source table for AlterSpec.add_index, null without one. */
+    public function primaryKeyDef(string $table): ?array
+    {
+        $columns = $this->src->primaryKey($table);
+        $index = $this->src->primaryIndex($table) ?? [];
+        return $columns === [] ? null : [
+            'primary' => true,
+            'columns' => $columns,
+            'name' => $this->driver === 'pgsql' ? ($index['name'] ?? null) : null,
+            'desc' => (array) ($index['desc'] ?? []),
+            'deferrable' => $index['deferrable'] ?? null,
         ];
     }
 
     /** Raw index DDL from the source adapted to the target (PostgreSQL / SQLite complex indexes). */
-    public function indexDdl(array $ix): string
+    public function indexDdl(array $ix, string $table): string
     {
+        if (!empty($ix['deferrable'])) { // only a constraint can be deferrable, not an index
+            return 'ALTER TABLE ' . $this->db->quoteTable($table) . ' ADD CONSTRAINT ' . $this->db->quoteIdentifier((string) $ix['name'])
+                . ' ' . Normalizer::indexText(['columns' => array_map([$this->db, 'quoteIdentifier'], (array) $ix['columns'])] + $ix);
+        }
         return $this->retarget((string) $ix['ddl']);
     }
 
@@ -115,6 +137,7 @@ final class TargetDefinitions
             'engine' => $mysql ? ($table['options']['engine'] ?? null) : null,
             'collation' => $mysql && !$this->ignore['collation'] ? ($table['options']['collation'] ?? null) : null,
             'comment' => $table['options']['comment'] ?? null,
+            'partitioning' => $mysql ? ($table['options']['partitioning'] ?? null) : null,
         ];
     }
 

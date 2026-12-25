@@ -110,6 +110,26 @@ final class SqlSrvImportExportTest extends TestCase
         $this->assertSame([[1, 'ü'], [2, '中'], [3, 'after error']], $d->pdo()->query('SELECT id, v FROM t ORDER BY id')->fetchAll(\PDO::FETCH_NUM));
     }
 
+    public function testSqlScriptWithTransactionIsAtomic(): void
+    {
+        $src = $this->driver($this->db);
+        $src->pdo()->exec('CREATE TABLE t (id int IDENTITY PRIMARY KEY, v int); INSERT INTO t VALUES (1), (2)');
+        $out = fopen('php://temp', 'w+');
+        (new SqlExporter($src, ['structure' => true, 'data' => true, 'transaction' => true]))->export(['t'], $out);
+        rewind($out);
+        $script = (string) stream_get_contents($out);
+        fclose($out);
+
+        $import = function (string $sql): array {
+            return (new SqlImporter($this->driver($this->db . '_copy'), ['stop_on_error' => true]))->importFile($this->tempFile($sql));
+        };
+        $this->assertCount(1, $import((string) preg_replace('/^COMMIT/m', "SELECT * FROM missing;\n$0", $script))['errors']);
+        $dst = $this->driver($this->db . '_copy');
+        $this->assertNull($dst->fetchValue("SELECT OBJECT_ID('t')"), 'rolled back');
+        $this->assertSame([], $import($script . "\nDECLARE @n int = 5;\nINSERT INTO t (v) VALUES (@n);\n")['errors'], $script);
+        $this->assertSame(8, (int) $dst->fetchValue('SELECT SUM(v) FROM t'));
+    }
+
     public function testCsvImport(): void
     {
         $d = $this->driver($this->db);

@@ -115,11 +115,11 @@ The tests expect the presets `mariadb`, `mysql`, `pgsql` and `mariadb-ro` (read-
 | `stats.spec.mjs` | health panel, column profile, top values; PostgreSQL and SQLite render |
 | `insights.spec.mjs` | size bars, duplicate/redundant indexes, table without primary key |
 | `workflow.spec.mjs` | rows that refer to a row, one value for several rows, saved filters, copy as UPDATE / WHERE, variables, join conditions, tab title, F1 |
-| `navigation.spec.mjs` | command palette, pin/unpin, pinned sidebar section, sidebar tree, breadcrumbs |
+| `navigation.spec.mjs` | command palette, pin/unpin, pinned sidebar section, sidebar tree, closed sidebar, animations switch, breadcrumbs |
 | `import-export.spec.mjs` | CSV export (download), CSV import |
 | `interactions.spec.mjs` | actions stay on their connection, Shift ranges, rejected edits, focus, history panel, CSV column mapping, interrupted compare / ER drag, driver cards by keyboard |
 | `i18n.spec.mjs` | key screens without horizontal overflow (also in Arabic), language switch to RTL, German labels |
-| `a11y.spec.mjs` | every screen, dialogs, menus and grid states in light and dark: no axe-core WCAG 2.2 A/AA violation of any impact, no rounded corner, no sideways scrolling (also at 320 px); click alternatives to dragging |
+| `a11y.spec.mjs` | every screen, dialogs, menus and grid states in light and dark: no axe-core WCAG 2.2 A/AA violation of any impact, only corners of the design scale, no sideways scrolling (also at 320 px); click alternatives to dragging |
 
 ### Conventions
 

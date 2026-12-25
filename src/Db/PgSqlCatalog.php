@@ -256,10 +256,12 @@ final class PgSqlCatalog
                     (SELECT json_agg(CASE WHEN ix.indkey[s.i - 1] <> 0
                                           THEN (SELECT attname FROM pg_attribute WHERE attrelid = ix.indrelid AND attnum = ix.indkey[s.i - 1])
                                           ELSE pg_get_indexdef(ix.indexrelid, s.i, true) END ORDER BY s.i)
-                     FROM generate_series(1, $nkey) AS s(i)) AS cols
+                     FROM generate_series(1, $nkey) AS s(i)) AS cols,
+                    con.condeferrable, con.condeferred
              FROM pg_index ix
              JOIN pg_class i ON i.oid = ix.indexrelid
              JOIN pg_am am ON am.oid = i.relam
+             LEFT JOIN pg_constraint con ON con.conindid = ix.indexrelid AND con.conrelid = ix.indrelid AND con.contype IN ('p', 'u')
              WHERE ix.indrelid = ?
              ORDER BY ix.indisprimary DESC, i.relname",
             [$oid],
@@ -270,6 +272,7 @@ final class PgSqlCatalog
                 'unique' => (bool) $r['uniq'],
                 'primary' => (bool) $r['prim'],
                 'type' => strtoupper((string) $r['method']),
+                'deferrable' => self::deferrable($r),
             ];
         }
         return $indexes;
@@ -294,10 +297,10 @@ final class PgSqlCatalog
             } elseif ($isSerial) {
                 $extra = 'serial: ' . $expr;
             }
-            if ($gen === 's') {
+            if ($gen !== '') {
                 $generated = $expr;
                 $expr = null;
-                $extra = 'GENERATED ALWAYS AS (' . $generated . ') STORED';
+                $extra = 'GENERATED ALWAYS AS (' . $generated . ') ' . ($gen === 'v' ? 'VIRTUAL' : 'STORED');
             }
             [$kind, $default] = ($isSerial || $identity !== '') ? ['none', null] : self::classifyDefault($expr);
             if ($kind === 'expression') {
@@ -328,7 +331,7 @@ final class PgSqlCatalog
     {
         $fks = [];
         foreach ($this->db->fetchAll(
-            "SELECT con.conname AS name, con.confupdtype, con.confdeltype,
+            "SELECT con.conname AS name, con.confupdtype, con.confdeltype, con.condeferrable, con.condeferred,
                     rn.nspname AS ref_schema, rc.relname AS ref_table,
                     sn.nspname AS src_schema, sc.relname AS src_table,
                     (SELECT json_agg(a.attname ORDER BY k.ord) FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
@@ -350,6 +353,7 @@ final class PgSqlCatalog
                 'ref_columns' => self::jsonList($r['ref_cols']),
                 'on_delete' => self::actionName($r['confdeltype']),
                 'on_update' => self::actionName($r['confupdtype']),
+                'deferrable' => self::deferrable($r),
             ];
             if ($incoming) {
                 $fk['table'] = $r['src_table'];
@@ -358,6 +362,15 @@ final class PgSqlCatalog
             $fks[] = $fk;
         }
         return $fks;
+    }
+
+    /** Clause of a constraint checked at the end of the transaction, null for an ordinary one. */
+    private static function deferrable(array $constraint): ?string
+    {
+        if (empty($constraint['condeferrable'])) {
+            return null;
+        }
+        return 'DEFERRABLE' . (!empty($constraint['condeferred']) ? ' INITIALLY DEFERRED' : '');
     }
 
     private function triggers(int $oid): array
@@ -425,6 +438,63 @@ final class PgSqlCatalog
              ORDER BY a.attnum",
             [$oid],
         );
+    }
+
+    /**
+     * Sequences of the current schema with their options, the column that owns them (serial or
+     * identity) and the tables whose defaults use them.
+     * @return array<int,array{name:string,type:string,increment:string,start:string,min:string,max:string,cache:string,
+     *   cycle:bool,default_range:bool,table:?string,column:?string,identity:bool,used_by:string[]}>
+     */
+    public function sequences(): array
+    {
+        $rows = $this->db->fetchAll(
+            "SELECT c.relname AS name, format_type(s.seqtypid, NULL) AS type, s.seqincrement AS increment, s.seqstart AS start,
+                    s.seqmin AS min, s.seqmax AS max, s.seqcache AS cache, s.seqcycle AS cycle,
+                    s.seqmin = 1 AND s.seqmax = CASE s.seqtypid WHEN 'int2'::regtype THEN 32767 WHEN 'int4'::regtype THEN 2147483647
+                                                ELSE 9223372036854775807 END AS default_range,
+                    t.relname AS table, a.attname AS column, COALESCE(d.deptype = 'i', false) AS identity,
+                    (SELECT json_agg(DISTINCT u.relname) FROM pg_depend ud
+                     JOIN pg_attrdef ad ON ad.oid = ud.objid JOIN pg_class u ON u.oid = ad.adrelid
+                     WHERE ud.classid = 'pg_attrdef'::regclass AND ud.refclassid = 'pg_class'::regclass AND ud.refobjid = c.oid) AS used_by
+             FROM pg_sequence s
+             JOIN pg_class c ON c.oid = s.seqrelid
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+             LEFT JOIN pg_depend d ON d.classid = 'pg_class'::regclass AND d.objid = c.oid
+                  AND d.refclassid = 'pg_class'::regclass AND d.refobjsubid > 0 AND d.deptype IN ('a', 'i')
+             LEFT JOIN pg_class t ON t.oid = d.refobjid AND t.relnamespace = c.relnamespace
+             LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid
+             WHERE n.nspname = ? AND NOT EXISTS (SELECT 1 FROM pg_depend e
+                   WHERE e.classid = 'pg_class'::regclass AND e.objid = c.oid AND e.deptype = 'e')
+             ORDER BY c.relname",
+            [$this->db->schemaName()],
+        );
+        foreach ($rows as &$row) {
+            $row['used_by'] = self::jsonList($row['used_by']);
+        }
+        unset($row);
+        return $rows;
+    }
+
+    /** Enum types of the current schema. @return array<int,array{name:string,labels:string[],used_by:string[]}> */
+    public function enums(): array
+    {
+        $rows = $this->db->fetchAll(
+            "SELECT t.typname AS name,
+                    (SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = t.oid) AS labels,
+                    (SELECT json_agg(DISTINCT c.relname) FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+                     WHERE a.atttypid IN (t.oid, t.typarray) AND NOT a.attisdropped) AS used_by
+             FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+             WHERE t.typtype = 'e' AND n.nspname = ? AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                   WHERE d.classid = 'pg_type'::regclass AND d.objid = t.oid AND d.deptype = 'e')
+             ORDER BY t.typname",
+            [$this->db->schemaName()],
+        );
+        return array_map(static fn(array $r): array => [
+            'name' => (string) $r['name'],
+            'labels' => self::jsonList($r['labels']),
+            'used_by' => self::jsonList($r['used_by']),
+        ], $rows);
     }
 
     public static function isSerialDefault(?string $expr): bool

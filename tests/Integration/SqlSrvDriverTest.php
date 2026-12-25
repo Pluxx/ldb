@@ -8,6 +8,8 @@ use Ldb\Db\ForeignKeyValues;
 use Ldb\Db\SqlSrvDriver;
 use Ldb\Export\SqlExporter;
 use Ldb\Http\ApiException;
+use Ldb\Sql\ScriptRunner;
+use Ldb\Sql\SqlSplitter;
 use Ldb\Insights\IndexHealth;
 use PHPUnit\Framework\TestCase;
 
@@ -211,6 +213,20 @@ final class SqlSrvDriverTest extends TestCase
         $this->assertSame('山田 太郎', $fk[0]['label']);
     }
 
+    /** A number a column cannot hold is no match there, not an error. */
+    public function testSearchNumbersOfAnySize(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec('CREATE TABLE dbo.kinds (id int PRIMARY KEY, tiny tinyint, flag bit, amount decimal(6,2), cost money, small smallmoney, ratio float, single real, rv rowversion, twice AS (id * 2));
+            INSERT INTO dbo.kinds (id, tiny, flag, amount, cost, small, ratio, single) VALUES (1, 5, 1, 1.5, 1.5, 1.5, 1.5, 1.5), (2, 7, 0, 7, 7, 7, 7, 7)');
+        foreach (['5' => [1], '1.5' => [1], '99999999999' => [], '123456789012345678.5' => [], '1e999' => [], '1e2' => [], '-5' => [], '7' => [2]] as $term => $ids) {
+            $this->assertSame($ids, array_column($d->browse('kinds', ['search' => (string) $term])['rows'], 0), (string) $term);
+        }
+        $readOnly = array_column($d->browse('kinds', [])['columns'], 'read_only', 'name');
+        $this->assertSame(['rv', 'twice'], array_keys(array_filter($readOnly)));
+        $d->dropTable('kinds');
+    }
+
     public function testQueryAndExplain(): void
     {
         $d = self::$d;
@@ -308,6 +324,83 @@ final class SqlSrvDriverTest extends TestCase
             $d->pdo()->exec($s);
         }
         $this->assertSame('CASCADE', $d->tableInfo('books')['foreign_keys'][0]['on_delete']);
+    }
+
+    public function testAlterIdentityDefaultAndComputedColumns(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec("CREATE TABLE alter_me (id int IDENTITY(1,5) PRIMARY KEY, n varchar(10) NOT NULL CONSTRAINT DF_n DEFAULT 'x', "
+            . 'b int, c AS (b * 2) PERSISTED, rv rowversion)');
+        $modify = static function (string $column, array $changes) use ($d): array {
+            $columns = array_column($d->tableInfo('alter_me')['columns'], null, 'name');
+            $sqls = $d->buildAlterTable('alter_me', ['modify' => [['column' => $column, 'definition' => $changes + $columns[$column]]]]);
+            foreach ($sqls as $sql) {
+                $d->query($sql, 0);
+            }
+            return $sqls;
+        };
+        foreach (['id', 'n', 'c', 'rv'] as $column) {
+            $this->assertSame([], $modify($column, []), $column . ' unchanged');
+            $this->assertCount(1, $modify($column, ['comment' => 'About ' . $column]), 'only the comment');
+        }
+        $modify('id', ['name' => 'key']);
+        $modify('n', ['type' => 'nvarchar', 'length' => '20', 'nullable' => true]);
+        $modify('c', ['name' => 'twice']);
+
+        $columns = array_column($d->tableInfo('alter_me')['columns'], null, 'name');
+        $this->assertTrue($columns['key']['auto_increment']);
+        $this->assertSame(['nvarchar(20)', true, 'x'], [$columns['n']['full_type'], $columns['n']['nullable'], $columns['n']['default']]);
+        $this->assertSame(['AS ([b]*(2)) PERSISTED', 'About c'], [$columns['twice']['extra'], $columns['twice']['comment']]);
+        $this->assertStringContainsString('CONSTRAINT [DF_n] DEFAULT', $d->createStatement('alter_me'));
+
+        // the next identity value, for a table without and with rows
+        foreach ([100, 200] as $next) {
+            $d->pdo()->exec($d->buildAlterTable('alter_me', ['options' => ['auto_increment' => $next]])[0]);
+            $this->assertSame($next, $d->tableInfo('alter_me')['options']['auto_increment']);
+            $this->assertSame((string) $next, $d->insertRow('alter_me', ['n' => 'a'])['insert_id']);
+        }
+        $d->dropTable('alter_me');
+    }
+
+    public function testSpecialCharactersInNames(): void
+    {
+        $d = self::$d;
+        $table = "a.b]c'd\"e";
+        $d->pdo()->exec('CREATE TABLE ' . $d->quoteTable($table) . ' (' . $d->quoteIdentifier("x.y]z'") . ' int IDENTITY)');
+        $this->assertSame('OK', $d->maintenance([$table], 'check')['rows'][0][3]);
+        $d->renameTable($table, $table . '2');
+        foreach ($d->buildAlterTable($table . '2', [
+            'modify' => [['column' => "x.y]z'", 'definition' => ['name' => 'n.[e]w', 'type' => 'int', 'auto_increment' => true]]],
+            'options' => ['auto_increment' => 7],
+        ]) as $sql) {
+            $d->query($sql, 0);
+        }
+        $info = $d->tableInfo($table . '2');
+        $this->assertSame(['n.[e]w', 7], [$info['columns'][0]['name'], $info['options']['auto_increment']]);
+        $d->dropTable($table . '2');
+    }
+
+    /** Statements are sent one by one, except those that share a variable. */
+    public function testScriptWithTransactionAndVariables(): void
+    {
+        $d = self::$d;
+        $run = static function (string $sql) use ($d): array {
+            return (new ScriptRunner($d))->run((new SqlSplitter('sqlsrv'))->split($sql))['results'];
+        };
+        $results = $run('CREATE TABLE #tx (n int); BEGIN TRAN; INSERT INTO #tx VALUES (1); INSERT INTO #tx VALUES (2); COMMIT;'
+            . ' BEGIN TRAN; DELETE FROM #tx; ROLLBACK;'
+            . ' DECLARE @n int = 1; SET @n += 1; IF @n = 1 SELECT 0; ELSE SELECT n FROM #tx WHERE n = @n; SELECT @@TRANCOUNT, COUNT(*) FROM #tx');
+        $this->assertSame([], array_filter(array_column($results, 'error')));
+        $this->assertSame([1, 2], [$results[2]['affected'], $results[6]['affected']]);
+        $this->assertCount(10, $results);
+        $this->assertEquals([[2]], $results[8]['rows']);
+        $this->assertEquals([[0, 2]], $results[9]['rows']);
+
+        $results = $run('BEGIN TRAN; INSERT INTO #tx VALUES (3); SELECT * FROM missing_table; COMMIT');
+        $this->assertCount(3, $results, 'stops at the error');
+        $this->assertStringContainsString('missing_table', $results[2]['error']);
+        $d->pdo()->exec('ROLLBACK');
+        $this->assertSame(2, (int) $d->fetchValue('SELECT COUNT(*) FROM #tx'));
     }
 
     public function testInvalidTypeIsRejected(): void

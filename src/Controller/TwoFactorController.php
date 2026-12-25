@@ -164,13 +164,12 @@ final class TwoFactorController extends AbstractController
         }
         $limiter = LoginService::identityLimiter($this->config);
         $key = 'twofa|' . hash('sha256', $identity);
-        if ($limiter->tooManyAttempts($key)) {
+        if (!$limiter->reserve($key)) {
             throw ApiException::rateLimited();
         }
         $code = $this->request->optString('code');
         $recovery = $code === null ? $this->request->optString('recovery_code') : null;
         if (($code === null && $recovery === null) || $tf->verify($identity, $code, $recovery) === null) {
-            $limiter->hit($key);
             throw new ApiException('Invalid authentication code', 'twofa_invalid', 400);
         }
         $limiter->clear($key);

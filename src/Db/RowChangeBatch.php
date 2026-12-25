@@ -87,12 +87,12 @@ final class RowChangeBatch
     /** Run an update or delete, which must match exactly one row. */
     private function changeOneRow(array $change): int
     {
-        $n = $this->db->run($change['sql'], $change['params'])->rowCount();
+        $n = $this->db->runWrite($change['sql'], $change['params']);
         if ($n === 0 && $change['op'] === 'update') {
             // Engines report changed (not matched) rows: an UPDATE writing the current
             // values reports 0. Tell that apart from a row that is gone.
             $params = [];
-            $where = $this->db->keyWhere($change['key'], $params);
+            $where = $this->db->keyWhere($this->db->cellValues($this->table, $change['key']), $params);
             $n = (int) $this->db->fetchValue('SELECT COUNT(*) FROM ' . $this->db->quoteTable($this->table) . $where, $params);
         }
         if ($n === 0) {

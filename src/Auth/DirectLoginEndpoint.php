@@ -111,8 +111,7 @@ final class DirectLoginEndpoint
             self::log($e->getMessage(), $request);
             return self::invalid();
         } catch (\Throwable $e) {
-            // e.g. a PHP warning turned into ErrorException while connecting.
-            $limiter->hit($key);
+            // e.g. a PHP warning turned into ErrorException while connecting (already counted).
             self::log('login error: ' . get_class($e) . ': ' . $e->getMessage(), $request);
             return self::invalid();
         }

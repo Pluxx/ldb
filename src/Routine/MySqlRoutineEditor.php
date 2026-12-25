@@ -138,37 +138,16 @@ final class MySqlRoutineEditor extends RoutineEditor
             throw ApiException::notFound('Routine "' . $name . '" not found');
         }
         $rtype = strtoupper((string) $r['ROUTINE_TYPE']);
-        $stmt = $pdo->prepare('SELECT ORDINAL_POSITION, PARAMETER_MODE, PARAMETER_NAME, DTD_IDENTIFIER
-            FROM information_schema.PARAMETERS WHERE SPECIFIC_SCHEMA = ? AND SPECIFIC_NAME = ? AND ROUTINE_TYPE = ?
-            ORDER BY ORDINAL_POSITION');
-        $stmt->execute([$this->database(), $r['ROUTINE_NAME'], $rtype]);
-        $params = [];
-        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $p) {
-            if ((int) $p['ORDINAL_POSITION'] === 0) {
-                continue; // function return value
-            }
-            $params[] = [
-                'mode' => $rtype === 'FUNCTION' ? 'IN' : strtoupper((string) ($p['PARAMETER_MODE'] ?: 'IN')),
-                'name' => (string) $p['PARAMETER_NAME'],
-                'type' => (string) $p['DTD_IDENTIFIER'],
-            ];
-        }
-        $body = $r['ROUTINE_DEFINITION'];
-        $ddl = null;
-        try {
-            $ddl = $this->requireDb()->createStatement((string) $r['ROUTINE_NAME'], strtolower($rtype));
-        } catch (\Throwable $e) {
-        }
-        if ($body === null && $ddl !== null) {
-            $body = self::bodyFromDdl($ddl);
-        }
+        $ddl = $this->showCreate((string) $r['ROUTINE_NAME'], strtolower($rtype));
+        $written = self::definition($ddl, (string) $r['SQL_MODE']);
+        $written = $written === null ? null : $written->routine();
         return [
             'kind' => 'routine',
             'name' => (string) $r['ROUTINE_NAME'],
             'type' => $rtype,
-            'parameters' => $params,
-            'returns' => $rtype === 'FUNCTION' ? (string) $r['DTD_IDENTIFIER'] : null,
-            'body' => $body === null ? null : (string) $body,
+            'parameters' => $written['parameters'] ?? $this->catalogParameters((string) $r['ROUTINE_NAME'], $rtype),
+            'returns' => $rtype === 'FUNCTION' ? $written['returns'] ?? (string) $r['DTD_IDENTIFIER'] : null,
+            'body' => $written['body'] ?? $r['ROUTINE_DEFINITION'],
             'deterministic' => strtoupper((string) $r['IS_DETERMINISTIC']) === 'YES',
             'data_access' => strtoupper((string) $r['SQL_DATA_ACCESS']),
             'security' => strtoupper((string) $r['SECURITY_TYPE']),
@@ -179,11 +158,34 @@ final class MySqlRoutineEditor extends RoutineEditor
         ];
     }
 
-    /** Body of a SHOW CREATE PROCEDURE/FUNCTION statement (fallback when ROUTINE_DEFINITION is hidden). */
-    private static function bodyFromDdl(string $ddl): ?string
+    /** Parameters without their character set, for definitions that cannot be read as written. @return list<array<string,string>> */
+    private function catalogParameters(string $name, string $type): array
     {
-        return preg_match('/\)\s*(?:RETURNS\s+.+?\s+)?(?:(?:LANGUAGE\s+SQL|NOT\s+DETERMINISTIC|DETERMINISTIC|CONTAINS\s+SQL|NO\s+SQL|READS\s+SQL\s+DATA|MODIFIES\s+SQL\s+DATA|SQL\s+SECURITY\s+\w+|COMMENT\s+\'(?:[^\'\\\\]|\\\\.|\'\')*\')\s+)*(.*)$/is', $ddl, $m)
-            ? $m[1] : null;
+        $stmt = $this->requireDb()->pdo()->prepare('SELECT PARAMETER_MODE, PARAMETER_NAME, DTD_IDENTIFIER
+            FROM information_schema.PARAMETERS WHERE SPECIFIC_SCHEMA = ? AND SPECIFIC_NAME = ? AND ROUTINE_TYPE = ?
+            AND ORDINAL_POSITION > 0 ORDER BY ORDINAL_POSITION'); // 0 = return value
+        $stmt->execute([$this->database(), $name, $type]);
+        return array_map(static fn(array $p): array => [
+            'mode' => $type === 'FUNCTION' ? 'IN' : strtoupper((string) ($p['PARAMETER_MODE'] ?: 'IN')),
+            'name' => (string) $p['PARAMETER_NAME'],
+            'type' => (string) $p['DTD_IDENTIFIER'],
+        ], $stmt->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    /** SHOW CREATE text, or null without the privileges for it. */
+    private function showCreate(string $name, string $type): ?string
+    {
+        try {
+            return $this->requireDb()->createStatement($name, $type);
+        } catch (ApiException | \PDOException $e) {
+            return null;
+        }
+    }
+
+    private static function definition(?string $ddl, string $sqlMode): ?MySqlDefinition
+    {
+        return $ddl === null || stripos($sqlMode, 'ORACLE') !== false ? null
+            : new MySqlDefinition($ddl, stripos($sqlMode, 'NO_BACKSLASH_ESCAPES') === false);
     }
 
     // ------------------------------------------------------------------ routines: build
@@ -362,11 +364,8 @@ final class MySqlRoutineEditor extends RoutineEditor
         if (!$r) {
             throw ApiException::notFound('Trigger "' . $name . '" not found');
         }
-        $ddl = null;
-        try {
-            $ddl = $this->requireDb()->createStatement($name, 'trigger');
-        } catch (\Throwable $e) {
-        }
+        $ddl = $this->showCreate($name, 'trigger');
+        $definition = self::definition($ddl, (string) $r['SQL_MODE']);
         return [
             'kind' => 'trigger',
             'name' => (string) $r['TRIGGER_NAME'],
@@ -374,7 +373,7 @@ final class MySqlRoutineEditor extends RoutineEditor
             'timing' => strtoupper((string) $r['ACTION_TIMING']),
             'events' => [strtoupper((string) $r['EVENT_MANIPULATION'])],
             'level' => 'ROW',
-            'body' => (string) $r['ACTION_STATEMENT'],
+            'body' => ($definition === null ? null : $definition->triggerBody()) ?? (string) $r['ACTION_STATEMENT'],
             'definer' => (string) $r['DEFINER'],
             'action_order' => (int) $r['ACTION_ORDER'],
             'sql_mode' => (string) $r['SQL_MODE'],
@@ -441,11 +440,8 @@ final class MySqlRoutineEditor extends RoutineEditor
         $recurring = strtoupper((string) $r['EVENT_TYPE']) === 'RECURRING';
         $status = strtoupper((string) $r['STATUS']);
         $status = $status === 'ENABLED' ? 'ENABLE' : ($status === 'DISABLED' ? 'DISABLE' : 'DISABLE ON SLAVE');
-        $ddl = null;
-        try {
-            $ddl = $this->requireDb()->createStatement($name, 'event');
-        } catch (\Throwable $e) {
-        }
+        $ddl = $this->showCreate($name, 'event');
+        $definition = self::definition($ddl, (string) $r['SQL_MODE']);
         $scheduler = null;
         try {
             $scheduler = (string) $pdo->query('SELECT @@GLOBAL.event_scheduler')->fetchColumn();
@@ -468,7 +464,7 @@ final class MySqlRoutineEditor extends RoutineEditor
             'status' => $status,
             'comment' => (string) $r['EVENT_COMMENT'],
             'definer' => (string) $r['DEFINER'],
-            'body' => (string) $r['EVENT_DEFINITION'],
+            'body' => ($definition === null ? null : $definition->eventBody()) ?? (string) $r['EVENT_DEFINITION'],
             'sql_mode' => (string) $r['SQL_MODE'],
             'scheduler' => $scheduler,
             'sql' => $ddl,

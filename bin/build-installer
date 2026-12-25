@@ -1,0 +1,53 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Build the single-file installer from a release archive (called by bin/package):
+ *
+ *   php bin/build-installer dist/ldb-<version>.zip dist/ldb-installer.php
+ */
+if (PHP_SAPI !== 'cli' || $argc !== 3) {
+    fwrite(STDERR, "usage: php bin/build-installer <release.zip> <output.php>\n");
+    exit(2);
+}
+
+$zip = new ZipArchive();
+if ($zip->open($argv[1]) !== true) {
+    fwrite(STDERR, "cannot open {$argv[1]}\n");
+    exit(1);
+}
+
+$index = [];
+$contents = '';
+for ($i = 0; $i < $zip->numFiles; $i++) {
+    // "ldb-1.2.3/src/Config.php" → "src/Config.php"
+    $path = (string) preg_replace('~^[^/]+/~', '', (string) $zip->getNameIndex($i));
+    if ($path === '' || substr($path, -1) === '/' || strpos($path, 'docs/screenshots/') === 0) {
+        continue;
+    }
+    if (preg_match('~(^|/)\.\.?(/|$)|[\\\\\x00-\x1F]~', $path) === 1) {
+        fwrite(STDERR, "unsafe path in the archive: $path\n");
+        exit(1);
+    }
+    $file = (string) $zip->getFromIndex($i);
+    $index[] = [$path, strlen($file)];
+    $contents .= $file;
+}
+
+if (preg_match("/const VERSION = '([^']+)'/", (string) $zip->getFromName($zip->getNameIndex(0) . 'src/Version.php'), $m) !== 1) {
+    fwrite(STDERR, "cannot read the version from the archive\n");
+    exit(1);
+}
+
+$json = json_encode($index, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+$payload = pack('N', strlen($json)) . $json . $contents;
+$template = (string) file_get_contents(dirname(__DIR__) . '/installer/installer.php');
+$installer = strtr($template, ['@VERSION@' => $m[1], '@SHA256@' => hash('sha256', $payload)])
+    . chunk_split(base64_encode((string) gzcompress($payload, 9)), 120, "\n");
+if (file_put_contents($argv[2], $installer) !== strlen($installer)) {
+    fwrite(STDERR, "cannot write {$argv[2]}\n");
+    exit(1);
+}
+printf("built %s (%d files, %.1f MB)\n", $argv[2], count($index), strlen($installer) / 1048576);

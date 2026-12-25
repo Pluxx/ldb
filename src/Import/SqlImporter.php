@@ -106,7 +106,9 @@ class SqlImporter
         }
         if ($pdo->exec($sql) === false) {
             $ei = $pdo->errorInfo();
-            throw new \RuntimeException((string) ($ei[2] ?? 'Statement failed'));
+            if (($ei[2] ?? null) !== null) { // pdo_dblib returns false for successful DDL as well
+                throw new \RuntimeException((string) $ei[2]);
+            }
         }
     }
 

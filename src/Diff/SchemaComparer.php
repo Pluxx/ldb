@@ -267,6 +267,7 @@ final class SchemaComparer
             'collation' => !$ignore['collation'],
             'comment' => !$ignore['comments'],
             'auto_increment' => !$ignore['auto_increment'],
+            'partitioning' => $this->driver === 'mysql',
         ]));
         $fields = [];
         $before = [];
@@ -277,8 +278,8 @@ final class SchemaComparer
             if ($f === 'auto_increment' && ($a === null || $b === null)) {
                 continue;
             }
-            $na = is_string($a) && $f !== 'comment' ? strtolower($a) : $a;
-            $nb = is_string($b) && $f !== 'comment' ? strtolower($b) : $b;
+            $na = self::optionKey($f, $a);
+            $nb = self::optionKey($f, $b);
             if ($na !== $nb) {
                 $fields[] = $f;
                 $before[$f] = $b;
@@ -288,6 +289,16 @@ final class SchemaComparer
         if ($fields) {
             $this->add('option_changed', 'table', $table, $table, $fields, $before, $after);
         }
+    }
+
+    /** @param mixed $value */
+    private static function optionKey(string $option, $value)
+    {
+        if (!is_string($value) || $option === 'comment') {
+            return $value;
+        }
+        // MariaDB quotes partition names, MySQL does not
+        return $option === 'partitioning' ? preg_replace("/'(?:[^'\\\\]|\\\\.|'')*'(*SKIP)(*F)|[\\s`]+/s", '', $value) : strtolower($value);
     }
 
     /**
@@ -364,6 +375,8 @@ final class SchemaComparer
             'auto_increment' => (bool) $c['auto_increment'],
             'generated' => Normalizer::generated($c),
             'on_update' => Normalizer::onUpdate($c),
+            // a CHECK names its column: that alone is no difference to a renamed one
+            'attributes' => str_ireplace('`' . $c['name'] . '`', '``', Normalizer::attributes($c)),
         ];
         if (!$ignore['collation']) {
             $k['collation'] = isset($c['collation']) && $c['collation'] !== '' ? strtolower((string) $c['collation']) : null;
@@ -403,6 +416,8 @@ final class SchemaComparer
         if (!empty($c['collation'])) {
             $def .= ' COLLATE ' . $c['collation'];
         }
+        $attributes = Normalizer::attributes($c);
+        $def .= $attributes !== '' ? ' ' . $attributes : '';
         if (isset($c['comment']) && $c['comment'] !== null && $c['comment'] !== '') {
             $def .= " COMMENT '" . str_replace("'", "''", (string) $c['comment']) . "'";
         }
@@ -426,11 +441,11 @@ final class SchemaComparer
     {
         $s = $this->src->primaryKey($table);
         $t = $this->tgt->primaryKey($table);
-        if ($s === $t) {
+        $before = $t ? $this->describePrimaryKey($this->tgt, $table) : null;
+        $after = $s ? $this->describePrimaryKey($this->src, $table) : null;
+        if (($before['definition'] ?? null) === ($after['definition'] ?? null)) {
             return;
         }
-        $before = $t ? ['columns' => $t, 'primary' => true, 'name' => $this->tgt->primaryIndexName($table) ?? 'PRIMARY'] : null;
-        $after = $s ? ['columns' => $s, 'primary' => true, 'name' => $this->src->primaryIndexName($table) ?? 'PRIMARY'] : null;
         if (!$t) {
             $this->add('index_added', 'table', $table, 'PRIMARY', [], null, $after);
         } elseif (!$s) {
@@ -440,17 +455,23 @@ final class SchemaComparer
         }
     }
 
+    private function describePrimaryKey(SchemaSnapshot $snapshot, string $table): array
+    {
+        $key = ['columns' => $snapshot->primaryKey($table), 'primary' => true, 'name' => $snapshot->primaryIndexName($table) ?? 'PRIMARY'];
+        return $key + ['definition' => Normalizer::indexText($key + ($snapshot->primaryIndex($table) ?? []))];
+    }
+
     private function indexSignature(array $ix, SchemaSnapshot $snap): string
     {
         $ddl = Normalizer::indexDdl($ix['ddl'] ?? null, $this->driver, $snap->schema());
         if ($ddl !== null) {
-            return 'ddl:' . strtolower($ddl);
+            return 'ddl:' . strtolower($ddl) . '|' . ($ix['deferrable'] ?? '');
         }
         $type = strtoupper((string) ($ix['type'] ?? ''));
         if (!in_array($type, ['FULLTEXT', 'SPATIAL'], true) || $this->driver !== 'mysql') {
             $type = $this->driver === 'pgsql' && $type !== '' && $type !== 'BTREE' ? $type : '';
         }
-        return implode(',', array_map('strval', (array) $ix['columns'])) . '|' . (!empty($ix['unique']) ? 'u' : '') . '|' . $type;
+        return Normalizer::indexText($ix) . '|' . $type;
     }
 
     private function compareIndexes(string $table, array $s, array $t): void
@@ -465,7 +486,7 @@ final class SchemaComparer
             $tIx,
             fn(array $ix): string => $this->indexSignature($ix, $this->src),
             fn(array $ix): string => $this->indexSignature($ix, $this->tgt),
-            fn(array $ix): array => ['name' => $ix['name'], 'columns' => array_values((array) $ix['columns']), 'unique' => (bool) $ix['unique'], 'type' => $ix['type'], 'ddl' => $ix['ddl'] ?? null],
+            fn(array $ix): array => ['name' => $ix['name'], 'columns' => array_values((array) $ix['columns']), 'unique' => (bool) $ix['unique'], 'type' => $ix['type'], 'ddl' => $ix['ddl'] ?? null, 'definition' => Normalizer::indexText($ix)],
             fn(array $ix): bool => !empty($ix['auto_name']) || Normalizer::isAutoName((string) $ix['name'], $table, $this->driver, 'index'),
         );
     }
@@ -479,7 +500,7 @@ final class SchemaComparer
         }
         return implode(',', (array) $fk['columns']) . '>' . ($refSchema !== '' ? $refSchema . '.' : '') . $fk['ref_table']
             . '(' . implode(',', (array) $fk['ref_columns']) . ')|' . Normalizer::fkAction($fk['on_delete'] ?? null)
-            . '|' . Normalizer::fkAction($fk['on_update'] ?? null);
+            . '|' . Normalizer::fkAction($fk['on_update'] ?? null) . '|' . ($fk['deferrable'] ?? '');
     }
 
     private function compareForeignKeys(string $table, array $s, array $t): void
@@ -494,6 +515,7 @@ final class SchemaComparer
             static fn(array $fk): array => [
                 'name' => $fk['name'], 'columns' => array_values((array) $fk['columns']), 'ref_table' => $fk['ref_table'],
                 'ref_columns' => array_values((array) $fk['ref_columns']), 'on_delete' => $fk['on_delete'], 'on_update' => $fk['on_update'],
+                'deferrable' => $fk['deferrable'] ?? null,
             ],
             fn(array $fk): bool => Normalizer::isAutoName((string) $fk['name'], $table, $this->driver, 'fk'),
         );

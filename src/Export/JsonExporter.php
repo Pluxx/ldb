@@ -37,15 +37,18 @@ class JsonExporter extends AbstractExporter
             $firstTable = false;
             $firstRow = true;
             if ($data) {
-                $this->stream($src, function (array $cols) {}, function (array $row) use ($out, &$firstRow, $pretty, $flags) {
+                $names = [];
+                $this->stream($src, function (array $cols) use (&$names) {
+                    $names = self::uniqueNames($cols);
+                }, function (array $row) use ($out, &$firstRow, &$names, $pretty, $flags) {
                     $obj = [];
-                    foreach ($row as $k => $v) {
-                        $obj[(string) $k] = $this->jsonValue($v);
+                    foreach ($row as $i => $v) {
+                        $obj[$names[$i]] = $this->jsonValue($v);
                     }
                     if (!$obj) {
                         $enc = '{}';
                     } else {
-                        $enc = json_encode($obj, $flags | ($pretty ? JSON_PRETTY_PRINT : 0) | JSON_PARTIAL_OUTPUT_ON_ERROR);
+                        $enc = json_encode((object) $obj, $flags | ($pretty ? JSON_PRETTY_PRINT : 0) | JSON_PARTIAL_OUTPUT_ON_ERROR);
                         if ($pretty) {
                             $enc = str_replace("\n", "\n    ", $enc);
                         }
@@ -77,7 +80,7 @@ class JsonExporter extends AbstractExporter
             return $v;
         }
         if (is_float($v)) {
-            return (is_nan($v) || is_infinite($v)) ? null : $v;
+            return is_finite($v) ? $v : $this->floatStr($v);
         }
         $v = (string) $v;
         if ($this->isBinary($v)) {

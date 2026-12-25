@@ -6,7 +6,7 @@
 
 LDB works with **MySQL / MariaDB / Percona**, **PostgreSQL**, **SQLite** and **Microsoft SQL Server** (phpMyAdmin supports
 only MySQL and MariaDB). The backend is plain PHP without runtime Composer dependencies, and the frontend is prebuilt, so
-you install it by unzipping it on any PHP server. The full user manual is available here: [docs/MANUAL.md](docs/MANUAL.md)
+you install it on any PHP server with one uploaded file or by unzipping it. The full user manual is available here: [docs/MANUAL.md](docs/MANUAL.md)
 
 ![LDB: browsing a table with multilingual data in the dark theme](docs/screenshots/browse-dark.png)
 
@@ -83,13 +83,23 @@ Features that a driver cannot support are hidden automatically. See the [changel
 
 ## Quick start
 
+**With the installer** (one file, also for upgrades):
+
+1. Download `ldb-installer.php` from the [latest release](https://github.com/Pluxx/ldb/releases/latest) and upload it to your website.
+2. Open it in the browser, for example `https://example.com/ldb-installer.php`, and follow the steps. It asks for a code from a
+   file that it creates next to itself, so nobody else can use it, and deletes itself at the end.
+
+On the command line: `php ldb-installer.php --dir=/srv/ldb`, then `php /srv/ldb/bin/setup`.
+
+**With the archive:**
+
 1. Download `ldb-<version>.zip` from the [latest release](https://github.com/Pluxx/ldb/releases/latest) and verify it against `SHA256SUMS`.
 2. Unzip it on your PHP server and point the `DocumentRoot` at the `public/` directory (recommended). Or unzip it into the
    web root, for example as `https://example.com/ldb/`: the root `.htaccess` then serves `public/` and denies access to
    internal files (this needs `mod_rewrite`).
 3. Open the URL and log in with the credentials of your database account.
 
-The archive needs neither Composer nor Node.js, and [configuration](#configuration) is optional. The manual covers
+Neither way needs Composer or Node.js, and [configuration](#configuration) is optional. The manual covers
 [Apache](docs/MANUAL.md#23-apache), [nginx](docs/MANUAL.md#24-nginx-and-php-fpm), a [git clone](docs/MANUAL.md#22-git-clone),
 the [SQL Server drivers](docs/MANUAL.md#26-sql-server-drivers) and [upgrading](docs/MANUAL.md#27-upgrading).
 
@@ -175,9 +185,10 @@ src/              PHP backend (namespace Ldb\, PSR-4): Kernel (route table), Con
 resources/js/     frontend sources: vanilla ES modules (views/, ui/, sql/, i18n/locales/)
 resources/css/    Tailwind CSS v4 entry (app.css)
 config/           config.sample.php and the presets of the Docker and DDEV stacks
+installer/        template of the single-file installer (built by bin/package)
 docker/           PHP image and demo seed data for the dev stack
 tests/            Unit and Integration (PHPUnit 9), e2e (Playwright browser tests)
-bin/              setup, twofa and sso-link for administrators; build-assets, test, check-i18n.py and package for development
+bin/              setup, twofa and sso-link for administrators; build-assets, build-installer, test, check-i18n.py and package for development
 docs/             user manual, single sign-on, nginx example
 ```
 

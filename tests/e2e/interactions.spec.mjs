@@ -16,7 +16,7 @@ const db = testDatabase(test, {
 const editor = (page) => page.getByRole('textbox', { name: 'SQL editor' });
 
 test.describe('interactions @desktop-only', () => {
-  test('a table is dropped on the connection its menu was opened on', async ({ page }) => {
+  test('a drop question closes with its page and drops nothing on the next connection', async ({ page }) => {
     const other = await loginApi(page, 'mysql');
     await page.goto('about:blank'); // the app reads its connections at the start
     const conn = await loginApi(page, 'mariadb');
@@ -24,16 +24,13 @@ test.describe('interactions @desktop-only', () => {
     await page.locator('#sidebar').getByRole('treeitem', { name: 't_a' }).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Drop table' }).click();
     await expect(dialog(page)).toBeVisible();
+    let sent = false;
+    page.on('request', (r) => { if (r.url().includes('action=table.drop')) sent = true; });
     // e.g. the browser's Back button while the question is open
     await go(page, routes.server(other));
     await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('MySQL');
-    let sent = null;
-    await page.route('**/api.php?action=table.drop', async (route) => {
-      sent = route.request().postDataJSON();
-      await route.fulfill({ json: { ok: true, data: true } });
-    });
-    await dialog(page).getByRole('button', { name: 'Drop', exact: true }).click();
-    await expect.poll(() => sent).toMatchObject({ conn, db: db.name, tables: ['t_a'] });
+    await expect(dialog(page)).toBeHidden();
+    expect(sent).toBe(false);
   });
 
   test('Shift-click selects a range in the table list', async ({ page, conn }) => {

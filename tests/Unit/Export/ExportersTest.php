@@ -184,6 +184,17 @@ final class ExportersTest extends TestCase
         $this->assertStringContainsString('日本語|テスト', $xml);
     }
 
+    public function testColumnsSharingANameKeepTheirValues(): void
+    {
+        $query = ['query' => "SELECT '1' a, '2' b, '3' a, 9e999 c"];
+        $this->assertSame("a,b,a,c\n1,2,3,9e999\n", $this->export('csv', [], $query));
+        $this->assertSame(['query' => [['a' => '1', 'b' => '2', 'a_2' => '3', 'c' => 'Infinity']]], json_decode($this->export('json', [], $query), true));
+        $this->assertStringContainsString("(\"a\", \"b\", \"a_2\", \"c\") VALUES\n('1', '2', '3', 9e999)", $this->export('sql', [], $query));
+        $this->assertStringContainsString('<field name="a">1</field><field name="b">2</field><field name="a">3</field>', $this->export('xml', [], $query));
+        $this->assertStringContainsString('| 1 | 2 | 3 | Infinity |', $this->export('markdown', [], $query));
+        $this->assertSame(8, substr_count($this->export('excel', [], $query), '<Cell'));
+    }
+
     public function testUnknownFormat(): void
     {
         $this->expectException(\InvalidArgumentException::class);

@@ -17,7 +17,7 @@ function valueNode(v) {
   if (isMissing(v)) return h('span', { class: 'badge badge-null' }, 'NULL');
   if (typeof v === 'object' && v.$binary !== undefined) return h('span', { class: 'text-muted' }, t('tstats.binary', { n: num(v.length ?? 0) }));
   const s = String(v);
-  return h('span', { class: 'font-mono text-[12px]', dir: 'auto', title: s }, s === '' ? '""' : s);
+  return h('span', { class: 'font-mono text-xs', dir: 'auto', title: s }, s === '' ? '""' : s);
 }
 
 /** Which rows were read; sampled: with a button to read all of them. */
@@ -28,7 +28,7 @@ function sampleNote(p, onProfileAll) {
       h('span', { class: 'badge badge-success' }, icon('check'), t('tstats.profile.allRows', { n: num(p.rows) })),
       h('span', {}, t('tstats.profile.took', { time: fmtDuration(p.time_ms) })));
   }
-  return h('div', { class: 'flex flex-wrap items-center gap-2 border border-warning/30 bg-warning/10 px-3 py-2 text-[13px]' },
+  return h('div', { class: 'flex flex-wrap items-center gap-2 rounded-lg bg-warning-soft px-3.5 py-2.5 text-[13px]' },
     h('span', { class: 'badge badge-warning' }, icon('filter'), t('tstats.profile.sampled', { n: num(p.rows) })),
     h('span', { class: 'min-w-0 flex-1' }, t(p.is_view ? 'tstats.profile.sampledView' : `tstats.profile.sampledHint.${s.mode === 'tablesample' ? 'tablesample' : 'limit'}`, { n: num(p.rows), total: isMissing(p.estimate) ? '?' : num(p.estimate) })),
     h('button', { type: 'button', class: 'btn btn-sm', onClick: onProfileAll }, icon('table'), t('tstats.profile.full')));
@@ -46,7 +46,7 @@ function columnRows(c, i, rows, loadDetail) {
   const detailId = `tstats-d-${i}`;
   const expandable = !c.error && (c.top || c.histogram);
   const toggle = h('button', {
-    type: 'button', class: 'group inline-flex max-w-full items-center gap-1 text-start font-mono text-[12.5px] hover:text-accent disabled:cursor-default disabled:hover:text-fg',
+    type: 'button', class: 'group inline-flex max-w-full items-center gap-1 text-start font-mono text-[12.5px] enabled:hover:underline disabled:cursor-default',
     'aria-expanded': 'false', 'aria-controls': detailId, disabled: !expandable, title: expandable ? t('tstats.expand', { column: c.name }) : null,
   }, icon('chevron-right', cls('size-3.5 transition-transform group-aria-expanded:rotate-90 rtl:group-aria-expanded:-rotate-90', !expandable && 'invisible')), h('span', { class: 'truncate', dir: 'auto' }, c.name));
   const detailCell = h('td', { colspan: String(COLUMNS), class: 'bg-surface-2/40' });
@@ -66,7 +66,7 @@ function columnRows(c, i, rows, loadDetail) {
     bar(barPercent(c.null_share ?? 0), (c.null_share ?? 0) >= 0.5 ? 'warning' : 'accent')));
   return [h('tr', {},
     h('td', { class: 'max-w-[16rem]' }, toggle),
-    h('td', { class: 'max-w-[10rem] truncate font-mono text-[12px] text-muted', dir: 'ltr', title: c.type }, c.type),
+    h('td', { class: 'max-w-[10rem] truncate font-mono text-xs text-muted', dir: 'ltr', title: c.type }, c.type),
     h('td', {}, c.error ? h('span', { class: 'text-danger', title: c.error }, icon('circle-alert', 'inline size-3.5'), ' ', t('tstats.colError')) : nulls()),
     h('td', { class: 'num' }, isMissing(c.distinct) ? dash() : num(c.distinct)),
     h('td', { class: 'max-w-[12rem] truncate' }, isMissing(c.min) ? dash() : valueNode(c.min)),
@@ -90,7 +90,7 @@ export function profilePanel(p, { notice, onProfileAll, loadDetail }) {
     notice ? callout('info', notice) : null,
     sampleNote(p, onProfileAll),
     rows === 0 ? callout('info', t('tstats.profile.noRows')) : null,
-    h('div', { class: 'overflow-x-auto border border-border' },
+    h('div', { class: 'overflow-x-auto rounded-lg border border-border' },
       h('table', { class: 'table-grid' },
         h('caption', { class: 'sr-only' }, t('tstats.profile.title')),
         h('thead', {}, h('tr', {}, th('column'), th('type'), th('nulls'), th('distinct', true), th('min'), th('max'), th('avg', true))),
@@ -142,7 +142,7 @@ function histogramPanel(d) {
       buckets.map((b, i) => h('li', { class: 'flex h-full min-w-0 flex-1 flex-col justify-end', title: `${labels[i]}: ${num(b.count)}` },
         h('span', { class: 'sr-only' }, t('tstats.detail.bucket', { range: labels[i], count: num(b.count) })),
         h('div', { class: cls('w-full', b.count ? 'bg-accent' : 'bg-transparent'), style: { height: `${heights[i]}%` }, 'aria-hidden': 'true' })))),
-    h('div', { class: 'flex justify-between gap-2 text-[11.5px] text-muted', dir: 'ltr', 'aria-hidden': 'true' },
+    h('div', { class: 'flex justify-between gap-2 text-xs text-muted', dir: 'ltr', 'aria-hidden': 'true' },
       h('span', { class: 'truncate' }, fmtEdge(bucketEdges(buckets[0], kind, width).from)),
       h('span', { class: 'truncate' }, fmtEdge(bucketEdges(buckets[buckets.length - 1], kind, width).to))),
     kind === 'date' ? h('p', { class: 'text-xs text-subtle' }, t('tstats.detail.utc')) : null);

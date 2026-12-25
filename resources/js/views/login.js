@@ -18,7 +18,7 @@ import { appStore, storage } from '../store.js';
 import { setAuth, changeLocale } from '../session.js';
 import { sanitizeNext, swapConn, serverHint } from '../share.js';
 import { navigate, href } from '../router.js';
-import { setTheme, themeIcon } from '../ui/theme.js';
+import { themeIcon, themeItems } from '../ui/theme.js';
 import { createCodeStep } from './_login-code-step.js';
 
 const DEFAULT_PORTS = { mysql: 3306, pgsql: 5432, sqlsrv: 1433 };
@@ -35,7 +35,7 @@ const presetLabel = (p) => p.label || `${p.driver} · ${p.host}`;
 
 /**
  * Driver and preset selected at first: a share link's server (?srv), else the last login, else
- * the first usable one.
+ * the first preset or usable driver.
  * @param {object} o
  * @param {object[]} o.drivers
  * @param {object[]} o.presets
@@ -50,6 +50,7 @@ function initialTarget({ drivers, presets, presetOnly, sqliteFree, last, hint })
   const target = { driver: usable.some((d) => d.id === last.driver) ? last.driver : (usable[0]?.id || 'mysql'), preset: '' };
   if (presets.some((p) => p.id === last.preset)) target.preset = last.preset;
   else if (presetOnly && !(sqliteFree && (last.driver === 'sqlite' || !presets.length))) target.preset = presets[0]?.id || '';
+  else if (!last.driver) target.preset = presets.find((p) => usable.some((d) => d.id === p.driver))?.id || ''; // first visit: a server the administrator set up
   if (sqliteFree && !target.preset) target.driver = 'sqlite';
   if (hint.preset) target.preset = hint.preset.id;
   else if (hint.driver) {
@@ -105,16 +106,14 @@ function createDriverCards(drivers, onPick) {
         return h('button', {
           type: 'button', role: 'radio', 'aria-checked': String(checked), disabled: !d.available,
           tabindex: checked ? '0' : '-1',
-          class: cls('flex min-h-14 items-center gap-2.5 border p-2.5 text-start transition-colors',
-            checked ? 'border-accent bg-accent-soft ring-1 ring-accent' : 'border-border-strong bg-surface hover:border-fg',
-            !d.available && 'border-dashed text-subtle'),
+          class: 'choice flex min-h-14 items-center gap-2.5 p-2.5 text-start',
           onClick: () => onPick(d.id),
           onKeydown: (e) => onKeydown(e, selected),
         },
-        h('span', { class: cls('flex size-8 shrink-0 items-center justify-center', checked ? 'bg-accent-fill text-accent-fg' : 'bg-surface-2 text-muted') }, icon(DRIVER_ICON[d.id] || 'database')),
+        h('span', { class: cls('flex size-8 shrink-0 items-center justify-center rounded-md', checked ? 'bg-accent-fill text-accent-fg' : 'bg-surface-3 text-muted') }, icon(DRIVER_ICON[d.id] || 'database')),
         h('span', { class: 'min-w-0' },
           h('span', { class: 'block truncate text-[13px] font-medium' }, d.label),
-          !d.available ? h('span', { class: 'block truncate text-[11px] text-warning' }, t('login.unavailable')) : null));
+          !d.available ? h('span', { class: 'block truncate text-xs text-warning' }, t('login.unavailable')) : null));
       }));
     },
   };
@@ -152,13 +151,16 @@ function reconnectNotice(next, serverName, existing) {
     existing.length ? h('p', { class: 'text-xs text-muted' }, t('share.reconnect.orConnect')) : null));
 }
 
-/** Language and theme menus in the corner of the page. */
-function cornerControls() {
-  const langBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm gap-1.5', title: t('lang.label') }, icon('languages'), h('span', { class: 'sr-only' }, t('lang.label')), LOCALES.find((l) => l.code === locale())?.name);
+/** Language and theme menus. */
+let offTheme = null;
+function pageControls() {
+  const langBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', title: t('lang.label') }, icon('languages'), h('span', { class: 'sr-only' }, `${t('lang.label')} ${LOCALES.find((l) => l.code === locale())?.name}`));
   bindMenu(langBtn, () => LOCALES.map((l) => ({ label: l.name, lang: l.code, checked: l.code === locale(), onSelect: () => changeLocale(l.code) })), { align: 'end' });
   const themeBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', 'aria-label': t('theme.label') }, icon(themeIcon(appStore.get().theme)));
-  bindMenu(themeBtn, () => ['light', 'dark', 'system'].map((p) => ({ label: t(`theme.${p}`), icon: themeIcon(p), checked: appStore.get().theme === p, onSelect: () => { setTheme(p); themeBtn.replaceChildren(icon(themeIcon(p))); } })), { align: 'end' });
-  return [langBtn, themeBtn];
+  offTheme?.();
+  offTheme = appStore.select('theme', (p) => themeBtn.replaceChildren(icon(themeIcon(p))));
+  bindMenu(themeBtn, themeItems, { align: 'end' });
+  return h('div', { class: 'ms-auto flex shrink-0 gap-1 self-start' }, langBtn, themeBtn);
 }
 
 export default {
@@ -245,6 +247,13 @@ export default {
       errorBox.replaceChildren(callout('danger', message));
       errorBox.hidden = false;
     }
+    /** What went wrong in plain words, with the server's own message below. */
+    function loginError(err) {
+      if (err.code === 'rate_limited') return t('login.rateLimited');
+      if (err.code === 'network') return t('login.networkError');
+      const reason = { unreachable: t('login.unreachable'), denied: t('login.denied') }[err.details?.reason];
+      return reason ? h('div', {}, h('p', { class: 'font-medium' }, reason), h('p', { class: 'mt-1 break-words font-mono text-xs', dir: 'auto' }, err.message)) : err.message;
+    }
     const cardBody = h('div', {});
     const submitBtn = h('button', { type: 'submit', class: 'btn btn-primary h-10 w-full' }, icon('plug'), t('login.connect'));
 
@@ -307,7 +316,7 @@ export default {
           }
           finish(res);
         } catch (err) {
-          showError(err.code === 'rate_limited' ? t('login.rateLimited') : err.code === 'network' ? t('login.networkError') : err.message);
+          showError(loginError(err));
           password.input.value = '';
           (sqlite ? fileIn : password.input).focus();
         } finally {
@@ -347,18 +356,18 @@ export default {
 
     el.className = 'view min-h-dvh overflow-auto bg-bg';
     el.replaceChildren(
-      h('div', { class: 'flex justify-end gap-1 p-3 pt-[max(0.75rem,env(safe-area-inset-top))]' }, cornerControls()),
-      h('main', { class: 'mx-auto flex w-full max-w-[420px] flex-col px-4 pb-16 pt-2 sm:pt-8' },
-        h('div', { class: 'flex items-center gap-3.5 border border-b-0 border-border bg-surface p-5 sm:px-6' },
+      h('main', { class: 'mx-auto flex min-h-dvh w-full max-w-[440px] flex-col justify-center gap-4 px-3 py-8 pt-[max(2rem,env(safe-area-inset-top))]' },
+        h('div', { class: 'flex items-center gap-3.5' },
           logo('size-[56px]'),
           h('div', { class: 'min-w-0' },
-            h('h1', { class: 'text-lg font-semibold leading-6' }, adding ? t('login.addTitle') : t('login.heading')),
-            h('p', { class: 'mt-0.5 text-[13px] text-muted' }, t('login.subtitle')))),
+            h('h1', { class: 'text-[17px] font-semibold leading-6' }, adding ? t('login.addTitle') : t('login.heading')),
+            h('p', { class: 'mt-0.5 text-[13px] text-muted' }, t('login.subtitle'))),
+          pageControls()),
         h('div', { class: 'card p-5 sm:p-6' },
           adding ? h('a', { href: href.server(status.connections[0].id), class: 'mb-4 inline-flex items-center gap-1 text-[13px] text-muted hover:text-fg' }, icon('arrow-left', 'size-3.5'), t('common.back')) : null,
           reconnectBox ? h('div', { class: 'mb-4' }, reconnectBox) : null,
           cardBody),
-        h('p', { class: 'mt-6 text-center text-xs text-subtle' }, status.version ? `LDB ${status.version}` : 'LDB')),
+        h('p', { class: 'text-center text-xs text-subtle' }, status.version ? `LDB ${status.version}` : 'LDB')),
     );
     if (state.preset) applyPreset();
     sync();
@@ -367,4 +376,6 @@ export default {
     const focusTarget = state.driver === 'sqlite' ? fileIn : (userIn.value ? password.input : (serverRow.hidden ? userIn : hostIn));
     setTimeout(() => focusTarget.focus(), 0);
   },
+
+  destroy() { offTheme?.(); },
 };

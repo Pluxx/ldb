@@ -20,7 +20,7 @@ let abort = null;
 
 const fieldBox = (id, label, control, help) => h('div', {}, h('label', { class: 'label', for: id }, label), control, help ? h('p', { class: 'help' }, help) : null);
 const section = (title, actions, ...body) => h('section', { class: 'space-y-2' },
-  h('div', { class: 'flex flex-wrap items-center gap-2' }, h('h2', { class: 'me-auto text-[14px] font-semibold' }, title), actions), ...body);
+  h('div', { class: 'flex flex-wrap items-center gap-2' }, h('h2', { class: 'me-auto text-[15px] font-semibold' }, title), actions), ...body);
 const smallBtn = (ic, label, onClick, extra = '') => h('button', { type: 'button', class: `btn btn-sm ${extra}`, onClick }, icon(ic), label);
 
 /**
@@ -71,7 +71,7 @@ export default {
 
   async render(el, ctx) {
     const { conn, db, schema, caps } = ctx;
-    const scroller = h('div', { class: 'min-h-0 flex-1 overflow-auto' }, skeleton({ rows: 8 }));
+    const scroller = h('div', { class: 'flex min-h-0 flex-1 flex-col overflow-auto' }, skeleton({ rows: 8 }));
     el.replaceChildren(scroller);
     if (ctx.readOnly) { scroller.replaceChildren(readOnlyState()); return; }
     let meta;
@@ -171,7 +171,7 @@ export default {
       if (!def.name) { err = t('createTable.err.name'); nameIn.setAttribute('aria-invalid', 'true'); nameIn.focus(); }
       else if (!def.columns.length) err = t('createTable.needColumns');
       else err = rows.validate();
-      if (err) { toast.error(err); return; }
+      if (err) { toast.error(err, { timeout: 8000 }); return; } // the field is marked, too
       createBtn.disabled = true;
       try {
         await api('table.create', { conn, db, schema, definition: def });
@@ -185,9 +185,9 @@ export default {
     }
 
     scroller.replaceChildren(
-      h('div', { class: 'w-full space-y-6 p-3 sm:p-6' },
+      h('div', { class: 'w-full flex-[1_0_auto] space-y-6 p-3 sm:p-6' },
         h('div', { class: 'flex flex-wrap items-center gap-2' },
-          h('h1', { class: 'flex min-w-0 items-center gap-2 text-xl font-semibold tracking-tight' }, icon('table', 'size-5 text-muted'),
+          h('h1', { class: 'page-title min-w-0 flex items-center gap-2.5' }, icon('table', 'size-5 text-muted'),
             h('span', { class: 'truncate' }, t('createTable.heading')),
             h('span', { class: 'truncate text-[14px] font-normal text-muted', dir: 'auto' }, schema ? `${db}.${schema}` : db))),
         h('div', { class: 'card grid gap-4 p-4 sm:grid-cols-2' },
@@ -200,7 +200,7 @@ export default {
         P.fks ? section(t('structure.fks'), smallBtn('plus', t('structure.fk.add'), addFk), fkList) : null,
         section(t('createTable.preview'), previewStatus, previewBox)),
       h('div', { 'data-toast-avoid': true, class: 'sticky bottom-0 z-10 flex items-center justify-end gap-2 border-t border-border bg-surface px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-6' },
-        h('a', { class: 'btn btn-ghost', href: href.db(conn, db, schema) }, t('common.cancel')),
+        h('a', { class: 'btn', href: href.db(conn, db, schema) }, t('common.cancel')),
         createBtn));
     drawLists();
     preview();

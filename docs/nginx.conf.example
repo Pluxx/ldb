@@ -65,7 +65,7 @@ server {
 # Fallback: the whole repository is inside a web root (e.g. https://example.com/ldb/).
 # Deny everything that is not public/ — equivalent to the root .htaccess rules.
 #
-# location ~ ^/ldb/(src|config|vendor|tests|resources|node_modules|bin|docker|docs)(/|$) { deny all; return 404; }
+# location ~ ^/ldb/(src|config|data|vendor|tests|resources|node_modules|bin|docker|docs|installer)(/|$) { deny all; return 404; }
 # location ~ ^/ldb/[^/]*\.(md|json|lock|dist|yml|yaml|xml|txt|sh|mjs)$ { deny all; return 404; }
 # location ~ ^/ldb/(.*/)?\. { deny all; return 404; }
 # location = /ldb/ { return 302 /ldb/public/; }

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Ldb\Tests\Integration;
 
 use Ldb\Db\MySqlDriver;
+use Ldb\Diff\MigrationPlanner;
+use Ldb\Diff\SchemaReader;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -154,5 +156,45 @@ abstract class MySqlSchemaDiffTestCase extends TestCase
         $quiet = array_column($this->diff($this->src, $this->tgt, ['ignore' => ['comments' => true]]), 'id');
         $this->assertNotContains('option_changed:authors:authors', $quiet);
         $this->assertNotContains('column_changed:authors:email', $quiet);
+    }
+
+    /** Differences beyond the usual column and index properties must not be reported as "equal". */
+    public function testSpecialAttributes(): void
+    {
+        $isMariaDb = $this->src->isMariaDb();
+        $invisible = $this->src->capabilities()['invisible_columns'] ? 'INVISIBLE' : '';
+        $partitions = "PARTITION BY RANGE (id) (PARTITION p0 VALUES LESS THAN (10), PARTITION p1 VALUES LESS THAN MAXVALUE)";
+        $hidden = $this->src->since('8.0.0', '10.6.0') ? ($isMariaDb ? 'IGNORED' : 'INVISIBLE') : '';
+        $check = $isMariaDb ? "CHECK (n > 1 and 'a' <> 'it\\'s')" : '';
+        $this->src->pdo()->exec("CREATE TABLE special (a INT NOT NULL, z INT(5) UNSIGNED ZEROFILL, i INT $invisible, n INT NULL $check,
+            g VARCHAR(20) AS (CONCAT('it\\'s ', a)) STORED, b VARBINARY(4) DEFAULT 0x610062, PRIMARY KEY (a DESC), KEY ix_desc (z DESC, i), KEY ix_hidden (n) $hidden)");
+        $this->src->pdo()->exec("CREATE TABLE parts_new (id INT NOT NULL) $partitions");
+        $this->src->pdo()->exec("CREATE TABLE parts (id INT NOT NULL) $partitions");
+        $this->tgt->pdo()->exec('CREATE TABLE parts (id INT NOT NULL)');
+        $partitioning = 'option_changed:parts:parts';
+
+        $created = $this->roundTrip($this->src, $this->tgt, ['table_added:special:special', $partitioning], 'none', [$partitioning]);
+        $this->assertNotContains('partitioning_unsupported', array_column($created['plan']['warnings'], 'code'), 'not selected');
+        $note = (new MigrationPlanner($this->tgt, (new SchemaReader($this->src))->read(), (new SchemaReader($this->tgt))->read()))->plan($created['after']);
+        $this->assertSame([], $note['statements']);
+        $this->assertSame(['partitioning_unsupported'], array_column($note['warnings'], 'code'));
+
+        $this->tgt->pdo()->exec('DROP TABLE special');
+        $this->tgt->pdo()->exec("CREATE TABLE special (a INT NOT NULL, z INT(5) UNSIGNED, i INT, n INT NULL,
+            g VARCHAR(20) AS (CONCAT('its ', a)) STORED, b VARBINARY(4) DEFAULT 'a', PRIMARY KEY (a), KEY ix_desc (z, i), KEY ix_hidden (n))");
+        $expected = ['column_changed:special:z', 'column_changed:special:g', 'column_changed:special:b'];
+        if ($invisible !== '') {
+            $expected[] = 'column_changed:special:i';
+        }
+        if ($isMariaDb) {
+            $expected[] = 'column_changed:special:n';
+        }
+        if ($this->src->since('8.0.0', '10.8.0')) {
+            array_push($expected, 'index_changed:special:ix_desc', 'index_changed:special:PRIMARY');
+        }
+        if ($hidden !== '') {
+            $expected[] = 'index_changed:special:ix_hidden';
+        }
+        $this->roundTrip($this->src, $this->tgt, $expected, 'none', [$partitioning]);
     }
 }

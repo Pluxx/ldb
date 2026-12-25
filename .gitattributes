@@ -19,7 +19,11 @@
 /bin/build-assets           export-ignore
 /bin/check-i18n.py          export-ignore
 /bin/package                export-ignore
+/bin/build-installer        export-ignore
+/installer                  export-ignore
 /bin/bump-version           export-ignore
+/playwright.config.mjs      export-ignore
+/TESTING.md                 export-ignore
 /.php-cs-fixer.dist.php     export-ignore
 /.ddev                      export-ignore
 /config/config.ddev.php     export-ignore

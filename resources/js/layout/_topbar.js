@@ -9,7 +9,7 @@ import { togglePalette, preloadPalette } from '../palette.js';
 import { t, LOCALES, locale } from '../i18n/index.js';
 import { appStore, storage } from '../store.js';
 import { href, navigate } from '../router.js';
-import { setTheme, themeIcon } from '../ui/theme.js';
+import { themeIcon, themeItems } from '../ui/theme.js';
 import { changeLocale, logout, isReadOnly, envOf, envBadgeClass } from '../session.js';
 
 /** Display label of a connection. */
@@ -80,7 +80,7 @@ function newObjectLabel(route) {
 const sep = () => h('li', { 'aria-hidden': 'true', class: 'text-subtle' }, icon('chevron-right', 'size-3.5'));
 const crumb = (label, link, ic, current) => h('li', { class: 'min-w-0' },
     h('a', {
-      href: link, class: cls('flex min-w-0 items-center gap-1.5 px-1.5 py-1 hover:bg-surface-3', current ? 'font-medium text-fg' : 'text-muted'),
+      href: link, class: cls('flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-surface-3 hover:text-fg', current ? 'font-medium text-fg' : 'text-muted'),
       'aria-current': current ? 'page' : null,
     }, icon(ic, 'size-3.5'), h('span', { class: 'truncate max-w-[12rem]', dir: 'auto' }, label)));
 
@@ -103,7 +103,7 @@ export function createPaletteButton() {
   const mod = isMac() ? '⌘' : 'Ctrl';
   return h('button', {
     type: 'button',
-    class: 'flex h-9 min-w-0 items-center gap-2 border border-border-strong px-2.5 text-[13px] text-muted hover:border-fg hover:text-fg max-md:w-9 max-md:justify-center max-md:px-0 md:w-64',
+    class: 'flex h-9 min-w-0 items-center gap-2 rounded-md border border-border-strong px-2.5 text-[13px] text-muted transition-colors hover:border-fg hover:text-fg max-md:w-9 max-md:justify-center max-md:px-0 md:w-64',
     'aria-keyshortcuts': isMac() ? 'Meta+K' : 'Control+K',
     onClick: togglePalette,
     onPointerenter: preloadPalette,
@@ -120,9 +120,7 @@ export function createThemeButton() {
   const renderThemeBtn = () => themeBtn.replaceChildren(icon(themeIcon(appStore.get().theme)));
   renderThemeBtn();
   const off = appStore.select('theme', renderThemeBtn);
-  bindMenu(themeBtn, () => ['light', 'dark', 'system'].map((p) => ({
-    label: t(`theme.${p}`), icon: themeIcon(p), checked: appStore.get().theme === p, onSelect: () => setTheme(p),
-  })), { align: 'end', label: t('theme.label') });
+  bindMenu(themeBtn, themeItems, { align: 'end', label: t('theme.label') });
   return { el: themeBtn, destroy: off };
 }
 
@@ -149,8 +147,8 @@ export function createWidthButton() {
 }
 
 export function createLanguageButton() {
-  const langBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm h-9 gap-1.5 max-sm:w-9 max-sm:px-0', title: t('lang.label') },
-    icon('languages'), h('span', { class: 'sr-only' }, t('lang.label')), h('span', { class: 'hidden text-xs uppercase sm:inline' }, locale()));
+  const langBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-icon', title: t('lang.label') },
+    icon('languages'), h('span', { class: 'sr-only' }, `${t('lang.label')} ${locale()}`));
   bindMenu(langBtn, () => LOCALES.map((l) => ({
     label: l.name, lang: l.code, checked: l.code === locale(), onSelect: () => changeLocale(l.code),
   })), { align: 'end', label: t('lang.label') });

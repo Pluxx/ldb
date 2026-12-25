@@ -70,7 +70,7 @@ export async function togglePalette(loadItems) {
   const previous = document.activeElement;
 
   const input = h('input', {
-    class: 'h-12 w-full min-w-0 bg-transparent px-1 text-[15px] placeholder:text-subtle focus-visible:-outline-offset-2',
+    class: 'h-12 w-full min-w-0 bg-transparent px-1 text-[15px] placeholder:text-subtle outline-none focus-visible:outline-none',
     placeholder: t('palette.placeholder'),
     role: 'combobox', 'aria-expanded': 'true', 'aria-controls': listId, 'aria-autocomplete': 'list',
     'aria-label': t('palette.label'), autocomplete: 'off', spellcheck: 'false', dir: 'auto',
@@ -79,7 +79,7 @@ export async function togglePalette(loadItems) {
   const list = h('div', { id: listId, role: 'listbox', class: 'max-h-[min(60dvh,440px)] overflow-auto p-1.5' });
   // ⇧↵ hint: only while the highlighted item has a secondary action (e.g. pin / unpin a table)
   const altHint = h('span', { class: 'flex items-center gap-1', hidden: true }, h('kbd', { class: 'kbd' }, '⇧↵'), t('palette.pinToggle'));
-  const footer = h('div', { class: 'hidden items-center gap-3 border-t border-border px-3 py-2 text-[11.5px] text-muted sm:flex' },
+  const footer = h('div', { class: 'hidden items-center gap-3 border-t border-border px-3 py-2 text-xs text-muted sm:flex' },
     h('span', { class: 'flex items-center gap-1' }, h('kbd', { class: 'kbd' }, '↑'), h('kbd', { class: 'kbd' }, '↓'), t('palette.navigate')),
     h('span', { class: 'flex items-center gap-1' }, h('kbd', { class: 'kbd' }, '↵'), t('palette.select')),
     h('span', { class: 'flex items-center gap-1' }, h('kbd', { class: 'kbd' }, 'Esc'), t('palette.close')),
@@ -124,12 +124,12 @@ export async function togglePalette(loadItems) {
     let lastGroup = null;
     shown.forEach((it, i) => {
       if (!q && it.group && it.group !== lastGroup) {
-        list.appendChild(h('div', { class: 'px-2 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted', role: 'presentation' }, it.group));
+        list.appendChild(h('div', { class: 'px-2.5 pb-1 pt-2.5 text-xs font-medium text-subtle', role: 'presentation' }, it.group));
         lastGroup = it.group;
       }
       list.appendChild(h('div', {
         id: `${listId}-${i}`, role: 'option', 'aria-selected': String(i === index),
-        class: cls('flex min-h-10 cursor-pointer items-center gap-3 px-2.5 py-1.5 text-[13.5px]', i === index && 'bg-surface-2'),
+        class: cls('flex min-h-10 cursor-pointer items-center gap-3 rounded-sm px-2.5 py-1.5 text-[13.5px]', i === index && 'bg-surface-2'),
         onPointermove: () => { if (index !== i) { index = i; highlight(false); } },
         onClick: () => choose(it),
       },

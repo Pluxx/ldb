@@ -19,7 +19,7 @@ const HISTORY_KEY = 'sql.history';
 const HISTORY_MAX = 200;
 
 const readHistory = () => storage.get(HISTORY_KEY, []) || [];
-const sqlExcerpt = (sql) => h('pre', { class: 'line-clamp-3 whitespace-pre-wrap break-all font-mono text-[11.5px]', dir: 'ltr' }, highlightSql(sql.slice(0, 400)));
+const sqlExcerpt = (sql) => h('pre', { class: 'line-clamp-3 whitespace-pre-wrap break-all font-mono text-xs', dir: 'ltr' }, highlightSql(sql.slice(0, 400)));
 
 /** "db · date · duration · rows · statistics of repeated runs" */
 function historyMeta({ entry: x, stats }) {
@@ -125,7 +125,7 @@ export function createSidePanel({ saved, onOpenSql, onOpenSaved, onCopyLink }) {
     return h('li', { class: 'group relative border-b border-border' },
       h('button', { type: 'button', class: 'block w-full px-3 py-2 text-start hover:bg-surface-2', onClick: () => onOpenSql(sql, db) },
         sqlExcerpt(sql),
-        h('div', { class: 'mt-1 flex items-center gap-2 text-[11px] text-muted' },
+        h('div', { class: 'mt-1 flex items-center gap-2 text-xs text-muted' },
           ok === false ? icon('circle-alert', 'size-3 text-danger') : ok === true ? icon('check', 'size-3 text-success') : null,
           historyMeta(group))),
       h('div', { class: 'absolute end-1 top-1 flex gap-0.5' },
@@ -156,7 +156,7 @@ export function createSidePanel({ saved, onOpenSql, onOpenSaved, onCopyLink }) {
       h('button', { type: 'button', class: 'block w-full px-3 py-2 pe-10 text-start hover:bg-surface-2', title: t('savedQueries.open'), onClick: () => onOpenSaved(e) },
         h('div', { class: 'mb-0.5 truncate text-[13px] font-medium', dir: 'auto' }, e.name),
         sqlExcerpt(e.sql),
-        h('div', { class: 'mt-1 truncate text-[11px] text-muted', dir: 'auto' }, meta)),
+        h('div', { class: 'mt-1 truncate text-xs text-muted', dir: 'auto' }, meta)),
       h('div', { class: 'absolute end-1 top-1' }, more));
   }
 

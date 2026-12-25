@@ -44,17 +44,17 @@ function optionsBox(o, onChange) {
     return h('div', { class: 'flex items-start gap-2' }, cb, h('label', { for: id, class: 'text-[13px] leading-5' }, label,
       help ? h('span', { class: 'block text-xs text-muted' }, help) : null));
   };
-  return h('details', { class: 'border border-border', open: storage.get('diff.optionsOpen', false) || undefined, onToggle: (e) => storage.set('diff.optionsOpen', e.currentTarget.open) },
+  return h('details', { class: 'overflow-hidden rounded-lg border border-border', open: storage.get('diff.optionsOpen', false) || undefined, onToggle: (e) => storage.set('diff.optionsOpen', e.currentTarget.open) },
     h('summary', { class: 'cursor-pointer select-none px-3 py-2 text-[13px] font-medium' }, t('diff.options')),
     h('div', { class: 'grid gap-4 border-t border-border p-3 md:grid-cols-3' },
-      h('fieldset', { class: 'space-y-2' }, h('legend', { class: 'mb-1 text-xs font-semibold uppercase tracking-wide text-muted' }, t('diff.opt.include')),
+      h('fieldset', { class: 'space-y-2' }, h('legend', { class: 'mb-1 text-xs font-semibold text-muted' }, t('diff.opt.include')),
         box('include', 'tables', t('diff.group.table')), box('include', 'views', t('diff.group.view')), box('include', 'routines', t('diff.group.routine')),
         box('include', 'triggers', t('diff.group.trigger')), box('include', 'events', t('diff.group.event'))),
-      h('fieldset', { class: 'space-y-2' }, h('legend', { class: 'mb-1 text-xs font-semibold uppercase tracking-wide text-muted' }, t('diff.opt.ignore')),
+      h('fieldset', { class: 'space-y-2' }, h('legend', { class: 'mb-1 text-xs font-semibold text-muted' }, t('diff.opt.ignore')),
         box('ignore', 'comments', t('diff.opt.comments')), box('ignore', 'auto_increment', t('diff.opt.autoIncrement')),
         box('ignore', 'collation', t('diff.opt.collation')), box('ignore', 'column_order', t('diff.opt.columnOrder')),
         box('ignore', 'definer', t('diff.opt.definer'))),
-      h('fieldset', { class: 'space-y-2' }, h('legend', { class: 'mb-1 text-xs font-semibold uppercase tracking-wide text-muted' }, t('diff.opt.heuristics')),
+      h('fieldset', { class: 'space-y-2' }, h('legend', { class: 'mb-1 text-xs font-semibold text-muted' }, t('diff.opt.heuristics')),
         box(null, 'detect_renames', t('diff.opt.renames'), t('diff.opt.renamesHelp')))));
 }
 
@@ -159,7 +159,7 @@ export function createSetup({ ctx, sides, options, isComparing, onCompare, onRes
     }
     const title = role === 'source' ? t('diff.source') : t('diff.target');
     const help = role === 'source' ? t('diff.sourceHelp') : t('diff.targetHelp');
-    const box = h('fieldset', { class: 'min-w-0 space-y-3 border border-border p-3' },
+    const box = h('fieldset', { class: 'min-w-0 space-y-3 rounded-lg border border-border p-3' },
       h('legend', { class: 'px-1 text-[13px] font-semibold' }, h('span', { class: cls('me-1.5 badge', role === 'source' ? 'badge-accent' : 'badge-warning') }, role === 'source' ? 'A' : 'B'), title),
       h('p', { class: 'text-xs text-muted' }, help),
       h('div', { class: 'min-w-0' }, h('label', { class: 'label', for: ids.conn }, t('diff.connection')), connSel),

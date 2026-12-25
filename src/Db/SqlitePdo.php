@@ -62,6 +62,10 @@ final class SqlitePdo extends PDO
         $i = 0;
         while ($i < $len) {
             $c = $sql[$i];
+            if ($c === "\xEF" && substr($sql, $i, 3) === "\xEF\xBB\xBF") {
+                $i += 3; // SQLite treats a byte order mark as white space, also in front of ATTACH
+                continue;
+            }
             if ($c === "'" || $c === '"' || $c === '`') {
                 $end = $i + 1;
                 while (true) {

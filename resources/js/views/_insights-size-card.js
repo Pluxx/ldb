@@ -47,12 +47,12 @@ function growthCell(name, history) {
 function bar(x, max, label) {
   const w = segments(x, max);
   const seg = (k) => (w[k] > 0 ? h('span', { class: 'block h-full', style: { width: `${w[k]}%`, background: COLORS[k] } }) : null);
-  return h('div', { class: 'flex h-2.5 w-full overflow-hidden bg-surface-2', role: 'img', 'aria-label': label, title: label },
+  return h('div', { class: 'flex h-2.5 w-full overflow-hidden rounded-full bg-surface-3', role: 'img', 'aria-label': label, title: label },
     seg('data'), seg('index'), seg('free'));
 }
 
 const legendItem = (k, label) => h('li', { class: 'flex items-center gap-1.5' },
-  h('span', { class: 'inline-block size-2.5 shrink-0', style: { background: COLORS[k] } }), label);
+  h('span', { class: 'inline-block size-2.5 shrink-0 rounded-full', style: { background: COLORS[k] } }), label);
 
 const columnHeads = () => h('li', { class: cls(ROW, 'hidden border-b border-border py-2 text-xs font-medium text-muted sm:grid') },
   h('span', {}, t('db.col.name')), h('span', { class: 'sm:order-3 text-end' }, t('db.col.size')), h('span', { class: 'sm:order-2' }, t('insights.col.composition')),
@@ -76,7 +76,7 @@ export function sizeCard({ conn, db, schema }, tables, history) {
     h('div', { class: 'order-5 min-w-0 text-end sm:text-start' }, growthEl));
 
   const items = b.items.map((x) => row(
-    h('a', { href: href.table(conn, db, schema, x.name, 'structure'), class: 'block truncate font-medium hover:text-accent', dir: 'auto', title: x.name }, x.name),
+    h('a', { href: href.table(conn, db, schema, x.name, 'structure'), class: 'link block truncate font-medium', dir: 'auto', title: x.name }, x.name),
     x, b.max, growthCell(x.name, history)));
   const others = b.others ? row(h('span', { class: 'block truncate text-muted' }, t('insights.size.others', { n: fmtNumber(b.others.count) })), b.others, b.max, null) : null;
   const totals = row(h('span', { class: 'block truncate font-semibold' }, t('insights.size.total', { n: fmtNumber(b.totals.count) })),
@@ -86,7 +86,7 @@ export function sizeCard({ conn, db, schema }, tables, history) {
   return h('section', { class: 'card overflow-hidden', 'aria-labelledby': 'ins-size' },
     h('div', { class: 'space-y-2 p-4 pb-3' },
       h('div', { class: 'flex flex-wrap items-baseline gap-x-3 gap-y-1' },
-        h('h2', { id: 'ins-size', class: 'me-auto text-[14px] font-semibold' }, t('insights.size.title')),
+        h('h2', { id: 'ins-size', class: 'me-auto text-[15px] font-semibold' }, t('insights.size.title')),
         h('ul', { class: 'flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted', 'aria-label': t('insights.size.legend') },
           legendItem('data', t('insights.size.data')), legendItem('index', t('insights.size.index')), b.hasFree ? legendItem('free', t('insights.size.free')) : null)),
       h('p', { class: 'text-[13px] text-muted' }, t('insights.size.desc')),

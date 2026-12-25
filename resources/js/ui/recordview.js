@@ -10,7 +10,7 @@ import { prettyJson } from '../sql/highlight.js';
 
 /** Boxed value; `followFk` adds a link button to foreign-key values. */
 function valueNode(v, col, followFk) {
-  const box = 'min-w-0 border border-border bg-surface-2/40 px-3 py-2 text-[13px]';
+  const box = 'min-w-0 rounded-lg border border-border bg-surface-2/40 px-3 py-2 text-[13px]';
   if (v === undefined) return h('div', { class: box }, h('span', { class: 'badge badge-null' }, 'DEFAULT'));
   if (v === null) return h('div', { class: box }, h('span', { class: 'badge badge-null' }, 'NULL'));
   if (typeof v === 'object' && v.$binary !== undefined) {
@@ -21,7 +21,7 @@ function valueNode(v, col, followFk) {
   if (isJson) str = prettyJson(str);
   const text = h('span', { class: cls('min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]', isJson && 'font-mono text-[12.5px]'), dir: isJson ? 'ltr' : 'auto' }, str);
   const fk = col.fk && followFk
-    ? h('button', { type: 'button', class: 'hit-24 inline-flex shrink-0 p-0.5 text-info hover:bg-info/10', title: t('grid.followFk', { table: col.fk.table }), 'aria-label': t('grid.followFk', { table: col.fk.table }), onClick: () => followFk(col, v) }, icon('arrow-right', 'size-3.5'))
+    ? h('button', { type: 'button', class: 'hit-24 inline-flex shrink-0 rounded-sm p-0.5 text-info hover:bg-info/10', title: t('grid.followFk', { table: col.fk.table }), 'aria-label': t('grid.followFk', { table: col.fk.table }), onClick: () => followFk(col, v) }, icon('arrow-right', 'size-3.5'))
     : null;
   return h('div', { class: cls(box, 'flex items-start gap-2') }, text, fk);
 }
@@ -85,7 +85,7 @@ export function openRecordView(o) {
       h('div', { class: 'flex min-w-0 items-baseline gap-2' },
         h('span', { class: 'label mb-0 min-w-0 truncate', dir: 'auto' },
           col.primary ? icon('key-round', 'me-1 inline size-3 text-warning') : (col.fk ? icon('link', 'me-1 inline size-3 text-info') : null), col.name),
-        col.type ? h('span', { class: 'min-w-0 truncate font-mono text-[11px] text-subtle', dir: 'ltr' }, String(col.type).toLowerCase()) : null),
+        col.type ? h('span', { class: 'min-w-0 truncate font-mono text-xs text-subtle', dir: 'ltr' }, String(col.type).toLowerCase()) : null),
       valueNode(row[i], col, o.onFkClick ? followFk : null))));
     const n = (o.offset ? o.offset() : 0) + index + 1;
     const total = o.total ? o.total() : count();

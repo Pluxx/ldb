@@ -9,37 +9,7 @@ import { icon } from './icons.js';
 import { openModal } from './modal.js';
 import { t } from '../i18n/index.js';
 import { prettyJson } from '../sql/highlight.js';
-
-const INT = /^(tiny|small|medium|big)?int|^integer|^serial|^bigserial|^year/i;
-const DEC = /^dec|^numeric|^float|^double|^real|^money/i;
-const TEXT = /text|clob|^json|^xml|blob|^long/i;
-
-function enumValues(fullType) {
-  const m = /^(?:enum|set)\s*\((.*)\)\s*$/is.exec(fullType || '');
-  if (!m) return null;
-  const out = [];
-  const re = /'((?:[^']|'')*)'/g;
-  let x;
-  while ((x = re.exec(m[1]))) out.push(x[1].replace(/''/g, "'"));
-  return out;
-}
-
-/** Map a column to an input descriptor. */
-function inputKind(col) {
-  const type = String(col.type || '').toLowerCase();
-  const full = String(col.full_type || col.type || '');
-  if (/^enum/i.test(full)) return { kind: 'enum', options: enumValues(full) || [] };
-  if (/^set/i.test(full)) return { kind: 'set', options: enumValues(full) || [] };
-  if (/^(bool|boolean)$/.test(type) || /^tinyint\(1\)/i.test(full) || type === 'bit') return { kind: 'bool' };
-  if (INT.test(type)) return { kind: 'number', step: '1' };
-  if (DEC.test(type)) return { kind: 'decimal' };
-  if (type === 'date') return { kind: 'date' };
-  if (/^(datetime|timestamp)/.test(type)) return { kind: 'datetime' };
-  if (/^time/.test(type)) return { kind: 'time' };
-  if (/json/.test(type)) return { kind: 'json' };
-  if (TEXT.test(type)) return { kind: 'textarea' };
-  return { kind: 'text' };
-}
+import { emptyMeansDefault, formColumns, inputKind, isReadOnlyColumn, valueToWrite } from './_row-values.js';
 
 /** Text a value starts with in its input (NULL, DEFAULT and binary values: empty). */
 function startText(v, isBinary) {
@@ -76,7 +46,7 @@ function createInput({ kind, options }, text, attrs) {
     case 'datetime':
       return h('input', { ...attrs, class: 'input', type: 'datetime-local', step: '1', value: text.replace(' ', 'T').slice(0, 19) });
     case 'time':
-      return h('input', { ...attrs, class: 'input', type: 'time', step: '1', value: text });
+      return h('input', { ...attrs, class: 'input', type: 'time', step: '1', value: text.slice(0, 8) });
     case 'number':
       return h('input', { ...attrs, class: 'input font-mono', type: 'text', inputmode: 'numeric', value: text, dir: 'ltr' });
     case 'decimal':
@@ -85,8 +55,6 @@ function createInput({ kind, options }, text, attrs) {
       return h('input', { ...attrs, class: 'input', type: 'text', value: text, dir: 'auto', spellcheck: 'false' });
   }
 }
-
-const hasDefault = (col) => !!col.default_kind && col.default_kind !== 'none';
 
 function defaultPlaceholder(col) {
   if (col.auto_increment) return t('rowform.auto');
@@ -103,29 +71,25 @@ function defaultPlaceholder(col) {
  */
 function createField(col, o, fk) {
   const id = uid('rf');
-  const descriptor = inputKind(col);
-  const { kind } = descriptor;
   const current = o.values ? o.values[col.name] : undefined;
   const isBinary = !!current && typeof current === 'object' && current.$binary !== undefined;
   const orig = o.mode === 'duplicate' && col.auto_increment ? undefined : current;
   const origText = startText(orig, isBinary);
-  const omitEmpty = !['edit', 'bulk'].includes(o.mode) && (col.auto_increment || (o.mode === 'insert' && hasDefault(col)));
+  const descriptor = inputKind(col, origText);
+  const { kind } = descriptor;
+  const isLocked = isBinary || isReadOnlyColumn(col);
 
-  const input = createInput(descriptor, origText, { id, name: col.name, 'aria-describedby': `${id}-h`, disabled: isBinary });
-  if (omitEmpty && !origText) input.placeholder = defaultPlaceholder(col);
+  const input = createInput(descriptor, origText, { id, name: col.name, 'aria-describedby': `${id}-h`, disabled: isLocked });
+  const showsDefault = emptyMeansDefault(col, o.mode) && !origText;
+  if (showsDefault && ['enum', 'bool'].includes(kind)) input.options[0].textContent = defaultPlaceholder(col);
+  else if (showsDefault) input.placeholder = defaultPlaceholder(col);
 
-  const nullBox = col.nullable ? h('input', { type: 'checkbox', class: 'checkbox', checked: orig === null && o.mode !== 'insert', 'aria-label': t('rowform.nullFor', { column: col.name }) }) : null;
-  const syncNull = () => { if (nullBox) input.disabled = nullBox.checked || isBinary; };
+  const nullBox = col.nullable && !isReadOnlyColumn(col) ? h('input', { type: 'checkbox', class: 'checkbox', checked: orig === null && o.mode !== 'insert', 'aria-label': t('rowform.nullFor', { column: col.name }) }) : null;
+  const syncNull = () => { if (nullBox) input.disabled = nullBox.checked || isLocked; };
   nullBox?.addEventListener('change', () => { syncNull(); if (!nullBox.checked) input.focus(); });
   syncNull();
 
   const picker = fk && o.fkSearch && ['text', 'number', 'decimal'].includes(kind) ? fkPicker(input, col.name, fk, o.fkSearch) : null;
-
-  let dirty = false;
-  const markDirty = () => { dirty = true; };
-  input.addEventListener('input', markDirty);
-  input.addEventListener('change', markDirty);
-  nullBox?.addEventListener('change', markDirty);
 
   function read() {
     if (nullBox?.checked) return null;
@@ -133,29 +97,11 @@ function createField(col, o, fk) {
     return kind === 'datetime' ? input.value.replace('T', ' ') : input.value;
   }
 
-  /** Edit: only what the user changed. */
-  function changedValue() {
-    const v = read();
-    const changed = v === null ? orig !== null : (orig === null || v !== origText);
-    return changed && dirty ? v : undefined;
+  const startValue = read();
+  function value() {
+    const entered = read();
+    return valueToWrite({ col, mode: o.mode, kind, original: orig, entered, isChanged: entered !== startValue });
   }
-
-  function newValue() {
-    const v = read();
-    // empty + (auto_increment | has a DEFAULT) → omit so the database fills it in
-    if (v === '' && (omitEmpty || hasDefault(col))) return undefined;
-    // empty non-text field without default: NULL when allowed, otherwise let the DB complain
-    if (v === '' && !['text', 'textarea'].includes(kind) && col.nullable) return null;
-    return v;
-  }
-
-  /** Bulk: the start value as it is (inputs drop fractions of a second), else what was entered; empty changes nothing where text isn't allowed. */
-  function bulkValue() {
-    if (!dirty) return orig;
-    const v = read();
-    return v === '' && !['text', 'textarea', 'set'].includes(kind) ? undefined : v;
-  }
-  const valueOf = { edit: changedValue, bulk: bulkValue }[o.mode] || newValue;
 
   const el = h('div', { class: 'grid gap-1' },
     h('div', { class: 'flex items-center gap-2' },
@@ -166,14 +112,16 @@ function createField(col, o, fk) {
     h('p', { id: `${id}-h`, class: 'help font-mono', dir: 'ltr' },
       (col.full_type || col.type || '').toLowerCase(),
       col.auto_increment ? ' · auto_increment' : '',
+      showsDefault && !col.auto_increment && ['date', 'datetime', 'time', 'set'].includes(kind) ? ` · ${defaultPlaceholder(col)}` : '', // no placeholder there
       fk ? ` → ${fk.ref_table}.${fk.ref_columns[0]}` : '',
-      isBinary ? ` · ${t('rowform.binaryReadonly')}` : '',
+      col.generated ? ` · GENERATED (${col.generated})` : '',
+      isBinary ? ` · ${t('rowform.binaryReadonly')}` : isLocked ? ` · ${t('readonly.badge')}` : '',
       col.comment ? ` · ${col.comment}` : ''));
 
   return {
     name: col.name,
     el,
-    value: () => (isBinary ? undefined : valueOf()),
+    value: () => (isLocked ? undefined : value()),
   };
 }
 
@@ -196,8 +144,8 @@ export async function openRowForm(o) {
   const isEdit = o.mode === 'edit' || o.mode === 'bulk';
   const fkByCol = {};
   (o.foreignKeys || []).forEach((fk) => { if (fk.columns.length === 1) fkByCol[fk.columns[0]] = fk; });
-  const fields = o.columns.map((col) => createField(col, o, fkByCol[col.name]));
-  const errorBox = h('div', { class: 'border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger', role: 'alert', hidden: true, dir: 'auto' });
+  const fields = formColumns(o.columns, o.mode).map((col) => createField(col, o, fkByCol[col.name]));
+  const errorBox = h('div', { class: 'rounded-lg bg-danger-soft px-3.5 py-2.5 text-[13px] text-danger', role: 'alert', hidden: true, dir: 'auto' });
   const form = h('form', { class: 'grid gap-4', novalidate: true, onSubmit: (e) => { e.preventDefault(); submit(); } },
     errorBox,
     fields.map((f) => f.el),
@@ -209,7 +157,7 @@ export async function openRowForm(o) {
     title: o.title || t(titles[o.mode], { table: o.table }),
     body: form,
     size: 'lg',
-    actions: [h('button', { type: 'button', class: 'btn btn-ghost', onClick: () => m.close(null) }, t('common.cancel')), submitBtn],
+    actions: [h('button', { type: 'button', class: 'btn', onClick: () => m.close(null) }, t('common.cancel')), submitBtn],
   });
 
   async function submit() {

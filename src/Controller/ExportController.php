@@ -168,11 +168,19 @@ final class ExportController extends AbstractController
     private function zipDownload(ExporterInterface $exporter, array $tables, string $innerName, string $zipName): Response
     {
         $dir = sys_get_temp_dir();
-        $plain = tempnam($dir, 'oph_exp_');
-        $zipPath = tempnam($dir, 'oph_zip_');
+        $plain = tempnam($dir, 'ldb_exp_');
+        $zipPath = tempnam($dir, 'ldb_zip_');
         if ($plain === false || $zipPath === false) {
             throw new ApiException('Could not create a temporary file', 'internal', 500);
         }
+        // Also runs when the visitor cancels the download, unlike the code after the output.
+        register_shutdown_function(static function () use ($plain, $zipPath): void {
+            foreach ([$plain, $zipPath] as $file) {
+                if (is_file($file)) {
+                    @unlink($file);
+                }
+            }
+        });
         try {
             $fh = fopen($plain, 'wb');
             if ($fh === false) {

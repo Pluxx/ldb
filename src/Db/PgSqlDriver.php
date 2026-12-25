@@ -703,7 +703,13 @@ class PgSqlDriver extends AbstractPdoDriver
 
     public function isNumericType(string $type): bool
     {
-        return (bool) preg_match('/^(smallint|integer|bigint|int[248]?|numeric|decimal|real|double precision|float[48]?|money|smallserial|serial|bigserial)\b/i', trim($type));
+        return substr(rtrim($type), -2) !== '[]'
+            && (bool) preg_match('/^(smallint|integer|bigint|int[248]?|numeric|decimal|real|double precision|float[48]?|money|smallserial|serial|bigserial)\b/i', trim($type));
+    }
+
+    public function canCompareNumber(array $col, string $number): bool
+    {
+        return NumberRange::holds((string) $col['type'], $col['length'] ?? null, $number);
     }
 
     public function castToText(string $quotedColumn, array $col): ?string

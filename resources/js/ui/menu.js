@@ -15,6 +15,7 @@ import { icon } from './icons.js';
  * @property {boolean} [danger]
  * @property {boolean} [disabled]
  * @property {boolean} [checked]   renders a check mark column (radio-like menus)
+ * @property {boolean} [toggle]    `checked` is a switch of its own, not one choice of several
  * @property {string} [hint]       right-aligned hint, e.g. a shortcut
  * @property {boolean} [separator] horizontal rule
  * @property {string} [header]     non-interactive group heading
@@ -43,7 +44,7 @@ export function openMenu(anchor, items, opts = {}) {
   const hasChecks = items.some((it) => it.checked !== undefined);
   const buttons = [];
   const menu = h('div', {
-    class: 'popover menu fixed z-[90] max-h-[min(70dvh,480px)] overflow-auto p-1 text-[13px]',
+    class: 'popover menu fixed z-[90] max-h-[min(70dvh,480px)] overflow-auto py-1 text-[13px]',
     role: 'menu',
     'aria-label': opts.label,
     tabindex: '-1',
@@ -52,14 +53,14 @@ export function openMenu(anchor, items, opts = {}) {
 
   for (const it of items) {
     if (it.separator) { menu.appendChild(h('div', { class: 'my-1 h-px bg-border', role: 'separator' })); continue; }
-    if (it.header) { menu.appendChild(h('div', { class: 'px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted', role: 'presentation', dir: 'auto' }, it.header)); continue; }
+    if (it.header) { menu.appendChild(h('div', { class: 'px-3 pb-1 pt-2 text-xs font-medium text-subtle', role: 'presentation', dir: 'auto' }, it.header)); continue; }
     const content = [
-      hasChecks ? h('span', { class: 'flex w-4 justify-center' }, it.checked ? icon('check', 'text-accent') : null) : null,
+      hasChecks ? h('span', { class: 'flex w-4 justify-center' }, it.checked ? icon('check') : null) : null,
       it.icon ? icon(it.icon) : null,
       h('span', { class: 'min-w-0 flex-1 truncate', dir: it.dir, lang: it.lang }, it.label),
       it.hint ? h('span', { class: 'ms-4 text-xs text-muted' }, it.hint) : null,
     ];
-    const role = it.checked !== undefined ? 'menuitemradio' : 'menuitem';
+    const role = it.checked === undefined ? 'menuitem' : it.toggle ? 'menuitemcheckbox' : 'menuitemradio';
     const btn = it.href && !it.disabled
       ? h('a', { href: it.href, class: cls('menu-item', it.danger && 'is-danger'), role, tabindex: '-1', 'aria-checked': it.checked !== undefined ? String(!!it.checked) : null, onClick: () => close() }, content)
       : h('button', {

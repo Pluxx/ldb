@@ -71,7 +71,7 @@ export function createCompletionPopup(o) {
     },
     h('span', { class: 'min-w-0 flex-1 truncate' }, it.text),
     h('kbd', { class: 'kbd ac-tab', 'aria-hidden': 'true' }, 'Tab'),
-    h('span', { class: cls('font-sans text-[11px]', KIND_CLS[it.kind]) }, it.detail ? `${kindLabel(it.kind)} · ${it.detail}` : kindLabel(it.kind)))));
+    h('span', { class: cls('font-sans text-xs', KIND_CLS[it.kind]) }, it.detail ? `${kindLabel(it.kind)} · ${it.detail}` : kindLabel(it.kind)))));
     popup.scrollTop = 0;
     ta.setAttribute('aria-activedescendant', `${listId}-${index}`);
   }

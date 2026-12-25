@@ -18,7 +18,7 @@ import { highlightSql } from '../sql/highlight.js';
 import { buildScript, scriptFilename } from '../diff/plan.js';
 import { sideName } from './_diff-result.js';
 
-const WARN_KIND = { drop_table: 'danger', drop_column: 'danger', narrowing: 'danger', not_null_nulls: 'danger', not_null: 'warning', fk_dropped: 'warning', fk_missing_table: 'warning', generated_unsupported: 'warning', definition_missing: 'warning' };
+const WARN_KIND = { drop_table: 'danger', drop_column: 'danger', narrowing: 'danger', not_null_nulls: 'danger', not_null: 'warning', fk_dropped: 'warning', fk_missing_table: 'warning', generated_unsupported: 'warning', partitioning_unsupported: 'warning', definition_missing: 'warning' };
 
 function scriptText(plan, r) {
   return buildScript(plan, {
@@ -36,7 +36,7 @@ function scriptText(plan, r) {
 
 /** Outcome of every executed statement. */
 function statementResults(res) {
-  return h('ol', { class: 'divide-y divide-border border border-border text-[12.5px]', 'aria-label': t('diff.apply.results') },
+  return h('ol', { class: 'divide-y divide-border rounded-lg border border-border text-[12.5px]', 'aria-label': t('diff.apply.results') },
     res.results.map((x, i) => h('li', { class: 'flex items-start gap-2 px-3 py-1.5' },
       x.error ? icon('circle-x', 'mt-0.5 text-danger') : icon('circle-check', 'mt-0.5 text-success'),
       h('span', { class: 'sr-only' }, x.error ? t('diff.apply.statementFailed') : t('diff.apply.statementOk')),
@@ -86,14 +86,14 @@ export function createScriptPanel(compareAgain) {
     const ro = isReadOnly(target.conn);
     const text = () => scriptText(plan, r); // carries the current time
     const n = plan.statements.filter((s) => !s.tx_control).length;
-    const pre = h('pre', { class: 'max-h-[60vh] overflow-auto border border-border bg-surface-2 p-3 font-mono text-[12px] leading-relaxed', dir: 'ltr', tabindex: '0', 'aria-label': t('diff.script.title') });
+    const pre = h('pre', { class: 'max-h-[60vh] overflow-auto rounded-lg border border-border bg-surface-2 p-3 font-mono text-xs leading-relaxed', dir: 'ltr', tabindex: '0', 'aria-label': t('diff.script.title') });
     pre.appendChild(highlightSql(text()));
     const warnings = (plan.warnings || []).map((w) => callout(WARN_KIND[w.code] || 'info', t(`diff.warn.${w.code}`, w.params || {})));
     const applyBtn = ro ? null : h('button', { type: 'button', class: 'btn btn-danger btn-sm', disabled: !n || status, onClick: () => applyDialog() }, icon('play'), t('diff.apply.button'));
     setChildren(box,
       h('div', { class: 'flex flex-wrap items-center gap-2' },
         h('div', { class: 'me-auto min-w-0' },
-          h('h2', { id: 'diff-script-h', class: 'text-[14px] font-semibold' }, t('diff.script.title')),
+          h('h2', { id: 'diff-script-h', class: 'text-[15px] font-semibold' }, t('diff.script.title')),
           h('p', { class: 'text-xs text-muted' }, t('diff.script.count', { n: fmtNumber(n), db: r.target.db }))),
         h('button', { type: 'button', class: 'btn btn-sm', onClick: async () => { await copyText(text()); toast.success(t('common.copied')); } }, icon('copy'), t('common.copy')),
         h('button', { type: 'button', class: 'btn btn-sm', onClick: () => downloadText(scriptFilename(r.source.db, r.target.db), text(), 'application/sql;charset=utf-8') }, icon('download'), t('diff.script.download')),
@@ -126,7 +126,7 @@ export function createScriptPanel(compareAgain) {
     const input = h('input', {
       id: inputId, class: 'input font-mono', autocomplete: 'off', spellcheck: 'false', dir: 'auto',
       onInput: () => { applyBtn.disabled = input.value !== targetName; },
-      onKeydown: (e) => { if (e.key === 'Enter' && !applyBtn.disabled) applyBtn.click(); },
+      onKeydown: (e) => { if (e.key === 'Enter' && !applyBtn.disabled) { e.preventDefault(); applyBtn.click(); } },
     });
     const destructive = changes.filter((c) => c.destructive && selected.has(c.id)).length;
     const m = openModal({
@@ -140,7 +140,7 @@ export function createScriptPanel(compareAgain) {
           radio('none', t('diff.apply.none'), t('diff.apply.noneHelp'))),
         h('div', { class: 'mt-4' }, h('label', { class: 'label', for: inputId }, t('modal.typeToConfirm', { text: targetName })), input),
       ].filter(Boolean),
-      actions: [h('button', { type: 'button', class: 'btn btn-ghost', onClick: () => m.close() }, t('common.cancel')), applyBtn],
+      actions: [h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, t('common.cancel')), applyBtn],
       initialFocus: input,
     });
     applyBtn.addEventListener('click', async () => {

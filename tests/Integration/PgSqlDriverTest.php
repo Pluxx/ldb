@@ -187,6 +187,22 @@ final class PgSqlDriverTest extends TestCase
         $this->assertSame('Alice', $fk[0]['label']);
     }
 
+    /** A search or LIKE filter finds rows instead of failing on columns of other types. */
+    public function testSearchAndLikeOnEveryType(): void
+    {
+        $d = self::$d;
+        $d->pdo()->exec("CREATE TABLE kinds (id int PRIMARY KEY, small smallint, list int[], amount numeric(6,2), ratio float8, single real, cost money, code uuid, made timestamp);
+            INSERT INTO kinds VALUES (1, 5, '{51,6}', 1.5, 1.5, 1.5, 1.5, '11111111-1111-1111-1111-111111111111', '2024-01-02 03:04:05'), (2, 7, NULL, 7, 7, 7, 7, NULL, NULL)");
+        $found = static fn(array $opts): array => array_column($d->browse('kinds', $opts)['rows'], 0);
+        foreach (['5' => [1], '51' => [1], '1.5' => [1], '7' => [2], '99999999999' => [], '1e999' => [], '1e-400' => [], '-5' => []] as $term => $ids) {
+            $this->assertSame($ids, $found(['search' => (string) $term]), (string) $term);
+        }
+        foreach (['id' => '1%', 'code' => '1111%', 'made' => '2024%'] as $column => $pattern) {
+            $this->assertSame([1], $found(['filters' => [['column' => $column, 'op' => 'LIKE', 'value' => $pattern]]]), $column);
+        }
+        $d->dropTable('kinds');
+    }
+
     public function testQueryAndExplain(): void
     {
         $d = self::$d;

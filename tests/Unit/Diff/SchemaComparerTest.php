@@ -6,6 +6,7 @@ namespace Ldb\Tests\Unit\Diff;
 
 use Ldb\Diff\Normalizer;
 use Ldb\Diff\SchemaComparer;
+use Ldb\Diff\SchemaSnapshot;
 use PHPUnit\Framework\TestCase;
 
 final class SchemaComparerTest extends TestCase
@@ -20,6 +21,21 @@ final class SchemaComparerTest extends TestCase
             $out[$c['id']] = $c;
         }
         return $out;
+    }
+
+    public function testPartitioningIsComparedWithoutLayoutButWithItsValues(): void
+    {
+        $table = static fn(string $partitioning): SchemaSnapshot => self::snap([self::table('t', [self::col('a', 'int')], [], [], ['partitioning' => $partitioning])]);
+        $compare = static fn(string $a, string $b): array => array_column((new SchemaComparer())->compare($table($a), $table($b)), 'fields');
+        $this->assertSame([], $compare("PARTITION BY LIST (a)\n(PARTITION `p` VALUES IN ('a b'))", "PARTITION BY LIST (a) (PARTITION p VALUES IN ('a b'))"));
+        $this->assertSame([['partitioning']], $compare("(PARTITION p VALUES IN ('a b'))", "(PARTITION p VALUES IN ('ab'))"));
+    }
+
+    public function testCheckOfARenamedColumnIsNoDifference(): void
+    {
+        $table = static fn(string $column): SchemaSnapshot => self::snap([self::table('t', [self::col($column, 'int', null, ['attributes' => ['check' => "`$column` > 0"]])])]);
+        $changes = (new SchemaComparer())->compare($table('m'), $table('n'), ['detect_renames' => true]);
+        $this->assertSame(['column_renamed:t:m'], array_column($changes, 'id'));
     }
 
     public function testDetectsAllKindsOfChanges(): void
@@ -158,6 +174,25 @@ final class SchemaComparerTest extends TestCase
         $this->assertSame(['index_changed:t:PRIMARY'], array_column((new SchemaComparer())->compare($s, $t), 'id'));
         $this->assertSame(['index_added:t:PRIMARY'], array_column((new SchemaComparer())->compare($s, $u), 'id'));
         $this->assertSame(['index_removed:t:PRIMARY'], array_column((new SchemaComparer())->compare($u, $s), 'id'));
+    }
+
+    public function testLessCommonAttributesAreDifferences(): void
+    {
+        $target = self::table('t', [self::col('a', 'int')], [self::pk(['a']), self::ix('ix', ['a'])], [self::fk('fk', ['a'], 'u', ['id'])]);
+        $source = $target;
+        $source['columns'][0]['attributes'] = ['invisible' => true, 'srid' => null, 'check' => '`a` >  1'];
+        $source['indexes'][0]['desc'] = [true];
+        $source['indexes'][1]['invisible'] = true;
+        $source['foreign_keys'][0]['deferrable'] = 'DEFERRABLE';
+        $source['options']['partitioning'] = 'PARTITION BY HASH (`a`)';
+        $changes = array_column((new SchemaComparer())->compare(self::snap([$source]), self::snap([$target])), null, 'id');
+        $this->assertSame(
+            ['column_changed:t:a', 'index_changed:t:PRIMARY', 'index_changed:t:ix', 'fk_changed:t:fk', 'option_changed:t:t'],
+            array_keys($changes),
+        );
+        $this->assertSame(['attributes'], $changes['column_changed:t:a']['fields']);
+        $this->assertStringEndsWith('INVISIBLE CHECK (`a` > 1)', $changes['column_changed:t:a']['after']['definition']);
+        $this->assertSame('UNIQUE (a DESC)', $changes['index_changed:t:PRIMARY']['after']['definition']);
     }
 
     public function testIndexesMatchedByDefinitionWhenNamesAreGenerated(): void

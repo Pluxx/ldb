@@ -162,7 +162,7 @@ export default {
         },
         rowOffset: () => (state.page - 1) * state.pageSize(),
         rowTotal: () => state.result?.total,
-        editable: (col) => state.canWrite() && !!col,
+        editable: (col) => state.canWrite() && !!col && !col.read_only,
         onEdit: async (di, ci, value, orig) => {
           if (edits.isBatch()) { edits.editCell(di, ci, orig); return; }
           await api('table.update', { ...base, key: state.keyOf(orig), values: { [state.result.columns[ci].name]: value } });
@@ -267,10 +267,22 @@ export default {
     }
 
     // ----- row actions
-    async function rowForm(mode) {
-      if (ro) return;
-      let info;
-      try { info = await getTableInfo(conn, db, schema, table); } catch (e) { toastError(e); return; }
+    let isFormOpen = false; // or about to open: a double click asks twice while the columns are loading
+
+    /** Open one form at a time with the columns of the table; nothing once the view is left. */
+    async function withTableInfo(openForm) {
+      if (ro || isFormOpen) return;
+      isFormOpen = true;
+      try {
+        const info = await getTableInfo(conn, db, schema, table);
+        if (myGen === gen) await openForm(info);
+      } catch (e) { toastError(e); } finally { isFormOpen = false; }
+    }
+
+    const rowForm = (mode) => withTableInfo((info) => openRow(mode, info));
+    const setInRows = (rows, ci, value) => withTableInfo((info) => openSetInRows(info, rows, ci, value));
+
+    async function openRow(mode, info) {
       const di = state.selection[0];
       const row = mode === 'insert' ? null : state.rows()[di];
       if (mode !== 'insert' && !row) return;
@@ -298,10 +310,8 @@ export default {
     }
 
     /** Set one column to the same value in several rows, starting from the clicked cell's value. */
-    async function setInRows(rows, ci, value) {
+    async function openSetInRows(info, rows, ci, value) {
       const { name } = state.result.columns[ci];
-      let info;
-      try { info = await getTableInfo(conn, db, schema, table); } catch (e) { toastError(e); return; }
       const staged = edits.isBatch();
       const res = await openRowForm({
         mode: 'bulk', table, title: t('browse.setSelected', { column: name }),
@@ -337,7 +347,7 @@ export default {
     function rowMenuItems(idx, ci, value) {
       const column = state.result.columns[ci];
       const settable = idx.filter((di) => !edits.isDeleted(di));
-      const canSetInRows = settable.length > 1 && state.canWrite() && !column.primary && !value?.$binary;
+      const canSetInRows = settable.length > 1 && state.canWrite() && !column.primary && !column.read_only && !value?.$binary;
       const single = idx.length === 1;
       const allDeleted = idx.length > 0 && idx.every((di) => edits.isDeleted(di));
       return [
@@ -379,6 +389,7 @@ export default {
       try {
         const res = await api('table.browse', { ...base, page: state.page, last_page: opts.lastPage || undefined, per_page: state.perPage, order: state.order, filters: state.filters, search: state.search || undefined, run_id: runId }, { signal: my.signal });
         if (my !== abort) return;
+        if (opts.quiet && autoRefresh.isPaused()) return; // edited meanwhile: showing the answer would drop the changes
         if (state.page > 1 && !res.rows.length && !opts.lastPage) return load({ ...opts, lastPage: true }); // past the end (link, estimate, deleted rows)
         if (opts.lastPage) {
           state.page = res.page;
@@ -386,7 +397,7 @@ export default {
         } else if (res.total_estimated && state.counted !== null) res.total = state.counted;
         showResult(res, opts);
       } catch (e) {
-        showLoadError(e, opts);
+        if (e.code !== 'aborted' || my === abort) showLoadError(e, opts); // else replaced by a newer load
       } finally {
         if (my === abort) {
           grid.setLoading(false);
@@ -399,7 +410,7 @@ export default {
     function showResult(res, { selectKeys, quiet }) {
       state.result = res;
       const moved = !!shown && shown.page !== state.page; // another page starts at its first row
-      shown = { page: state.page, perPage: state.perPage, order: state.order };
+      shown = { page: state.page, perPage: state.perPage, order: state.order, filters: state.filters, search: state.search };
       state.selection = [];
       grid.setEmptyMessage(null);
       state.pending.reset(res.rows, { columns: state.columnNames(), primaryKey: res.primary_key || [] });
@@ -420,8 +431,8 @@ export default {
     }
 
     function showLoadError(e, { quiet }) {
-      if (e.code === 'aborted' || e.code === 'auth_required') return; // session expiry: app.js shows it and goes to login
-      if (e.code === 'cancelled') { toast.info(t('browse.loadStopped')); restoreShown(t('browse.loadStopped')); return; }
+      if (e.code === 'auth_required') return; // session expiry: app.js shows it and goes to login
+      if (e.code === 'cancelled' || e.code === 'aborted') { toast.info(t('browse.loadStopped')); restoreShown(t('browse.loadStopped')); return; }
       if (quiet && autoRefresh.isOn()) { autoRefresh.turnOff(); toastError(e, t('browse.autoStopped')); return; }
       toastError(e, t('browse.loadFailed'));
       if (!quiet) restoreShown(t('browse.loadFailed'));
@@ -432,6 +443,10 @@ export default {
       state.page = shown.page;
       state.perPage = shown.perPage;
       state.order = shown.order;
+      state.filters = shown.filters; // the filter form keeps the draft, so it can be corrected
+      state.search = shown.search;
+      filters.updateCount();
+      toolbar.syncSearch();
       pager.syncSize();
       grid.setData({ rows: state.rows(), sort: state.order });
       pager.update();

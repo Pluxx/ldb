@@ -21,7 +21,7 @@ export function createLinkMode({ svg, relate }) {
   let on = false;
   let source = null; // {n, col}
   let moving = null; // table waiting for its new place
-  const hint = h('div', { class: 'pointer-events-none absolute inset-x-0 top-3 mx-auto w-fit max-w-[calc(100%-2rem)] border border-border bg-surface px-3 py-1.5 text-[12.5px] shadow-pop', role: 'status', hidden: true, dir: 'auto' });
+  const hint = h('div', { class: 'pointer-events-none absolute inset-x-0 top-3 mx-auto popover w-fit max-w-[calc(100%-2rem)] px-3 py-1.5 text-[12.5px]', role: 'status', hidden: true, dir: 'auto' });
   const button = h('button', { type: 'button', class: 'btn btn-sm', 'aria-pressed': 'false', title: t('erd.linkModeHint'), onClick: () => set(!on) }, icon('link'), h('span', { class: 'hidden md:inline' }, t('erd.linkMode')));
 
   const markSource = (marked) => source?.n.rows.get(source.col)?.el.classList.toggle('is-src', marked);

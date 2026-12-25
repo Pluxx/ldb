@@ -1,10 +1,11 @@
 // Accessibility crawl: opens every screen of a demo database, presses every button that opens something (dialog, menu,
-// tab) and checks each state in both themes: axe (WCAG 2.0-2.2 A/AA), text contrast, square corners.
+// tab) and checks each state in both themes: axe (WCAG 2.0-2.2 A/AA), text contrast, corners of the design scale.
 // Writing API calls are blocked, except the SQL Server run, which creates and drops its own database "ldb_a11y".
 // Slow (10-20 minutes per engine), so it is run by hand. See docs/WCAG-HANDOFF.md.
 //   ENG=mariadb|mysql|pgsql|sqlite|sqlsrv [W=workers] [B=http://host/] node tests/a11y/crawl.mjs
 import { chromium } from '@playwright/test';
 import Axe from '@axe-core/playwright';
+import { oddCorners } from './corners.mjs';
 const E=process.env.ENG; const B=process.env.B||(E==='sqlsrv'?'http://localhost:8098/':'https://ldb.ddev.site/');
 const LOGIN={sqlsrv:{driver:'sqlsrv',preset:'mssql',user:'sa',password:'Ldb_Passw0rd!'},mariadb:{driver:'mysql',preset:'mariadb',user:'root',password:'root'},mysql:{driver:'mysql',preset:'mysql',user:'root',password:'root'},pgsql:{driver:'pgsql',preset:'pgsql',user:'postgres',password:'postgres'},sqlite:{driver:'sqlite',file:'/var/www/html/var/sqlite/demo.sqlite',password:'sqlite'}}[E];
 const own=E==='sqlsrv'; const db=own?'ldb_a11y':E==='sqlite'?'main':'ldb_demo'; const seg=own?`${db}@dbo`:E==='pgsql'?`${db}@public`:db; const T='orders',D=`db/${seg}`;
@@ -18,12 +19,11 @@ const probe=()=>{const cv=document.createElement('canvas');cv.width=cv.height=1;
  const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
  while(w.nextNode()){const t=w.currentNode;if(!t.data.trim())continue;const e=t.parentElement;if(!e.checkVisibility({opacityProperty:true,visibilityProperty:true})||e.closest('style,script,option,.sr-only,svg,:disabled,[aria-disabled=true]'))continue;let op=1;const st=[];for(let x=e;x;x=x.parentElement){const c=getComputedStyle(x);st.push(c.backgroundColor);op*=+c.opacity}
   const b=st.reverse().reduce((b,c)=>over(c,b),[255,255,255]);const cs=getComputedStyle(e);if(cs.color==='rgba(0, 0, 0, 0)')continue;let f=over(cs.color,b);f=f.map((v,i)=>v*op+b[i]*(1-op));const [x,y]=[L(f),L(b)].sort((p,q)=>q-p);const r=(x+.05)/(y+.05);if(r<4.5)out.push(`LOWCONTRAST ${r.toFixed(1)} ${e.tagName}.${String(e.className).slice(0,60)} "${t.data.trim().slice(0,20)}"`)}
- for(const e of document.querySelectorAll('body *')){if(!e.getClientRects().length)continue;for(const p of [null,'::before','::after']){const s=getComputedStyle(e,p);if(p&&s.content==='none')continue;if(['TopLeft','TopRight','BottomLeft','BottomRight'].some(k=>!/^0(px|%)?( 0(px|%)?)?$/.test(s[`border${k}Radius`]))){out.push('RADIUS '+e.tagName+'.'+String(e.className).slice(0,50));break}}}
  return [...new Set(out)]};
 async function check(p,where){checked++;for(const th of ['light','dark']){await p.evaluate(t=>document.documentElement.setAttribute('data-theme',t),th);await p.waitForTimeout(250);
  const a=await new Axe({page:p}).options({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']},rules:{'label-content-name-mismatch':{enabled:true}}}).analyze();
  for(const v of a.violations)for(const n of v.nodes.slice(0,3))add(`${where} ${th}`,`${v.id} ${n.html.slice(0,170)} :: ${(n.any[0]?.message||n.all[0]?.message||n.none[0]?.message||'').slice(0,120)}`);
- for(const x of await p.evaluate(probe))add(`${where} ${th}`,x);}
+ for(const x of [...await p.evaluate(probe),...(await p.evaluate(oddCorners)).map(e=>'RADIUS '+e)])add(`${where} ${th}`,x);}
 }
 const br=await chromium.launch();
 const cx0=await br.newContext({ignoreHTTPSErrors:true});
@@ -42,7 +42,7 @@ async function worker(){const cx=await br.newContext({ignoreHTTPSErrors:true,vie
   const labels=await p.locator(sel).evaluateAll(es=>es.map(e=>(e.getAttribute('aria-label')||e.textContent||'').trim().replace(/\s+/g,' ')));
   for(let i=0;i<labels.length;i++){const key=(r.split('?')[0])+'|'+labels[i].replace(/\d+|(?<= )\S*_\S*/g,'#');if(seen.has(key)||/^(Log out|Switch connection.*)$/.test(labels[i])&&seen.has('hdr'+labels[i])||/^Log out$/.test(labels[i]))continue;seen.add(key);seen.add('hdr'+labels[i]);
    try{const b=p.locator(sel).nth(i);if(!(await b.count()))continue;const url=p.url();await b.click({timeout:2500});await p.waitForTimeout(350);
-    const t=await top();const toast=(await p.locator('.animate-toast').allInnerTexts()).join('/').replace(/\s+/g,' ').slice(0,60);const tag=`${r} > ${labels[i].slice(0,40)}${t?` [${t}]`:''}${toast?` {toast ${toast}}`:''}`;
+    const t=await top();const toast=(await p.locator('.toast').allInnerTexts()).join('/').replace(/\s+/g,' ').slice(0,60);const tag=`${r} > ${labels[i].slice(0,40)}${t?` [${t}]`:''}${toast?` {toast ${toast}}`:''}`;
     await check(p,tag);
     if(t.startsWith('menu')){const items=await p.getByRole('menuitem').count();for(let k=0;k<items;k++){const lab=(await p.getByRole('menuitem').nth(k).innerText().catch(()=>'')).trim();const kk='mi|'+r.split('?')[0]+'|'+lab;if(!lab||seen.has(kk)||/isconnect/.test(lab))continue;seen.add(kk);
       await p.getByRole('menuitem').nth(k).click().catch(()=>{});await p.waitForTimeout(400);const t2=await top();if(t2.startsWith('dialog'))await check(p,`${tag} > ${lab} [${t2}]`);

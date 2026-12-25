@@ -232,4 +232,73 @@ final class ApplyChangesTest extends TestCase
         }
         $this->assertCount(3, $this->names(), 'validation errors execute nothing');
     }
+
+    /** @dataProvider engines */
+    public function testFloatsKeepAllDigits(string $engine): void
+    {
+        $d = $this->boot($engine);
+        $d->pdo()->exec('ALTER TABLE ' . $d->quoteTable($this->table) . ' ADD ratio ' . ($engine === 'MYSQL' || $engine === 'MARIADB' ? 'DOUBLE' : 'FLOAT'));
+        $exact = 0.1234567890123456;
+        $res = $d->applyRowChanges($this->table, [['op' => 'update', 'key' => ['id' => 1], 'values' => ['ratio' => $exact]]]);
+        $this->assertStringContainsString('0.1234567890123456', $res['sql'][0]);
+        $this->assertSame($exact, (float) $d->fetchValue('SELECT ratio FROM ' . $d->quoteTable($this->table) . ' WHERE id = 1'));
+        $this->assertSame(1, $d->browse($this->table, ['filters' => [['column' => 'ratio', 'op' => '=', 'value' => $exact]]])['total']);
+    }
+
+    /**
+     * @testWith ["MYSQL"]
+     *           ["MARIADB"]
+     */
+    public function testBitColumnsTakeNumbers(string $engine): void
+    {
+        $d = $this->boot($engine);
+        $d->dropTable($this->table);
+        $this->table .= '_bit';
+        $qt = $d->quoteTable($this->table);
+        $d->pdo()->exec("CREATE TABLE $qt (id INT AUTO_INCREMENT PRIMARY KEY, flag BIT(1), mask BIT(8), wide BIT(64))");
+        $d->pdo()->exec("INSERT INTO $qt () VALUES (), ()");
+        $all = '18446744073709551615';
+        $res = $d->applyRowChanges($this->table, [
+            ['op' => 'update', 'key' => ['id' => 1], 'values' => ['mask' => '5']],
+            ['op' => 'insert', 'values' => ['flag' => '1', 'mask' => null, 'wide' => $all]],
+            ['op' => 'update', 'key' => ['id' => 2], 'values' => ['wide' => '9223372036854775808']],
+        ]);
+        $this->assertStringContainsString('`mask` = 5 ', $res['sql'][0]);
+        $rows = $d->fetchAll('SELECT flag + 0 AS flag, mask + 0 AS mask, CAST(wide + 0 AS CHAR) AS wide FROM ' . $qt . ' ORDER BY id');
+        $this->assertEquals([
+            ['flag' => null, 'mask' => 5, 'wide' => null],
+            ['flag' => null, 'mask' => null, 'wide' => '9223372036854775808'],
+            ['flag' => 1, 'mask' => null, 'wide' => $all],
+        ], $rows);
+
+        $d->updateRow($this->table, ['id' => 1], ['wide' => '-2']);
+        $this->assertSame('18446744073709551614', $d->fetchValue('SELECT CAST(wide + 0 AS CHAR) FROM ' . $qt . ' WHERE id = 1'));
+
+        $this->expectException(ApiException::class);
+        $this->expectExceptionMessage('BIT: a whole number is expected');
+        $d->updateRow($this->table, ['id' => 1], ['mask' => 'abc']);
+    }
+
+    /** Rows changed by a trigger, and the rows it selects, don't count. */
+    public function testSqlServerTriggersDoNotCount(): void
+    {
+        $d = $this->boot('SQLSRV');
+        $qt = $d->quoteTable($this->table);
+        $d->pdo()->exec('CREATE TRIGGER ' . $d->quoteIdentifier('tr_' . $this->table) . ' ON ' . $qt . ' AFTER INSERT, UPDATE, DELETE AS '
+            . "BEGIN UPDATE $qt SET note = 'touched' WHERE code IN ('c2', 'c3'); SELECT 'noise' AS x; END");
+        $res = $d->applyRowChanges($this->table, [
+            ['op' => 'update', 'key' => ['id' => 2], 'values' => ['name' => 'Bea']],
+            ['op' => 'insert', 'values' => ['name' => 'Dee', 'code' => 'c4']],
+            ['op' => 'insert', 'values' => ['id' => 50, 'name' => 'Eve', 'code' => 'c5']],
+            ['op' => 'delete', 'key' => ['id' => 1]],
+        ]);
+        $this->assertSame([1, 1, 1, 1], $res['affected']);
+        $this->assertSame([null, '4', '50', null], $res['insert_ids']);
+        $this->assertSame([2 => 'Bea', 3 => 'Cid', 4 => 'Dee', 50 => 'Eve'], $this->names());
+        $this->assertSame(1, $d->updateRow($this->table, ['id' => 3], ['name' => 'Cyd']));
+        $this->assertSame(1, $d->deleteRows($this->table, [['id' => 3]]));
+
+        $this->expectExceptionMessage('Row not found');
+        $d->applyRowChanges($this->table, [['op' => 'delete', 'key' => ['id' => 99]]]);
+    }
 }

@@ -6,7 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
+This release closes several security holes, see **Security**. Please upgrade, above all if you use SQLite or read-only connections to PostgreSQL or SQL Server.
+
 ### Added
+- **Installer:** `ldb-installer.php`, one file that contains the whole release. Upload it, open it in the browser and choose the database servers; it also upgrades an existing copy and keeps its configuration. A code from a file on the server protects it, and it deletes itself afterwards. It also runs on the command line.
+- **Setup:** `bin/setup` can set up SQLite (folder and password hash).
+- Imports up to 64 MB work without changing `php.ini` where the server reads `public/.user.ini` or `public/.htaccess` (PHP's default is 2 MB).
 - **DDEV:** optional SQL Server 2022 with `ddev sqlserver on|off` (pdo_sqlsrv and pdo_dblib in the web image, preset, integration tests); SQL Server integration tests now cover statistics, insights, cancel, settings, import/export and privileges.
 - **DDEV environment** (`ddev start`, `ddev ldb-test`) with MariaDB, MySQL, PostgreSQL and SQLite demo databases; `LDB_CONFIG_FILE` selects the config file.
 - **Browse:** show/hide columns (remembered per table), record view with previous/next and keyboard navigation, auto-refresh (5/15/30/60 s, pauses while editing or hidden), a **Stop** button for slow pages and counts, and statistics for selected cells (count, sum, average, min, max).
@@ -36,16 +43,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **F1** shows the most important keyboard shortcuts.
 
 ### Changed
+- PostgreSQL and SQLite dumps contain triggers only with "Include routines, triggers and events", as on the other servers.
+- CSV exports mark binary cells with `base64:`. The CSV import removes the apostrophe that protects cells starting with `=`, `+`, `-` or `@` from being run as formulas.
+- **Login:** the first server of the configuration is chosen on the first visit. When a login fails, the page says in plain words whether the server does not answer or the user name or password is wrong.
+- A new database opens after it was created. Questions about destructive actions start on "Cancel". The insert form shows the default values of lists and dates.
 - **Build:** the mock API for UI work without PHP (`?mock=1`) is only in the development build (`npm run dev`), no longer in releases.
 - Smaller downloads: only the selected language is loaded (the other 19 languages also fetched the English texts, about 110 KB), and the login status is requested at the same time. The command palette is loaded when it is first needed, and unused CSS is gone.
 - SQL editor: labels make way before the toolbar wraps onto a second row. Column headers and the Search tab shorten the type before the column name.
 - System databases (`mysql`, `information_schema`, `master` …) no longer offer "Drop database".
-- **New logo:** an L that holds two records, in the top bar, on the login page and as the browser tab icon.
-- **New design:** square corners everywhere, white in the light and very dark grey in the dark theme, with dark red as the only accent colour; ruled and quietly banded tables, index-card tabs, drawn check boxes and radio buttons, and outlined buttons for destructive actions. New light and dark palettes, also for SQL highlighting, charts, the ER diagram (including its SVG/PNG export), the favicon and the sign-on error page.
+- **New logo:** an L that holds two records on a rounded dark blue square, in the sidebar, on the login page and as the browser tab icon.
+- **New design, shared with the hosting panel BulwarkCP:** quiet white sheets on a grey page (dark grey in the dark theme), rounded corners, near-black buttons and links, and colour only where something needs attention. States that are fine show a green sign and a grey word. New light and dark palettes, also for SQL highlighting, charts, the ER diagram (including its SVG/PNG export), the installer and the sign-on error page; drawn check boxes and radio buttons, and outlined buttons for destructive actions.
+- **Sidebar:** always dark and as high as the window, with the logo and the version at its top. **Toggle sidebar** closes it to a narrow rail with a search button; the choice and the width are remembered.
+- **Fonts:** Noto Sans and Noto Sans Mono from your own server (45 KB for English; other scripts load only when a page shows them), so LDB looks the same on every system. Vietnamese, Hebrew, Hindi, Bengali, Chinese, Japanese and Korean keep the system fonts.
 - **Accessibility:** WCAG 2.2 AA on every screen in both themes. Text contrast is at least 4.5:1 and control edges at least 3:1; there is one solid focus ring; links are underlined; wide tables scroll with the keyboard; "more contrast" and forced-colours settings are respected. Errors and toasts with an action stay until closed.
 - ER diagram: screen readers can read the columns of a table, and tables outside the highlighted relations stay readable instead of fading out.
 - Column widths can be set without dragging: click a column edge (or use the header's context menu) to fit the content, or press Shift+Left/Right on a column header. A click on the sidebar edge or the SQL editor divider steps through sizes, and **Move table…** in the ER diagram places a table with a click.
-- Smoother interface: dialogs, menus and toasts also animate out, the tab underline slides, theme changes cross-fade, and loading placeholders appear only when loading takes noticeable time. All of it respects "reduce motion".
+- **Motion:** menus grow out of their button, dialogs and toasts spring in and out, the mark of the current tab, choice and sidebar row glides to its new place, and a new theme fades over the whole page. Loading placeholders appear only when loading takes noticeable time. The data grid and the SQL editor stay without animation. Everything follows "reduce motion" of the system; **Animations** in the theme menu overrides it.
 - Faster input: the SQL editor updates only changed lines (long scripts), the data grid reuses rows while scrolling and selecting, and view code is loaded when a link is hovered or focused.
 - Paging in Browse starts at the first row of the new page. On touch screens, opening the sidebar no longer raises the keyboard.
 - Browse toolbar collapses secondary buttons to icons when labels don't fit (long translations), keeping the search field usable; a "Sorted by … (hidden)" chip shows a sort on a hidden column.
@@ -55,6 +68,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Toasts no longer cover the pager or the pending-changes bar.
 
 ### Security
+- **Read-only SQL Server connections:** a second statement could follow the first without a semicolon in ways the check did not see, for example `SELECT 1DELETE FROM t` or after a no-break space, and change data. The check now reads T-SQL as SQL Server does. SQL Server has no read-only mode of its own, so this check is the only protection there; a database account with read rights only remains the safe choice.
+- **Read-only connections:** `NEXT VALUE FOR`, PostgreSQL replication slots, statistics resets, notifications and similar functions for administrators are refused, too.
+- **SQLite:** a statement that starts with a byte order mark could bypass the block on `ATTACH` and `VACUUM INTO`. Anyone who could log in to SQLite could so write files outside `sqlite_paths`, for example a PHP file in the web root.
+- **Read-only PostgreSQL connections:** function names written as `U&"…"` with escapes were not recognised, so `set_config()` could switch off the read-only mode of the session. Such identifiers are now refused, and more locking and `dblink` functions are blocked.
+- **Login rate limit:** a successful login only forgives failed attempts at the same login. Before, anyone with an account of their own could reset the limit between guesses at other accounts. Attempts count before they are checked, so parallel requests cannot exceed the limit; this also applies to two-factor codes.
+- Uploaded imports are stored so that other users of the server cannot read them, and temporary import and export files are also deleted when the request is aborted.
 - Direct login always asks for the two-factor code (and the `twofa_required` setup); there is no option to skip it. Failed direct logins share the login form's rate limit.
 - Login rate limiting no longer puts all IPv4 clients into one bucket behind dual-stack servers (`::ffff:a.b.c.d`).
 - Config warning markers live in a private directory (no symlink following in the shared temp directory).
@@ -63,6 +82,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The configuration error page shows no details to visitors; they go to the error log and `bin/setup --check`.
 
 ### Fixed
+- **SQL export:** dumps can be imported again completely. Generated columns are left out, binary data is written by column type, views come after the tables and views they use, and triggers come after the data. On PostgreSQL, partitions, enum types, sequences and their values are included; a dump of all tables names in comments what it leaves out.
+- **CSV:** binary data, cells starting with `=`, `+`, `-` or `@` and empty text survive export and import. Queries with repeated column names export all columns.
+- **Row form:** tables with generated columns can be filled. Duplicating a row keeps fractions of a second, offsets and unusual times.
+- **Editing rows:** decimal numbers keep all digits, `BIT` columns of MySQL and MariaDB store the number that was typed, and rows of SQL Server tables with triggers can be edited.
+- **Search and filter:** numbers that do not fit a column, arrays, and "contains" on dates or numbers no longer cause errors on PostgreSQL and SQL Server.
+- **Structure:** changing a column keeps `ZEROFILL`, `INVISIBLE`, `COMPRESSED`, `SRID` and the column's `CHECK` on MySQL and MariaDB. On SQL Server, identity and computed columns, columns with a default and names with special characters can be changed.
+- **Routines:** MySQL and MariaDB routines, triggers and events open exactly as they were written; escapes such as `\n` were decoded before.
+- **Schema comparison:** changed PostgreSQL routines with named arguments are found, and so are differences in descending and invisible indexes, column checks, partitioning, deferrable keys and identity kinds.
+- **SQL Server:** `BEGIN TRAN … COMMIT` and `DECLARE` work across statements in the SQL editor and in imports.
+- Several people behind one address who sign in at the same moment are no longer refused as "too many attempts".
+- A double click on "Insert" opens one form. Switching the theme twice quickly shows the chosen one.
+- Confirming with Enter that a database is dropped no longer opens the same question again. Enter in the fields for renaming, copying and applying a migration no longer answers the question that follows.
+- Text typed right after Ctrl+K lands in the search instead of the field behind it.
+- Messages no longer cover buttons at the bottom of the next page, such as "Create table".
+- The keyboard focus stays in the page after applying row changes, after dropping a database and moves to the column without a name in a new table.
+- The browser's Back button closes an open dialog together with its page. Before, it stayed over the next page and still changed the previous table.
+- **Users** shows a clear message instead of an SQL error when the account may not read the list.
+- With an invalid configuration, the API answers with JSON as documented instead of an HTML page.
+- Browse: an auto-refresh that arrives late no longer discards changes made while it was loading.
+- Browse: after a stopped or failed load, filters and search match the rows on screen again; "Next" is off on the last page after "Last page" counted the rows.
+- SQL history no longer merges statements that differ only in the case of a text value.
 - **Browse: sorting by a column with equal values no longer repeats some rows on several pages and leaves out others** (all engines). On PostgreSQL an edited row also keeps its place.
 - **Browse: the end of large tables can be reached.** The total of tables with more than 500,000 rows is an estimate; it was shown as exact, "Last page" could stop too early, and an estimate that was too high could reload the page endlessly.
 - SQL suggestions appear when the table list arrives while a name is being typed, and no longer close when the focus leaves the editor only for a moment.

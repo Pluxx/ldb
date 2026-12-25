@@ -1,7 +1,7 @@
 {
   "name": "ldb",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "LDB frontend build (Tailwind CSS v4 + esbuild, vanilla ES modules)",
   "type": "module",
   "scripts": {
