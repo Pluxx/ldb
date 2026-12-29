@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ldb\Import;
 
 use Ldb\Db\DriverInterface;
+use Ldb\Db\MySqlDriver;
 
 /**
  * Empties a table for an import that replaces its rows, in one transaction with the new rows: when the
@@ -24,7 +25,7 @@ final class TableReplacement
     {
         $this->db = $db;
         $this->table = $table;
-        $this->canUndo = $db::id() !== 'mysql' || $this->hasTransactions();
+        $this->canUndo = !$db instanceof MySqlDriver || $db->isTransactional($table);
     }
 
     public function start(): void
@@ -114,13 +115,5 @@ final class TableReplacement
             }
         }
         return $references;
-    }
-
-    private function hasTransactions(): bool
-    {
-        $statement = $this->db->pdo()->prepare('SELECT e.TRANSACTIONS FROM information_schema.TABLES t'
-            . ' JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ?');
-        $statement->execute([$this->db->currentDatabase(), $this->table]);
-        return $statement->fetchColumn() === 'YES';
     }
 }

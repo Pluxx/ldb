@@ -102,6 +102,9 @@ final class Headroom
         if ($b === null || !is_numeric($b)) {
             return $a;
         }
+        if ($a[0] === '-' || $b[0] === '-') { // a descending sequence
+            return (float) $a <= (float) $b ? $a : $b;
+        }
         if (strlen(ltrim($a, '0')) !== strlen(ltrim($b, '0'))) {
             return strlen(ltrim($a, '0')) < strlen(ltrim($b, '0')) ? $a : $b;
         }

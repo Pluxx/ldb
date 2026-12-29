@@ -202,7 +202,14 @@ abstract class AbstractController
         $registry = $this->runRegistry();
         $sid = $this->session->id();
         $ok = $registry->register($sid, $runId, ['driver' => $db::id(), 'backend' => $backend, 'conn' => $this->connId()]);
-        return $ok ? [$registry, $sid, $runId] : null;
+        if (!$ok) {
+            return null;
+        }
+        // Also after a fatal error (memory limit), unlike endRun(): the backend id would be reused.
+        register_shutdown_function(static function () use ($registry, $sid, $runId): void {
+            $registry->remove($sid, $runId);
+        });
+        return [$registry, $sid, $runId];
     }
 
     /** @param array{0:RunRegistry,1:string,2:string}|null $run */

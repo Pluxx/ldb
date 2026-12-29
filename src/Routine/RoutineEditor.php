@@ -33,6 +33,9 @@ abstract class RoutineEditor
     public const WARN_SQL_MODE = 'sql_mode_restored';
     public const WARN_TRANSITION_TABLES = 'transition_tables';
 
+    /** Regular expression (delimiter /) of the text between the quotes of an ENUM or SET value. */
+    protected const TYPE_VALUE = "(?:[^'\\\\]|'')*";
+
     /** Regular expression (delimiter ~) of a string or quoted identifier. A backslash is no escape; (*COMMIT) refuses what is never closed. */
     protected const QUOTED = "'(*COMMIT)(?:[^']++|'')*+'|\"(*COMMIT)(?:[^\"]++|\"\")*+\"";
 
@@ -187,18 +190,7 @@ abstract class RoutineEditor
                 }
                 $message = $e->getMessage();
                 if ($dropped && !empty($plan['restore'])) {
-                    $restored = true;
-                    foreach ($plan['restore'] as $r) {
-                        try {
-                            $db->query($r, 0);
-                        } catch (\Throwable $e2) {
-                            $restored = false;
-                            break;
-                        }
-                    }
-                    $message .= $restored
-                        ? ' (the original definition was restored)'
-                        : ' (WARNING: the original definition could not be restored)';
+                    $message .= $this->restore($plan);
                 }
                 throw ApiException::dbError($message, $sql, $e);
             }
@@ -206,6 +198,32 @@ abstract class RoutineEditor
         if ($tx && $pdo->inTransaction()) {
             $pdo->commit();
         }
+    }
+
+    /** Undo the DROP of a plan that failed after it. @return string what to add to the error message */
+    private function restore(array $plan): string
+    {
+        $this->runAll($plan['restore_setup'] ?? []); // better another sql_mode than no routine
+        if ($this->runAll($plan['restore'])) {
+            return ' (the original definition was restored)';
+        }
+        if (!empty($plan['restore_as_self']) && $this->runAll($plan['restore_as_self'])) {
+            return ' (the original definition was restored, but with your account as DEFINER)';
+        }
+        return " (WARNING: the original definition could not be restored. Keep it:)\n" . implode(";\n", $plan['restore']);
+    }
+
+    /** @return bool whether all statements ran */
+    private function runAll(array $statements): bool
+    {
+        foreach ($statements as $sql) {
+            try {
+                $this->requireDb()->query($sql, 0);
+            } catch (\Throwable $e) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -360,7 +378,7 @@ abstract class RoutineEditor
         $type = self::collapseSpaces(self::str($value));
         $ok = $type !== '' && strlen($type) <= 4000
             && preg_match('/^[A-Za-z_"][A-Za-z0-9_ ."$]*'
-                . "(\\(\\s*(?:[0-9]+(?:\\s*,\\s*-?[0-9]+)?|max|MAX|'(?:[^'\\\\]|'')*'(?:\\s*,\\s*'(?:[^'\\\\]|'')*')*)\\s*\\))?"
+                . "(\\(\\s*(?:[0-9]+(?:\\s*,\\s*-?[0-9]+)?|max|MAX|'" . static::TYPE_VALUE . "'(?:\\s*,\\s*'" . static::TYPE_VALUE . "')*)\\s*\\))?"
                 . '[A-Za-z0-9_ ]*(\[\d*\])*(%(?:ROW)?TYPE)?$/', $type)
             && substr_count($type, '"') % 2 === 0;
         if (!$ok) {

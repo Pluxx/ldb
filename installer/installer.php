@@ -443,7 +443,7 @@ function sqliteConfig(array &$errors)
     $real = @realpath($folder);
     if ($real === false || !is_dir($real)) {
         $errors['sqlite_dir'] = 'PHP cannot find this folder. Enter the full path of an existing folder.';
-    } elseif (isInside($real, __DIR__) || isInside($real, (string) @realpath((string) $_SERVER['DOCUMENT_ROOT']))) {
+    } elseif (isInside($real, __DIR__) || isInside($real, (string) @realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? '')))) {
         $errors['sqlite_dir'] = 'This folder is part of the website, so anyone could download the databases. Choose one outside of it.';
     } elseif (isInside(__DIR__, $real)) {
         $errors['sqlite_dir'] = 'This folder contains the website. Choose a folder that only contains databases.';

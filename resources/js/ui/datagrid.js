@@ -36,6 +36,7 @@ import { createGridHeader } from './_grid-header.js';
 import { createStatsBar } from './_grid-stats.js';
 import { createGridCopy } from './_grid-copy.js';
 import { canView, createCellInput, fillCell, isBinary, isJsonColumn, openValue, sameAsEdited } from './_grid-cells.js';
+import { editedValue } from './_row-values.js';
 
 const OVERSCAN = 12;
 
@@ -444,7 +445,7 @@ export function createDataGrid(o) {
     const row = model.rows[di];
     const snapshot = [...row];
     const prev = row[ci];
-    const next = typeof prev === 'number' && val !== null && val !== '' && !Number.isNaN(Number(val)) ? Number(val) : val;
+    const next = editedValue(prev, val);
     row[ci] = next;
     renderBody(true);
     updateStats();

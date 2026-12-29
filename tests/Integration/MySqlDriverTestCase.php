@@ -7,6 +7,8 @@ namespace Ldb\Tests\Integration;
 use Ldb\Db\ForeignKeyValues;
 use Ldb\Db\MySqlDriver;
 use Ldb\Http\ApiException;
+use Ldb\Import\CsvImporter;
+use Ldb\Import\SqlImporter;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -194,7 +196,7 @@ abstract class MySqlDriverTestCase extends TestCase
             ['price', '>=', 15, 5], ['price', 'BETWEEN', [2, 4], 3], ['price', 'IN', [1, 2], 2], ['title', 'IN', 'x AND Book 1', 0],
             ['price', 'NOT IN', '1,2', 18], ['title', 'contains', '%_off', 1], ['title', 'starts', 'Book 1', 11],
             ['title', 'ends', '9', 2], ['title', 'LIKE', 'Book 1_', 10], ['title', 'IS NOT NULL', null, 20],
-            ['price', '!=', 3, 19],
+            ['price', '!=', 3, 19], ['price', '<', null, 0], ['price', '!=', null, 20],
         ];
         foreach ($cases as [$col, $op, $val, $exp]) {
             $r = self::$d->browse('books', ['per_page' => 100, 'filters' => [['column' => $col, 'op' => $op, 'value' => $val]]]);
@@ -390,6 +392,36 @@ abstract class MySqlDriverTestCase extends TestCase
         $d->dropTable('twins');
     }
 
+    /** @param object $importer CsvImporter or SqlImporter */
+    private static function import($importer, string $content, string ...$arguments): array
+    {
+        $file = (string) tempnam(sys_get_temp_dir(), 'ldb_import_');
+        file_put_contents($file, $content);
+        try {
+            return $importer->importFile($file, ...$arguments);
+        } finally {
+            unlink($file);
+        }
+    }
+
+    /** Rows before the wrong one stay in such a table; they must not be imported twice, nor the wrong value be changed. */
+    public function testCsvImportIntoATableWithoutTransactions(): void
+    {
+        self::$d->pdo()->exec('CREATE TABLE plain (name VARCHAR(5), n INT NOT NULL) ENGINE=MyISAM');
+        $result = self::import(new CsvImporter(self::$d), "name,n\na,1\nb,2\nc,x\nd,4\n", 'plain');
+        $names = array_column(self::$d->fetchAll('SELECT name FROM plain ORDER BY n'), 'name');
+        self::$d->dropTable('plain');
+        $this->assertSame([3, 1, ['a', 'b', 'd']], [$result['rows'], count($result['errors']), $names]);
+    }
+
+    public function testImportReportsAnErrorAfterTheFirstResult(): void
+    {
+        self::$d->pdo()->exec('CREATE PROCEDURE late_error() BEGIN SELECT 1; SELECT * FROM not_there; END');
+        $result = self::import(new SqlImporter(self::$d), "CALL late_error();\nSELECT 1;\n");
+        self::$d->pdo()->exec('DROP PROCEDURE late_error');
+        $this->assertStringContainsString('not_there', $result['errors'][0]['message'] ?? '');
+    }
+
     public function testCallReturningSeveralResultSets(): void
     {
         $d = self::$d;
@@ -461,6 +493,13 @@ abstract class MySqlDriverTestCase extends TestCase
             try {
                 $d->explain($sql);
             } catch (\PDOException $e) { // MariaDB calls the function for the plan
+            }
+        }
+        foreach (['json', 'tree'] as $format) {
+            try {
+                $d->explainFormat('SELECT explained_add()', $format);
+                $d->explainFormat('SELECT * FROM (SELECT explained_add() AS x) t', $format);
+            } catch (\PDOException | ApiException $e) { // MariaDB has no tree
             }
         }
         $this->assertNotEmpty($d->explain('DELETE FROM explained')['rows']);

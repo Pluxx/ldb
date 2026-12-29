@@ -18,6 +18,8 @@ abstract class MySqlDatabaseSettingsTestCase extends TestCase
 {
     private ?MySqlDriver $d = null;
     private string $db = '';
+    /** @var array<string,mixed> connect() parameters */
+    private array $login = [];
     /** @var string[] */
     private array $cleanup = [];
 
@@ -36,8 +38,7 @@ abstract class MySqlDatabaseSettingsTestCase extends TestCase
                 $parts[strtolower(trim($k))] = trim($v);
             }
         }
-        $this->d = new MySqlDriver();
-        $this->d->connect([
+        $this->login = [
             'driver' => 'mysql',
             'host' => $parts['host'] ?? '127.0.0.1',
             'port' => (int) ($parts['port'] ?? 3306),
@@ -45,7 +46,8 @@ abstract class MySqlDatabaseSettingsTestCase extends TestCase
             'password' => (string) getenv(static::envPrefix() . '_PASS'),
             'database' => null,
             'options' => [],
-        ]);
+        ];
+        $this->d = $this->connectAs($this->login['user'], $this->login['password']);
         $this->db = 'ldb_ds_' . bin2hex(random_bytes(4));
         $this->cleanup = [$this->db, $this->db . '_copy', $this->db . '_moved'];
         $this->d->createDatabase($this->db, 'utf8mb4_unicode_ci');
@@ -62,6 +64,13 @@ abstract class MySqlDatabaseSettingsTestCase extends TestCase
         $pdo->exec("CREATE VIEW $q.v_count AS SELECT COUNT(*) AS n FROM $q.v_books");
         $pdo->exec("CREATE FUNCTION $q.twice(x INT) RETURNS INT DETERMINISTIC RETURN x * 2");
         $pdo->exec("CREATE TRIGGER $q.trg_books BEFORE INSERT ON $q.books FOR EACH ROW SET NEW.title = TRIM(NEW.title)");
+    }
+
+    private function connectAs(string $user, string $password): MySqlDriver
+    {
+        $driver = new MySqlDriver();
+        $driver->connect(['user' => $user, 'password' => $password] + $this->login);
+        return $driver;
     }
 
     protected function tearDown(): void
@@ -174,6 +183,30 @@ abstract class MySqlDatabaseSettingsTestCase extends TestCase
         $this->assertFalse($this->value('SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?', [$this->db]));
         $this->assertSame('2', (string) $this->value('SELECT COUNT(*) FROM `' . $target . '`.authors'));
         $this->assertSame(2, (int) $this->value('SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?', [$target]));
+    }
+
+    /** The server does not show triggers, events and routines to this account, so a move would delete them unnoticed. */
+    public function testMoveKeepsTheSourceWhenObjectsMayBeHidden(): void
+    {
+        $target = $this->db . '_moved';
+        $root = $this->d->pdo();
+        $user = 'ldb_' . bin2hex(random_bytes(3));
+        $pattern = str_replace('_', '\\_', $this->db) . '%';
+        $basic = 'SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, REFERENCES, CREATE VIEW, SHOW VIEW';
+        $root->exec("CREATE USER '$user'@'%' IDENTIFIED BY 'Zz_pw_12345!'");
+        try {
+            $root->exec("GRANT $basic ON `$pattern`.* TO '$user'@'%'");
+            $plan = $this->connectAs($user, 'Zz_pw_12345!')->copyDatabase($this->db, $target, ['drop_source' => true, 'preview' => true]);
+            $this->assertStringNotContainsString('DROP DATABASE', implode(";\n", $plan['sql']));
+            foreach (['trigger', 'event', 'routine'] as $type) {
+                $this->assertContains([$type, '*'], array_map(static fn(array $s): array => [$s['type'], $s['name']], $plan['skipped']));
+            }
+            $root->exec("GRANT TRIGGER, EVENT, EXECUTE ON `$pattern`.* TO '$user'@'%'");
+            $plan = $this->connectAs($user, 'Zz_pw_12345!')->copyDatabase($this->db, $target, ['drop_source' => true, 'preview' => true]);
+            $this->assertNotContains('*', array_column($plan['skipped'], 'name'));
+        } finally {
+            $root->exec("DROP USER '$user'@'%'");
+        }
     }
 
     public function testMoveKeepsZeroIdsZeroDatesAndSqlModes(): void

@@ -105,6 +105,15 @@ final class SqliteTableRebuildTest extends TestCase
         $this->assertCount(3, $this->d->query('SELECT * FROM v_item', 10)['rows']);
     }
 
+    /** SQLite keeps the table name of a trigger as it was typed. */
+    public function testTriggerWithTheTableNameInAnotherCaseSurvives(): void
+    {
+        $this->d->pdo()->exec('CREATE TABLE Mixed (a, b); CREATE TRIGGER tr_mixed AFTER INSERT ON mixed BEGIN SELECT 1; END');
+        $sql = $this->d->buildAlterTable('Mixed', ['modify' => [['column' => 'a', 'definition' => ['name' => 'a', 'type' => 'TEXT']]]]);
+        $this->assertStringContainsString('tr_mixed', implode(";\n", $sql));
+        $this->assertContains(['tr_mixed', 'Mixed'], array_map(static fn(array $t): array => [$t['name'], $t['table']], $this->d->listTriggers()));
+    }
+
     public function testPositionAfterAColumnRenamedByTheSameChange(): void
     {
         $this->d->pdo()->exec('CREATE TABLE pos (a INTEGER PRIMARY KEY, b TEXT, c TEXT)');

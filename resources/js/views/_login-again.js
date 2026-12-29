@@ -32,7 +32,7 @@ function loginOf(connection) {
 
 /** Unsaved changes must not end up in another SQLite file of the same name. @throws {Error} */
 async function refuseOtherFile(res, connection) {
-  const opened = res.connections?.find((c) => c.id === res.conn);
+  const opened = res.connections?.find((c) => String(c.id) === String(res.conn));
   if (!connection.file_id || opened?.file_id === connection.file_id) return;
   setAuth(await api('auth.logout', { conn: res.conn }));
   throw new Error(t('auth.otherFile'));

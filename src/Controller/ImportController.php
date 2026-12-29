@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ldb\Controller;
 
 use Ldb\Http\ApiException;
+use Ldb\Import\CompressedFile;
 use Ldb\Import\CsvImporter;
 use Ldb\Import\SqlImporter;
 
@@ -45,7 +46,8 @@ final class ImportController extends AbstractController
             throw ApiException::badRequest('Invalid upload');
         }
         $size = (int) ($file['size'] ?? filesize($tmp));
-        if ($size > $this->config->int('upload_max', 64 * 1024 * 1024)) {
+        $max = $this->config->int('upload_max', 64 * 1024 * 1024);
+        if ($max > 0 && $size > $max) {
             throw ApiException::badRequest('The file exceeds the configured upload limit');
         }
 
@@ -61,9 +63,7 @@ final class ImportController extends AbstractController
         $options['database'] = $this->request->optString('db');
         $options['original_name'] = (string) ($file['name'] ?? '');
 
-        // Importers look at the extension (e.g. .gz), so keep a sanitised one on the temp copy.
-        $gz = (bool) preg_match('/\.gz$/i', (string) ($file['name'] ?? '')) || self::isGzip($tmp);
-        $path = $this->tempPath($format . ($gz ? '.gz' : ''));
+        $path = $this->tempPath();
         // move_uploaded_file() applies the umask: without this, other local users could read the dump.
         $umask = umask(0077);
         try {
@@ -83,6 +83,7 @@ final class ImportController extends AbstractController
 
         @set_time_limit(0);
         try {
+            CompressedFile::verify($path, $this->config->int('import_max_unpacked'));
             if ($format === 'csv') {
                 $result = (new CsvImporter($db, $options))->importFile($path, (string) $table);
                 $result['statements'] = $result['statements'] ?? ($result['rows'] ?? 0);
@@ -147,24 +148,13 @@ final class ImportController extends AbstractController
         return $n;
     }
 
-    private function tempPath(string $extension): string
+    /** An empty file that only this user can read; it is replaced, so nobody else can take its name. */
+    private function tempPath(): string
     {
-        $base = tempnam(sys_get_temp_dir(), 'ldb_imp_');
-        if ($base === false) {
+        $path = tempnam(sys_get_temp_dir(), 'ldb_imp_');
+        if ($path === false) {
             throw new ApiException('Could not create a temporary file', 'internal', 500);
         }
-        @unlink($base);
-        return $base . '.' . $extension;
-    }
-
-    private static function isGzip(string $path): bool
-    {
-        $fh = @fopen($path, 'rb');
-        if ($fh === false) {
-            return false;
-        }
-        $magic = fread($fh, 2);
-        fclose($fh);
-        return $magic === "\x1f\x8b";
+        return $path;
     }
 }

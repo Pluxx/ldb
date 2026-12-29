@@ -196,8 +196,14 @@ final class Request
 
     public function isHttps(): bool
     {
-        $https = strtolower((string) ($this->server['HTTPS'] ?? ''));
+        return self::isHttpsServer($this->server);
+    }
+
+    /** @param array<string,mixed> $server $_SERVER */
+    public static function isHttpsServer(array $server): bool
+    {
+        $https = strtolower((string) ($server['HTTPS'] ?? ''));
         return !in_array($https, ['', '0', 'off'], true)
-            || (string) ($this->server['SERVER_PORT'] ?? '') === '443';
+            || (string) ($server['SERVER_PORT'] ?? '') === '443';
     }
 }

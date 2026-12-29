@@ -104,7 +104,7 @@ final class DriverFactory
             throw ApiException::badRequest('Unknown server preset');
         }
 
-        $driver = (string) ($preset['driver'] ?? $input['driver'] ?? 'mysql');
+        $driver = self::text($preset['driver'] ?? $input['driver'] ?? 'mysql', 'driver');
         if (!isset(self::DRIVERS[$driver])) {
             throw ApiException::badRequest('Unknown driver');
         }
@@ -116,8 +116,8 @@ final class DriverFactory
             'driver' => $driver,
             'host' => null,
             'port' => null,
-            'user' => (string) ($input['user'] ?? ($preset['user'] ?? '')),
-            'password' => (string) ($input['password'] ?? ''),
+            'user' => self::userName($input['user'] ?? ($preset['user'] ?? '')),
+            'password' => self::text($input['password'] ?? '', 'password'),
             'database' => self::optString($input['database'] ?? ($preset['database'] ?? null)),
             'file' => null,
             'options' => is_array($preset['options'] ?? null) ? $preset['options'] : [],
@@ -130,19 +130,23 @@ final class DriverFactory
         $params['options']['connect_timeout'] = $this->config->int('connect_timeout', 10);
 
         return $driver === 'sqlite'
-            ? $this->resolveSqliteFile($params, $input)
+            ? $this->resolveSqliteFile($params, $input, $preset)
             : $this->resolveServer($params, $input, $preset, $allowArbitrary);
     }
 
     /**
-     * Path allow-list + password protect SQLite, so no preset / allow_arbitrary_server is
-     * needed; only_presets without a SQLite preset is refused by isAvailable() before.
+     * Path allow-list + password protect SQLite, so only only_presets asks for a preset: without
+     * it, a login could leave out the preset and with it its read_only.
      * @param array<string,mixed> $params
      * @param array<string,mixed> $input
+     * @param array<string,mixed>|null $preset
      * @return array<string,mixed> $params with file and server
      */
-    private function resolveSqliteFile(array $params, array $input): array
+    private function resolveSqliteFile(array $params, array $input, ?array $preset): array
     {
+        if ($preset === null && $this->config->bool('only_presets')) {
+            throw self::presetsOnly();
+        }
         $this->checkSqlitePassword(is_scalar($input['password'] ?? null) ? (string) $input['password'] : '');
         $file = self::optString($input['file'] ?? ($input['database'] ?? null));
         if ($file === null) {
@@ -170,9 +174,9 @@ final class DriverFactory
             $allowArbitrary = $allowArbitrary
                 ?? (!$this->config->bool('only_presets') && $this->config->bool('allow_arbitrary_server'));
             if (!$allowArbitrary) {
-                throw new ApiException('Only preconfigured servers may be used', 'bad_request', 403);
+                throw self::presetsOnly();
             }
-            $host = trim((string) ($input['host'] ?? ''));
+            $host = trim(self::text($input['host'] ?? '', 'host'));
             $params['host'] = $host === '' ? 'localhost' : $host;
             $params['port'] = self::port($input['port'] ?? null);
         }
@@ -186,6 +190,34 @@ final class DriverFactory
         }
         $params['server'] = $params['host'] . ($params['port'] !== null ? ':' . $params['port'] : '');
         return $params;
+    }
+
+    private static function presetsOnly(): ApiException
+    {
+        return new ApiException('Only preconfigured servers may be used', 'bad_request', 403);
+    }
+
+    /** @param mixed $value */
+    private static function text($value, string $what): string
+    {
+        if (!is_scalar($value)) {
+            throw ApiException::badRequest("Invalid parameter: $what");
+        }
+        return (string) $value;
+    }
+
+    /**
+     * Client libraries cut the name at a NUL byte and MySQL 8 at an invalid character: "root\0x" would log in
+     * as root, but be another login for two-factor authentication.
+     * @param mixed $value
+     */
+    private static function userName($value): string
+    {
+        $user = self::text($value, 'user');
+        if (strpos($user, "\0") !== false || !mb_check_encoding($user, 'UTF-8')) {
+            throw ApiException::badRequest('Invalid parameter: user');
+        }
+        return $user;
     }
 
     /** @param mixed $port null or '' = default port of the driver */
@@ -205,7 +237,7 @@ final class DriverFactory
     /** Preset id in login input or stored connection data. @param array<string,mixed> $data */
     private static function presetId(array $data): ?string
     {
-        return isset($data['preset']) && $data['preset'] !== '' ? (string) $data['preset'] : null;
+        return isset($data['preset']) && $data['preset'] !== '' ? self::text($data['preset'], 'preset') : null;
     }
 
     /** Raw preset from the config, or null. @return array<string,mixed>|null */

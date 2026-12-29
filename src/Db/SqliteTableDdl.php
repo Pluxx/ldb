@@ -124,7 +124,7 @@ final class SqliteTableDdl extends AbstractTableDdl
         }
         $nextValue = $spec['options']['auto_increment'] ?? null;
         if ($nextValue !== null && $nextValue !== '') {
-            if (!$catalog->hasTable('sqlite_sequence') || stripos($createSql, 'AUTOINCREMENT') === false) {
+            if (!$catalog->hasTable('sqlite_sequence') || !in_array(true, array_column($parsed['columns'], 'autoincrement'), true)) {
                 throw $this->db->unsupported('Setting AUTO_INCREMENT on a table without AUTOINCREMENT column');
             }
             $after[] = 'DELETE FROM sqlite_sequence WHERE name = ' . $this->db->quoteLiteral($table);

@@ -16,6 +16,7 @@ final class ReadOnlyGuardTest extends TestCase
         return [
             'columns called next and value' => ['sqlsrv', 'SELECT next value FROM t'],
             'select' => ['mysql', 'SELECT 1'],
+            'numbers and names with digits' => ['mysql', 'SELECT 1.5, .5e3, 1e5, t.1e5, 2x.5into_x FROM t, 2x'],
             'select lower' => ['pgsql', "select * from users where id = 1"],
             'trailing semicolon' => ['mysql', 'SELECT 1;'],
             'two selects' => ['mysql', 'SELECT 1; SELECT 2;'],
@@ -74,6 +75,12 @@ final class ReadOnlyGuardTest extends TestCase
     {
         return [
             'insert' => ['mysql', 'INSERT INTO t VALUES (1)'],
+            'into after a decimal' => ['mysql', "SELECT 1.0INTO OUTFILE '/tmp/x'"],
+            'into after an exponent' => ['mysql', "SELECT 1e5INTO OUTFILE '/tmp/x'"],
+            'into after a signed exponent' => ['mysql', "SELECT 1.5e+2INTO OUTFILE '/tmp/x'"],
+            'into after a fraction' => ['mysql', "SELECT .5INTO OUTFILE '/tmp/x'"],
+            'into after a dot' => ['mysql', "SELECT 1.INTO OUTFILE '/tmp/x'"],
+            'lock after an exponent' => ['mysql', 'SELECT 1 FROM t WHERE a = 1e5FOR UPDATE'],
             'update' => ['pgsql', 'UPDATE t SET a = 1'],
             'delete' => ['sqlite', 'DELETE FROM t'],
             'delete lowercase' => ['mysql', 'delete from t'],

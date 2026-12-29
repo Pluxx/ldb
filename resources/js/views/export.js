@@ -15,7 +15,7 @@ import { createSegmented } from '../ui/segmented.js';
 import { toast, toastError } from '../ui/toast.js';
 import { skeleton, errorState, emptyState, callout } from '../ui/feedback.js';
 import { t, plural, fmtNumber } from '../i18n/index.js';
-import { api, currentConn, getCsrf, recoverSession, usingMock } from '../api.js';
+import { api, currentConn, getCsrf, recoverSession, requireLogin, usingMock } from '../api.js';
 import { storage } from '../store.js';
 import { href } from '../router.js';
 import { getDatabases, getObjects, getSchemas } from '../data.js';
@@ -47,6 +47,7 @@ function fileName(db, single, stamp, ext, compression) {
 /**
  * Submit a hidden form POST into a hidden iframe (downloads keep the SPA; an error page
  * fires the iframe's load event, which successful attachments do not).
+ * @param {(error?: {code: string, message: string}) => void} onError
  */
 function postDownload(fields, onError, isRetry = false) {
   let frame = document.getElementById(FRAME);
@@ -55,10 +56,13 @@ function postDownload(fields, onError, isRetry = false) {
     document.body.appendChild(frame);
   }
   frame.onload = () => {
-    let error = null;
+    let error;
+    try {
+      if (frame.contentWindow.location.href === 'about:blank') return; // the new frame itself (Firefox)
+    } catch { /* an error page of the browser */ }
     try { error = JSON.parse(frame.contentDocument?.body?.textContent || '').error; } catch { /* no answer of LDB */ }
     recoverSession(isRetry ? undefined : error?.code)
-      .then((again) => (again ? postDownload(fields, onError, true) : onError(error?.message || '')));
+      .then((again) => (again ? postDownload(fields, onError, true) : onError(error)));
   };
   const form = h('form', { method: 'POST', action: 'api.php?action=export.download', target: FRAME, hidden: true });
   const add = (name, value) => form.appendChild(h('input', { type: 'hidden', name, value: String(value) }));
@@ -387,7 +391,11 @@ export default {
         return;
       }
       let started = null;
-      postDownload(fields, (msg) => { started?.close(); toast.error(t('export.failed'), { detail: msg || undefined }); });
+      postDownload(fields, (error) => {
+        started?.close();
+        if (error?.code === 'auth_required') requireLogin(error);
+        else toast.error(t('export.failed'), { detail: error?.message || undefined });
+      });
       started = toast.success(t('export.started', { name }), { detail: t('export.startedHint') });
     }
 

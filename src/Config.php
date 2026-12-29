@@ -46,6 +46,8 @@ final class Config
         'read_only' => false,
         'connect_timeout' => 10,
         'upload_max' => 64 * 1024 * 1024,
+        // Largest size a compressed import file may unpack to, in bytes; 0 = no limit.
+        'import_max_unpacked' => 4 * 1024 * 1024 * 1024,
         'theme_default' => 'system',
         'session_idle_timeout' => 1800,
         'session_name' => 'ldb_sid',

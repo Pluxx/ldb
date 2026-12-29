@@ -360,7 +360,8 @@ final class SqliteTableRebuild
     private function triggers(): array
     {
         $dropped = $this->specNames('drop_trigger');
-        $rows = $this->db->fetchAll("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ? AND sql IS NOT NULL", [$this->table]);
+        // tbl_name has the case of the CREATE TRIGGER statement, not that of the table
+        $rows = $this->db->fetchAll("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ? COLLATE NOCASE AND sql IS NOT NULL", [$this->table]);
         return array_column(array_filter($rows, static fn(array $r): bool => !in_array($r['name'], $dropped, true)), 'sql');
     }
 }

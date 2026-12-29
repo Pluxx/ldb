@@ -121,6 +121,7 @@ final class MigrationPlanner
         }
         $objects->create('trigger');
         $objects->create('event');
+        $objects->finish();
 
         $statements = $script->statements();
         return [

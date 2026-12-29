@@ -326,7 +326,7 @@ final class MySqlPrivileges extends PrivilegeManager
     public function dropRole(string $name, ?string $host): array
     {
         [$cu, $ch] = $this->currentAccount();
-        if ($cu === $name && ($this->my()->isMariaDb() || $ch === ($host ?: '%'))) {
+        if ($cu === $name && ($this->my()->isMariaDb() || strcasecmp($ch, $host ?: '%') === 0)) {
             throw ApiException::badRequest('Cannot drop the account you are logged in with');
         }
         return $this->mp()->dropRole($name, $host);

@@ -75,8 +75,7 @@ if (PHP_SAPI !== 'cli' && !headers_sent()) {
     header('Cross-Origin-Resource-Policy: same-origin');
     header('X-Permitted-Cross-Domain-Policies: none');
     header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()');
-    $https = (isset($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off' && $_SERVER['HTTPS'] !== '');
-    if ($https) {
+    if (\Ldb\Http\Request::isHttpsServer($_SERVER)) {
         header('Strict-Transport-Security: max-age=31536000');
     }
 }

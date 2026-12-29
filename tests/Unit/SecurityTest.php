@@ -13,6 +13,7 @@ use Ldb\Db\SqlitePdo;
 use Ldb\Export\CsvExporter;
 use Ldb\Http\ApiException;
 use Ldb\Http\Request;
+use Ldb\Support\PrivateDir;
 use Ldb\Http\Response;
 use Ldb\Kernel;
 use PHPUnit\Framework\TestCase;
@@ -201,6 +202,52 @@ final class SecurityTest extends TestCase
         // ... but a SQLite preset enables it.
         $withPreset = new DriverFactory(new Config($base + ['only_presets' => true, 'servers' => [['id' => 'lite', 'label' => 'Files', 'driver' => 'sqlite']]]));
         $this->assertSame('a.db', $withPreset->resolveLogin($input + ['preset' => 'lite'])['server']);
+        try { // the preset may be read-only
+            $withPreset->resolveLogin($input);
+            $this->fail('SQLite accepted under only_presets without naming the preset');
+        } catch (ApiException $e) {
+            $this->assertSame(403, $e->getHttpStatus());
+        }
+    }
+
+    /**
+     * "root\0x" and an invalid character log in as root, but would be another login for two-factor authentication.
+     * @dataProvider invalidLogins
+     */
+    public function testInvalidLoginParametersAreRefused(array $input): void
+    {
+        try {
+            (new DriverFactory(new Config(['allow_arbitrary_server' => true])))->resolveLogin($input + ['driver' => 'mysql', 'host' => 'db', 'user' => 'root']);
+            $this->fail('accepted');
+        } catch (ApiException $e) {
+            $this->assertSame(400, $e->getHttpStatus());
+        }
+    }
+
+    /** @return array<string,array{0:array<string,mixed>}> */
+    public function invalidLogins(): array
+    {
+        return [
+            'NUL byte' => [['user' => "root\0x"]],
+            'invalid UTF-8' => [['user' => "root\xff"]],
+            'list as user' => [['user' => ['root']]],
+            'list as password' => [['password' => ['x']]],
+            'list as host' => [['host' => ['db']]],
+        ];
+    }
+
+    public function testPrivateDirectorySeesThroughATrailingSlash(): void
+    {
+        $dir = sys_get_temp_dir() . '/ldb_private_' . bin2hex(random_bytes(6));
+        mkdir($dir, 0700);
+        symlink($dir, $dir . '.link');
+        try {
+            $this->assertTrue(PrivateDir::isSafe($dir . '/', 'test'));
+            $this->assertFalse(PrivateDir::isSafe($dir . '.link/', 'test'));
+        } finally {
+            unlink($dir . '.link');
+            rmdir($dir);
+        }
     }
 
     // ------------------------------------------------------------------ misc

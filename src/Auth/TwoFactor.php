@@ -59,7 +59,7 @@ final class TwoFactor
     /**
      * Stable identity of a login from resolved connection params (DriverFactory::resolveLogin()
      * output or stored connection params). JSON-encoded so no two logins can collide.
-     * @param array<string,mixed> $params
+     * @param array<string,mixed> $params `account` and `case_sensitive` (LoginService) say what the server made of `user`
      */
     public static function identity(array $params): string
     {
@@ -68,8 +68,28 @@ final class TwoFactor
             return (string) json_encode(['sqlite', (string) ($params['file'] ?? '')], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         }
         [, $host, $port] = self::server($params);
-        $parts = ['server', $driver, $host, $port, (string) ($params['user'] ?? '')];
-        return (string) json_encode($parts, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $user = self::userName($driver, (string) ($params['account'] ?? $params['user'] ?? ''), !empty($params['case_sensitive']));
+        return self::encode($driver, $host, $port, $user);
+    }
+
+    private static function encode(string $driver, string $host, int $port, string $user): string
+    {
+        return (string) json_encode(['server', $driver, $host, $port, $user], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    /** Different spellings that reach the same account must not be different logins. */
+    private static function userName(string $driver, string $user, bool $isCaseSensitive): string
+    {
+        switch ($driver) {
+            case 'sqlsrv': // trailing blanks do not count there, nor does case with nearly every collation
+                return $isCaseSensitive ? rtrim($user, ' ') : mb_strtolower(rtrim($user, ' '), 'UTF-8');
+            case 'pgsql': // the server ignores everything after 63 bytes
+                return mb_strcut($user, 0, 63, 'UTF-8');
+            case 'mysql': // the server takes one pair of quotes off
+                return preg_match("/^'(.*)'$/sD", $user, $m) ? $m[1] : $user;
+            default:
+                return $user;
+        }
     }
 
     /**
@@ -132,7 +152,7 @@ final class TwoFactor
             }
             return false;
         }
-        return (bool) $req;
+        return $this->config->bool('twofa_required');
     }
 
     /**
@@ -145,7 +165,7 @@ final class TwoFactor
     {
         $identity = self::identity($params);
         try {
-            $exists = $this->recordExists($identity) || $this->adoptFormerRecord($identity);
+            $exists = $this->recordExists($identity) || $this->adoptFormerRecord($params);
         } catch (\RuntimeException $e) {
             error_log('[ldb] 2FA: ' . $e->getMessage());
             throw self::unavailable();
@@ -176,28 +196,71 @@ final class TwoFactor
     }
 
     /**
-     * A host written with a final dot used to be an identity of its own (more dots never reached a server).
-     * Null for SQLite.
+     * Identities this login may have had in earlier versions, known without reading a record: the name as it was
+     * typed or as the server spells it, and a host with a final dot (more dots never reached a server).
+     * @param array<string,mixed> $params
+     * @return list<string>
      */
-    public static function formerIdentity(string $identity): ?string
+    public static function formerIdentities(array $params): array
     {
-        $parts = json_decode($identity, true);
-        if (!is_array($parts) || ($parts[0] ?? null) !== 'server') {
-            return null;
+        if (($params['driver'] ?? '') === 'sqlite') {
+            return [];
         }
-        $parts[2] .= '.';
-        return (string) json_encode($parts, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        [, $host, $port] = self::server($params);
+        $driver = (string) ($params['driver'] ?? '');
+        $identity = self::identity($params);
+        $name = (string) json_decode($identity, true)[4];
+        $names = [$name, (string) ($params['user'] ?? ''), (string) ($params['account'] ?? $name)];
+        if ($driver === 'sqlsrv' && empty($params['case_sensitive'])) {
+            $names[] = mb_strtoupper($name, 'UTF-8');
+        } elseif ($driver === 'mysql') {
+            $names[] = "'" . $name . "'";
+        }
+        $former = [];
+        foreach (array_unique($names) as $spelling) {
+            $former[] = self::encode($driver, $host, $port, $spelling);
+            $former[] = self::encode($driver, $host . '.', $port, $spelling);
+        }
+        return array_values(array_diff($former, [$identity]));
     }
 
-    /** The former record must keep protecting the login. */
-    private function adoptFormerRecord(string $identity): bool
+    /**
+     * Records of this login under former identities, in whatever spelling.
+     * @param array<string,mixed> $params
+     * @return list<string> their identities
+     */
+    private function formerRecords(array $params): array
     {
-        $former = self::formerIdentity($identity);
-        if ($former === null || !$this->recordExists($former)) {
+        $former = array_filter(self::formerIdentities($params), fn(string $id): bool => $this->recordExists($id));
+        if ($this->store !== null && empty($params['case_sensitive']) && ($params['driver'] ?? '') !== 'sqlite') {
+            $identity = self::identity($params);
+            foreach (array_column($this->store->all(), 'identity') as $stored) {
+                if ($stored !== $identity && self::normalized((string) $stored) === $identity) {
+                    $former[] = (string) $stored;
+                }
+            }
+        }
+        return array_values(array_unique($former));
+    }
+
+    /** A stored identity as identity() writes it today. */
+    private static function normalized(string $identity): string
+    {
+        $parts = json_decode($identity, true);
+        return is_array($parts) && ($parts[0] ?? null) === 'server' && count($parts) === 5
+            ? self::identity(['driver' => $parts[1], 'host' => $parts[2], 'port' => $parts[3], 'user' => $parts[4]])
+            : $identity;
+    }
+
+    /** The former record must keep protecting the login. @param array<string,mixed> $params */
+    private function adoptFormerRecord(array $params): bool
+    {
+        $former = $this->formerRecords($params);
+        if ($former === []) {
             return false;
         }
         if ($this->store !== null) {
-            $this->store->move($former, $identity);
+            $this->store->move($former[0], self::identity($params));
         }
         return true;
     }
@@ -207,9 +270,10 @@ final class TwoFactor
         return new ApiException('Two-factor authentication is not available on this server (see the server log)', 'twofa_unavailable', 503);
     }
 
-    public function enabled(string $identity): bool
+    /** @param array<string,mixed> $params */
+    public function enabled(array $params): bool
     {
-        return $this->store !== null && ($this->store->exists($identity) || $this->adoptFormerRecord($identity));
+        return $this->store !== null && ($this->store->exists(self::identity($params)) || $this->adoptFormerRecord($params));
     }
 
     /**
@@ -313,14 +377,15 @@ final class TwoFactor
         return $plain;
     }
 
-    public function disable(string $identity): bool
+    /** @param array<string,mixed> $params */
+    public function disable(array $params): bool
     {
         $store = $this->requireStore();
-        $former = self::formerIdentity($identity);
-        if ($former !== null) {
-            $store->delete($former); // or the next login would ask for its codes
+        $isDeleted = $store->delete(self::identity($params));
+        foreach ($this->formerRecords($params) as $former) { // or the next login would ask for its codes
+            $isDeleted = $store->delete($former) || $isDeleted;
         }
-        return $store->delete($identity);
+        return $isDeleted;
     }
 
     /** Normalise a typed recovery code: lower case, without spaces and dashes. */

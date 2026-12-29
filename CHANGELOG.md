@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Security
+- **Two-factor authentication** could be skipped by writing the user name differently: `'root'` in quotes on MySQL and MariaDB, other case or trailing blanks on SQL Server, a name over 63 bytes on PostgreSQL. All spellings now count as one login.
+- **Read-only connections:** the check reads numbers, names and comments of MySQL as the server does, and refuses more statements and functions that write.
+- **Private folders** for sessions, attempts and two-factor records are checked more strictly, and `bin/setup` protects a new `data_dir` with an `.htaccess`.
+- **`only_presets`** also applies to SQLite, which then needs a preset.
+- **Privileges** can only be changed with the fingerprint of the previewed plan.
+- **Markdown export:** `<` is escaped, so that data cannot add HTML to the page.
+- **CSV export:** cells that start with a line feed are neutralised, too.
+
+### Added
+- `import_max_unpacked` (4 GiB): limit for the unpacked size of compressed import files.
+
+### Fixed
+- **Renaming a MySQL or MariaDB database** deleted triggers, events and routines that the account was not allowed to see. The old database now stays when some may be hidden, and the result says so.
+- **Changing a SQLite table** deleted its triggers if they were created with the table name in another case.
+- **Import:** damaged or incomplete archives were imported up to the damage and reported as complete, and only the first part of some `.bz2` files was read. Files in another encoding than the chosen one lost characters or all rows after the first wrong one. Both are now refused before anything changes.
+- **Import into tables without transactions** (MyISAM) could insert rows twice, store wrong values as `0` and report too few rows.
+- **SQL import:** errors after the first result of a procedure were hidden.
+- **Saving a routine, trigger or event** that fails restores the original with its `sql_mode`; accounts that cannot set the definer keep the object, too.
+- **Editing rows in MyISAM tables:** a failed batch no longer claims that all changes were undone.
+- **Computed columns on SQL Server:** changes of `PERSISTED` and of NULL / NOT NULL were ignored.
+- **Leaving a running import** asks first.
+- **XML export** keeps carriage returns.
+
 ## [0.2.0] - 2026-12-25
 
 This release closes several security holes, see **Security**. Please upgrade, above all if you use SQLite or read-only connections to PostgreSQL or SQL Server.

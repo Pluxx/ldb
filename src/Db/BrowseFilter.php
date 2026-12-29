@@ -107,7 +107,10 @@ final class BrowseFilter
             case '<=':
             case '>=':
                 if ($value === null) {
-                    return $qc . ($op === '=' ? ' IS NULL' : ($op === '!=' || $op === '<>' ? ' IS NOT NULL' : ' IS NULL'));
+                    if ($op !== '=' && $op !== '!=' && $op !== '<>') {
+                        return '1 = 0'; // nothing is smaller or larger than NULL
+                    }
+                    return $qc . ($op === '=' ? ' IS NULL' : ' IS NOT NULL');
                 }
                 $this->params[] = self::scalarValue($value);
                 return $qc . ' ' . ($op === '<>' ? '!=' : $op) . ' ?';

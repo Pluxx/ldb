@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ldb\Sql;
 
 use Ldb\Db\DriverInterface;
+use Ldb\Db\MySqlDriver;
 use Ldb\Http\ApiException;
 
 /**
@@ -259,13 +260,8 @@ final class ScriptRunner
                 return [];
             }
             $pdo->rollBack();
-            if ($this->db::id() === 'mysql') {
-                // 1196: "Some non-transactional changed tables couldn't be rolled back" (MyISAM, …)
-                foreach ($this->db->query('SHOW WARNINGS', 1000)['rows'] as [, $code]) {
-                    if ((int) $code === 1196) {
-                        return ['Some changed tables are not transactional (e.g. MyISAM): their changes could NOT be rolled back.'];
-                    }
-                }
+            if ($this->db instanceof MySqlDriver && $this->db->isRollbackIncomplete()) {
+                return ['Some changed tables are not transactional (e.g. MyISAM): their changes could NOT be rolled back.'];
             }
         } catch (\Throwable $e) {
         }

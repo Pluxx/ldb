@@ -26,16 +26,19 @@ let sub = null;
 let renders = 0;
 let last = null; // {key, tab} shown before: the tab underline slides on from there
 
+/** The address can name anything, also what every object has ("constructor"). */
+const tabOf = (id) => (Object.prototype.hasOwnProperty.call(TABS, id ?? '') ? id : 'browse');
+
 export default {
   /** Load the code of a tab ahead of the click (router.js prefetch). */
-  prefetch: (route) => (TABS[route.tab] || TABS.browse).load(),
+  prefetch: (route) => TABS[tabOf(route.tab)].load(),
 
-  title: (ctx) => `${ctx.table} · ${t(`table.tab.${TABS[ctx.tab] ? ctx.tab : 'browse'}`)}`,
+  title: (ctx) => `${ctx.table} · ${t(`table.tab.${tabOf(ctx.tab)}`)}`,
 
   async render(el, ctx) {
     const objType = ctx.params.type;
     const isRoutine = objType && NON_TABLE.has(objType);
-    let tab = TABS[ctx.tab] ? ctx.tab : 'browse';
+    let tab = tabOf(ctx.tab);
     if (isRoutine) tab = 'ddl';
 
     const typeBadge = h('span', { class: 'badge', hidden: true });

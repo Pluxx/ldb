@@ -160,7 +160,7 @@ Downloads (export) stream a file instead of JSON (`action=export.download`, form
 | `server.privileges` | `conn,user,host?,db?` | `PrivilegeState` (db: object-level privileges of that database, for PostgreSQL and SQL Server) |
 | `server.privilegeObjects` | `conn,db` | `{db,schemas:[name],tables:[{schema,name,kind:'table'|'view'|'sequence',columns:[name]}]}` |
 | `server.privilegesPlan` | `conn,user,host?,changes:PrivilegeChanges` (preview, nothing runs) | `{statements:[{sql,db}],warnings:[code\|{code,…params}],self_lockout:[code],self,fingerprint}`; warnings: `pg_rename_md5`, `revoke_direct`, `{code:'cascade',privs,object,accounts}`, `{code:'not_copied',items}` |
-| `server.privilegesApply` | same + `confirm_self?,stop_on_error?,fingerprint?` (WRITE; re-plans on the server, 409 `stale` when the plan is not the one with that fingerprint) | `{results:[{sql,db,ok,error}],executed,failed,warnings}`; 409 `self_lockout` (details.reasons) unless `confirm_self` |
+| `server.privilegesApply` | same + `fingerprint,confirm_self?,stop_on_error?` (WRITE; re-plans on the server, 409 `stale` when the plan is not the one with that fingerprint) | `{results:[{sql,db,ok,error}],executed,failed,warnings}`; 409 `self_lockout` (details.reasons) unless `confirm_self` |
 | `server.roleCreate` / `server.roleDrop` | `conn,name,host?(MySQL 8),db?(SQL Server),preview?` (WRITE) | `{statements,results,executed,failed}` |
 | `server.collations`/`server.charsets`/`server.engines` | `conn` | lists |
 | `db.list` | `conn` | `[{name,collation,tables,size}]` |

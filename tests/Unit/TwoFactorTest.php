@@ -105,6 +105,85 @@ final class TwoFactorTest extends TestCase
         $this->assertSame('root @ mysql://mariadb:3306', TwoFactor::describe(TwoFactor::identity(self::PARAMS)));
     }
 
+    /** @return array<string,array{0:string,1:string,2:string}> */
+    public function sameAccounts(): array
+    {
+        return [
+            'SQL Server: case' => ['sqlsrv', 'SA', 'sa'],
+            'SQL Server: blanks' => ['sqlsrv', 'sa ', 'sa'],
+            'PostgreSQL: cut to 63 bytes' => ['pgsql', str_repeat('r', 63) . 'zz', str_repeat('r', 63)],
+            'MySQL: quotes' => ['mysql', "'root'", 'root'],
+        ];
+    }
+
+    /** @dataProvider sameAccounts */
+    public function testSpellingsOfOneAccountAreOneIdentity(string $driver, string $typed, string $account): void
+    {
+        $server = ['driver' => $driver, 'host' => 'db'];
+        $this->assertSame(TwoFactor::identity(['user' => $account] + $server), TwoFactor::identity(['user' => $typed] + $server));
+    }
+
+    public function testNamesOfDifferentAccountsStayApart(): void
+    {
+        $server = ['driver' => 'mysql', 'host' => 'db'];
+        foreach (['ROOT', 'root ', "'root", "''root''"] as $other) {
+            $this->assertNotSame(TwoFactor::identity(['user' => 'root'] + $server), TwoFactor::identity(['user' => $other] + $server), $other);
+        }
+    }
+
+    /** @return array<string,array{0:array<string,mixed>,1:string}> login, name a former version stored */
+    public function formerSpellings(): array
+    {
+        return [
+            'SQL Server: as typed' => [['driver' => 'sqlsrv', 'user' => 'SqlAdmin'], 'SqlAdmin'],
+            'SQL Server: as the server spells it' => [['driver' => 'sqlsrv', 'user' => 'sqladmin', 'account' => 'SqlAdmin'], 'SqlAdmin'],
+            'SQL Server: any other' => [['driver' => 'sqlsrv', 'user' => 'sqladmin', 'account' => 'SqlAdmin'], 'sqlADMIN'],
+            'PostgreSQL: more than 63 bytes' => [['driver' => 'pgsql', 'user' => str_repeat('r', 63)], str_repeat('r', 63) . 'zz'],
+            'MySQL: quotes' => [['driver' => 'mysql', 'user' => 'root'], "'root'"],
+        ];
+    }
+
+    /** @dataProvider formerSpellings */
+    public function testRecordUnderAFormerSpellingStaysInForce(array $login, string $stored): void
+    {
+        $login += ['host' => 'db'];
+        $this->store()->save(self::formerRecord($login, $stored), ['secret' => 'x']);
+        $this->assertSame(TwoFactor::ENABLED, $this->tf()->loginState($login));
+        $this->assertTrue($this->tf()->disable($login));
+        $this->assertSame(TwoFactor::OFF, $this->tf()->loginState($login));
+    }
+
+    /** Without the key only the file names are known. */
+    public function testFormerSpellingFailsClosedWithoutTheKey(): void
+    {
+        $login = ['driver' => 'sqlsrv', 'user' => 'sqladmin', 'account' => 'SqlAdmin', 'host' => 'db'];
+        $this->store()->save(self::formerRecord($login, 'SqlAdmin'), ['secret' => 'x']);
+        $this->expectException(ApiException::class);
+        $this->tf(['secret_key' => ''])->loginState($login);
+    }
+
+    public function testCaseSensitiveServersHaveSeparateLogins(): void
+    {
+        $login = ['driver' => 'sqlsrv', 'host' => 'db', 'user' => 'app', 'account' => 'app', 'case_sensitive' => true];
+        $this->store()->save(self::formerRecord($login, 'App'), ['secret' => 'x']);
+        $this->assertSame(TwoFactor::OFF, $this->tf()->loginState($login));
+        $this->assertSame(TwoFactor::ENABLED, $this->tf()->loginState(['user' => 'App', 'account' => 'App'] + $login));
+    }
+
+    private static function formerRecord(array $login, string $name): string
+    {
+        $parts = json_decode(TwoFactor::identity($login), true);
+        $parts[4] = $name;
+        return (string) json_encode($parts, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    public function testRequiredAsTextInTheEnvironment(): void
+    {
+        $tf = static fn(string $value): TwoFactor => new TwoFactor(new Config(['twofa_required' => $value]), null);
+        $this->assertFalse($tf('false')->required(self::PARAMS));
+        $this->assertTrue($tf('true')->required(self::PARAMS));
+    }
+
     // ------------------------------------------------------------------ storage
 
     public function testStoreEncryptsAndRoundTrips(): void
@@ -193,7 +272,7 @@ final class TwoFactorTest extends TestCase
         $tf = $this->tf();
         [$secret] = $this->enroll($tf);
         $id = TwoFactor::identity(self::PARAMS);
-        $this->assertTrue($tf->enabled($id));
+        $this->assertTrue($tf->enabled(self::PARAMS));
         $code = Totp::code($secret, $this->now);
         $this->assertNull($tf->verify($id, '000000' === $code ? '111111' : '000000', null));
         $this->assertSame('totp', $tf->verify($id, $code, null));
@@ -238,7 +317,7 @@ final class TwoFactorTest extends TestCase
         $secret = Totp::generateSecret();
         $this->assertNull($tf->enroll($id, $secret, '12345x', 'l'));
         $this->assertNull($tf->enroll($id, $secret, Totp::code($secret, $this->now + 90), 'l'));
-        $this->assertFalse($tf->enabled($id));
+        $this->assertFalse($tf->enabled(self::PARAMS));
         $this->enroll($tf);
         $this->expectException(ApiException::class);
         $tf->enroll($id, $secret, Totp::code($secret, $this->now), 'l');
@@ -287,12 +366,11 @@ final class TwoFactorTest extends TestCase
 
     public function testFormerRecordCanBeSeenDisabledAndReset(): void
     {
-        $identity = TwoFactor::identity(self::PARAMS);
-        $former = (string) TwoFactor::formerIdentity($identity);
+        $former = str_replace('"mariadb"', '"mariadb."', TwoFactor::identity(self::PARAMS));
         $this->store()->save($former, ['secret' => 'x']);
-        $this->assertTrue($this->tf()->enabled($identity), 'without a login (SSO)');
+        $this->assertTrue($this->tf()->enabled(self::PARAMS), 'without a login (SSO)');
         $this->store()->save($former, ['secret' => 'y']);
-        $this->assertTrue($this->tf()->disable($identity));
+        $this->assertTrue($this->tf()->disable(self::PARAMS));
         $this->assertSame(TwoFactor::OFF, $this->tf()->loginState(self::PARAMS));
 
         $this->store('another key, so that the record is unreadable')->save($former, ['secret' => 'x']);

@@ -19,6 +19,8 @@ abstract class RoutineEditorMySqlTestCase extends TestCase
 {
     protected static ?MySqlDriver $d = null;
     protected static string $db = '';
+    /** @var array<string,mixed> */
+    private static array $params = [];
 
     abstract protected static function envPrefix(): string;
 
@@ -37,7 +39,7 @@ abstract class RoutineEditorMySqlTestCase extends TestCase
             }
         }
         $d = new MySqlDriver();
-        $d->connect([
+        self::$params = [
             'driver' => 'mysql',
             'host' => $parts['host'] ?? '127.0.0.1',
             'port' => (int) ($parts['port'] ?? 3306),
@@ -45,7 +47,8 @@ abstract class RoutineEditorMySqlTestCase extends TestCase
             'password' => (string) getenv(static::envPrefix() . '_PASS'),
             'database' => null,
             'options' => [],
-        ]);
+        ];
+        $d->connect(self::$params);
         self::$db = 'ldb_it_' . bin2hex(random_bytes(4));
         $d->createDatabase(self::$db, 'utf8mb4_unicode_ci');
         $d->select(self::$db);
@@ -433,6 +436,47 @@ abstract class RoutineEditorMySqlTestCase extends TestCase
         $this->assertSame('C:\\', $info['comment']);
         self::$d->withSqlMode(self::$d->sqlMode(), fn() => $this->savePlan($e, 'routine', $e->buildRoutineSave($info, $info), $info));
         $this->assertSame('C:\\', $e->routineInfo('keep_c', 'PROCEDURE')['comment']);
+    }
+
+    /** Without CREATE OR REPLACE (MySQL) the original is dropped first and has to come back as it was. */
+    public function testFailedSaveKeepsTheOriginalWithItsSqlMode(): void
+    {
+        $e = $this->editor();
+        self::$d->withSqlMode('ANSI_QUOTES', static fn() => self::$d->pdo()->exec('CREATE PROCEDURE keep_mode() SELECT "id" FROM items WHERE id = 1'));
+        $info = $e->routineInfo('keep_mode', 'PROCEDURE');
+        try {
+            self::$d->withSqlMode(self::$d->sqlMode(), fn() => $this->savePlan($e, 'routine', $e->buildRoutineSave(['body' => 'SELEC 1', 'sql_mode' => ''] + $info, $info), $info));
+            $this->fail('broken body accepted');
+        } catch (ApiException $ex) {
+            $this->assertStringNotContainsString('WARNING', $ex->getMessage());
+        }
+        $this->assertSame($info['sql_mode'], $e->routineInfo('keep_mode', 'PROCEDURE')['sql_mode']);
+        $this->assertEquals([[1]], self::$d->query('CALL keep_mode()', 5)['rows']);
+    }
+
+    public function testFailedSaveByAnotherAccountDoesNotLoseTheRoutine(): void
+    {
+        $user = 'ldb_low_' . bin2hex(random_bytes(3));
+        $root = self::$d->pdo();
+        $root->exec("CREATE USER '$user'@'%' IDENTIFIED BY 'Low_pw_1!'");
+        $root->exec("GRANT SELECT ON *.* TO '$user'@'%'");
+        $root->exec("GRANT CREATE ROUTINE, ALTER ROUTINE, EXECUTE ON `" . self::$db . "`.* TO '$user'@'%'");
+        $root->exec('CREATE PROCEDURE keep_foreign() SELECT 7');
+        try {
+            $low = new MySqlDriver();
+            $low->connect(['user' => $user, 'password' => 'Low_pw_1!', 'database' => self::$db] + self::$params);
+            $e = RoutineEditor::forDriver($low);
+            $info = $e->routineInfo('keep_foreign', 'PROCEDURE');
+            try {
+                $this->savePlan($e, 'routine', $e->buildRoutineSave(['body' => 'SELEC 1'] + $info, $info), $info);
+                $this->fail('broken body accepted');
+            } catch (ApiException $ex) {
+                $this->assertStringNotContainsString('WARNING', $ex->getMessage());
+            }
+            $this->assertSame('SELECT 7', $e->routineInfo('keep_foreign', 'PROCEDURE')['body']);
+        } finally {
+            $root->exec("DROP USER '$user'@'%'");
+        }
     }
 
     /** CREATE puts a trigger last: a save, a rename and the restore after a failure put it back. */

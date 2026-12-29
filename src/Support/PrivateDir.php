@@ -29,6 +29,7 @@ final class PrivateDir
     /** Create $dir (0700) when missing, then check it. @param string $purpose used in the log message */
     public static function ensure(string $dir, string $purpose): bool
     {
+        $dir = self::withoutTrailingSlash($dir);
         if (!is_dir($dir) && !is_link($dir)) {
             @mkdir($dir, 0700, true);
         }
@@ -38,6 +39,7 @@ final class PrivateDir
     /** True when $dir is a private directory of this user (see class doc). */
     public static function isSafe(string $dir, string $purpose): bool
     {
+        $dir = self::withoutTrailingSlash($dir);
         clearstatcache(true, $dir);
         if (!is_dir($dir) || is_link($dir)) {
             return false;
@@ -53,6 +55,13 @@ final class PrivateDir
             return false;
         }
         return true;
+    }
+
+    /** With the slash, is_link() would look at the target of a symlink. */
+    private static function withoutTrailingSlash(string $dir): string
+    {
+        $trimmed = rtrim($dir, '/\\');
+        return $trimmed === '' ? $dir : $trimmed;
     }
 
     /** Effective uid of the PHP process (null without ext-posix). */

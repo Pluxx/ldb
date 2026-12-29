@@ -23,6 +23,7 @@ final class MySqlRoutineEditor extends RoutineEditor
         'YEAR_MONTH', 'DAY_HOUR', 'DAY_MINUTE', 'DAY_SECOND', 'HOUR_MINUTE', 'HOUR_SECOND', 'MINUTE_SECOND'];
     private const STATUS = ['ENABLE', 'DISABLE', 'DISABLE ON SLAVE', 'DISABLE ON REPLICA'];
     private const MAX_NAME = 64;
+    protected const TYPE_VALUE = "(?:[^'\\\\]|\\\\.|'')*";
 
     protected function detectServer(): array
     {
@@ -277,10 +278,15 @@ final class MySqlRoutineEditor extends RoutineEditor
         if ($mode === null || strcasecmp($mode, $cur) === 0) {
             return ['sql' => [], 'warnings' => []];
         }
+        return ['sql' => [$this->setSqlMode($mode)], 'warnings' => [self::WARN_SQL_MODE]];
+    }
+
+    private function setSqlMode(string $mode): string
+    {
         if (!preg_match('/^[A-Z0-9_,]*$/i', $mode)) {
             throw ApiException::badRequest('Invalid sql_mode');
         }
-        return ['sql' => ['SET SESSION sql_mode = ' . $this->lit($mode)], 'warnings' => [self::WARN_SQL_MODE]];
+        return 'SET SESSION sql_mode = ' . $this->lit($mode);
     }
 
     public function buildRoutineDrop(string $name, string $type, ?string $signature = null): array
@@ -309,6 +315,14 @@ final class MySqlRoutineEditor extends RoutineEditor
             }
         } catch (\Throwable $e) {
             // object missing or definition hidden: nothing to restore
+        }
+        if (!empty($plan['restore'])) {
+            // Only an administrator may create something for another DEFINER; the next best is the current account.
+            $own = preg_replace('/^(\s*CREATE\s+)DEFINER\s*=\s*(?:`(?:[^`]|``)*`|[^\s`@]+)@(?:`(?:[^`]|``)*`|\S+)\s+/i', '$1', $plan['restore'][0]);
+            if ($own !== null && $own !== $plan['restore'][0]) {
+                $plan['restore_as_self'] = [$own];
+            }
+            $plan['restore_setup'] = isset($original['sql_mode']) ? [$this->setSqlMode(self::str($original['sql_mode']))] : [];
         }
         return $plan;
     }
@@ -443,7 +457,7 @@ final class MySqlRoutineEditor extends RoutineEditor
         if ($oname === trim((string) ($def['name'] ?? '')) && $this->canReplaceTrigger()) {
             return self::plan(array_merge($pre['sql'], [$this->createTriggerSql($def, true)]), $pre['warnings']);
         }
-        if ($this->canReplaceTrigger()) {
+        if ($this->canReplaceTrigger() && $this->versionAtLeast('10.2.3')) { // from there on a table can have both at once
             return self::plan(array_merge($pre['sql'], [$this->createTriggerSql($def), 'DROP TRIGGER IF EXISTS ' . $this->qualified($oname)]), $pre['warnings']);
         }
         return self::plan(

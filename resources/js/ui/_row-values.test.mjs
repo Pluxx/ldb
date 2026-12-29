@@ -1,7 +1,7 @@
 // Run: node --test resources/js/ui/_row-values.test.mjs   (not bundled: nothing imports this file)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formColumns, inputKind, valueToWrite } from './_row-values.js';
+import { editedValue, formColumns, inputKind, valueToWrite } from './_row-values.js';
 
 const col = (type, o = {}) => ({ name: 'c', type, full_type: type, nullable: true, default_kind: 'none', generated: null, ...o });
 const write = (o) => valueToWrite({ col: col('varchar'), mode: 'duplicate', kind: 'text', entered: '', isChanged: false, ...o });
@@ -67,4 +67,11 @@ test('a cleared field of an existing row is NULL where an empty text is no value
 test('types with a time zone get a text field, the pickers would lose the offset', () => {
   for (const type of ['datetimeoffset', 'timestamptz', 'timestamp with time zone', 'timetz', 'time with time zone']) assert.equal(inputKind(col(type)).kind, 'text', type);
   assert.equal(inputKind(col('timestamp without time zone')).kind, 'datetime');
+});
+
+test('an edited number stays exactly what was typed', () => {
+  assert.equal(editedValue(1, '25'), 25);
+  assert.equal(editedValue(1, '-2.50'), -2.5);
+  for (const text of ['9007199254740993', '0.12345678901234567', '  ', '', '0x10', '1e3', '12a', null]) assert.equal(editedValue(1, text), text);
+  assert.equal(editedValue('1', '25'), '25');
 });

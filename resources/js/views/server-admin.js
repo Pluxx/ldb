@@ -27,13 +27,14 @@ const TABS = [
 ];
 
 let cleanup = [];
+let gen = 0; // render generation: a render that awaited past its destroy() stops there
 
 export default {
   title: (ctx) => (TABS.some((x) => x.id === ctx.tab) ? t(`nav.${ctx.tab}`) : t('nav.serverAdmin')),
 
   async render(el, ctx) {
-    cleanup.forEach((f) => f());
-    cleanup = [];
+    this.destroy();
+    const myGen = gen;
     const { conn, caps } = ctx;
     const available = TABS.filter((x) => caps[x.cap]);
     if (!available.length) {
@@ -42,6 +43,7 @@ export default {
     }
     if (!available.some((x) => x.id === ctx.tab)) { navigate(href.serverTab(conn, available[0].id), { replace: true }); return; }
     const overview = await getOverview(conn).catch(() => null);
+    if (myGen !== gen) return;
     const driver = overview?.info?.driver || '';
 
     const tabs = createTabs({
@@ -62,7 +64,7 @@ export default {
     tabs.el.classList.remove('border-b');
 
     // Read-only connection: no kill / user changes (the server refuses them with 403 read_only).
-    const c = { conn, caps: ctx.readOnly ? { ...caps, kill: false } : caps, driver, readOnly: !!ctx.readOnly, onCleanup: (f) => cleanup.push(f) };
+    const c = { conn, caps: ctx.readOnly ? { ...caps, kill: false } : caps, driver, readOnly: !!ctx.readOnly, onCleanup: (f) => { if (myGen === gen) cleanup.push(f); else f(); } };
     try {
       if (ctx.tab === 'variables') await variablesTab(body, c);
       else if (ctx.tab === 'status') await statusTab(body, c);
@@ -70,11 +72,13 @@ export default {
       else if (ctx.tab === 'users') await usersTab(body, c);
       else await simpleListTab(body, c, ctx.tab);
     } catch (e) {
+      if (myGen !== gen) return;
       setChildren(body, errorState(e, { onRetry: () => this.render(el, ctx) }));
     }
   },
 
   destroy() {
+    gen++;
     cleanup.forEach((f) => f());
     cleanup = [];
   },

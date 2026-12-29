@@ -21,6 +21,7 @@ const WINDOWS = [5, 15, 60]; // minutes
 const INTERVALS = [2, 5, 10]; // seconds
 
 let stopFn = null;
+let gen = 0; // render generation: a render that awaited past its destroy() stops there
 
 const stored = (key, allowed) => { const v = storage.get(key); return allowed.includes(v) ? v : 5; };
 
@@ -56,11 +57,13 @@ export default {
   title: () => t('monitor.title'),
 
   async render(el, ctx) {
-    stopFn?.();
+    this.destroy();
+    const myGen = gen;
     const { conn, caps } = ctx;
     const canKill = !ctx.readOnly && !!caps.kill;
     if (!caps.monitor) { el.replaceChildren(emptyState({ icon: 'gauge', title: t('monitor.unsupported') })); return; }
     const overview = await getOverview(conn).catch(() => null);
+    if (myGen !== gen) return;
     const driver = overview?.info?.driver || '';
 
     let windowMin = stored('monitor.window', WINDOWS);
@@ -137,6 +140,7 @@ export default {
   },
 
   destroy() {
+    gen++;
     stopFn?.();
   },
 };

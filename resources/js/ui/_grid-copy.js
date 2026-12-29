@@ -12,7 +12,7 @@ const tsvField = (s) => (/[\t\n\r"]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s)
 
 const PLAIN_NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
 /** Spreadsheets run cells that start with = + - @ as formulas: same rule as CsvExporter::neutraliseFormula(). */
-const withoutFormula = (s) => (/^[=+\-@\t\r]/.test(s) && !PLAIN_NUMBER.test(s) ? `'${s}` : s);
+const withoutFormula = (s) => (/^[=+\-@\t\r\n]/.test(s) && !PLAIN_NUMBER.test(s) ? `'${s}` : s);
 
 const csvField = (v) => {
   const s = v === null || v === undefined || isBinary(v) ? '' : withoutFormula(cellText(v));

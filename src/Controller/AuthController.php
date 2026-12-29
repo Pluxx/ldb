@@ -78,14 +78,15 @@ final class AuthController extends AbstractController
 
     private function uploadMax(): int
     {
-        $limits = [$this->config->int('upload_max', 64 * 1024 * 1024)];
+        $configured = $this->config->int('upload_max', 64 * 1024 * 1024);
+        $limits = $configured > 0 ? [$configured] : []; // 0 = no limit
         foreach (['upload_max_filesize', 'post_max_size'] as $ini) {
             $bytes = self::iniBytes((string) ini_get($ini));
             if ($bytes > 0) {
                 $limits[] = $bytes;
             }
         }
-        return min($limits);
+        return $limits === [] ? 0 : min($limits);
     }
 
     private static function iniBytes(string $v): int

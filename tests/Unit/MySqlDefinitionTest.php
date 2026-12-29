@@ -25,6 +25,12 @@ final class MySqlDefinitionTest extends TestCase
         $this->assertSame('/* why */ SET NEW.a = 1', (new MySqlDefinition($ddl))->triggerBody());
     }
 
+    public function testBackslashesInEnumValues(): void
+    {
+        $ddl = "CREATE FUNCTION `f`(a enum('x\\\\','y\\'z')) RETURNS int\nRETURN 1";
+        $this->assertSame("enum('x\\\\','y''z')", (new MySqlDefinition($ddl))->routine()['parameters'][0]['type']);
+    }
+
     public function testOtherFormsAreNotGuessed(): void
     {
         $this->assertNull((new MySqlDefinition('CREATE FUNCTION f() RETURN int AS BEGIN RETURN 1; END'))->routine());

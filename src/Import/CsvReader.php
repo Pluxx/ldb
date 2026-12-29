@@ -41,6 +41,37 @@ final class CsvReader
         $this->fh = self::open($path, $encoding);
     }
 
+    /**
+     * Reads the whole file once: PHP's conversion just ends at an invalid character, like at the end of the file.
+     * @throws \RuntimeException when the file does not have this encoding
+     */
+    public static function verify(string $path, string $encoding): void
+    {
+        $file = self::open($path, $encoding);
+        $isValid = true;
+        set_error_handler(static function () use (&$isValid): bool {
+            $isValid = false;
+            return true;
+        });
+        $lines = 0;
+        $rest = '';
+        try {
+            while ($isValid && !feof($file)) {
+                $text = $rest . fread($file, self::SAMPLE_BYTES);
+                $rest = !feof($file) && preg_match('/[\xC0-\xFF][\x80-\xBF]*$/D', $text, $m) === 1 ? $m[0] : ''; // maybe cut
+                $text = substr($text, 0, strlen($text) - strlen($rest));
+                $isValid = $isValid && mb_check_encoding($text, 'UTF-8');
+                $lines += $isValid ? substr_count($text, "\n") : 0;
+            }
+        } finally {
+            restore_error_handler();
+            fclose($file);
+        }
+        if (!$isValid) {
+            throw new \RuntimeException('The file is not valid ' . $encoding . ' (after line ' . $lines . '). Choose the encoding it was saved in. Nothing was imported.');
+        }
+    }
+
     /** @return array|false fields of the next record; [null] for a blank line, false at the end */
     public function read()
     {
@@ -100,13 +131,13 @@ final class CsvReader
         if ($magic === "PK\x03\x04" || strncmp($magic, 'BZh', 3) === 0) {
             throw new \RuntimeException('CSV files can only be compressed with gzip (.gz)');
         }
+        $iconv = CsvImporter::iconvName($encoding);
         $uri = strncmp($magic, "\x1f\x8b", 2) === 0 ? 'compress.zlib://' . $path : $path;
 
         $fh = fopen($uri, 'rb');
         if ($fh === false) {
             throw new \RuntimeException('Cannot open import file');
         }
-        $iconv = CsvImporter::iconvName($encoding);
         $isUtf16 = stripos($iconv, 'UTF-16') === 0;
 
         $head = (string) fread($fh, 3);
@@ -141,10 +172,12 @@ final class CsvReader
 
         if (strcasecmp($iconv, 'UTF-8') !== 0 && strcasecmp($iconv, 'UTF8') !== 0) {
             if (!function_exists('iconv')) {
+                fclose($fh);
                 throw new \RuntimeException('The iconv extension is required for encoding conversion');
             }
             $f = @stream_filter_append($fh, 'convert.iconv.' . $iconv . '/UTF-8', STREAM_FILTER_READ);
             if ($f === false) {
+                fclose($fh);
                 throw new \RuntimeException('Unsupported encoding: ' . $encoding);
             }
         }

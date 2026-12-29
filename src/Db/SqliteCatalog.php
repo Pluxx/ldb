@@ -127,7 +127,10 @@ final class SqliteCatalog
     public function listTriggers(): array
     {
         $out = [];
-        foreach ($this->db->fetchAll("SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY tbl_name, name") as $r) {
+        // tbl_name has the case of the CREATE TRIGGER statement, not that of the table
+        foreach ($this->db->fetchAll("SELECT t.name, COALESCE(o.name, t.tbl_name) AS tbl_name, t.sql FROM sqlite_master t
+            LEFT JOIN sqlite_master o ON o.type IN ('table', 'view') AND o.name = t.tbl_name COLLATE NOCASE
+            WHERE t.type = 'trigger' ORDER BY 2, 1") as $r) {
             $t = $this->parseTrigger((string) $r['sql']);
             $out[] = ['name' => $r['name'], 'table' => $r['tbl_name'], 'timing' => $t['timing'], 'event' => $t['event'], 'statement' => $t['statement']];
         }
@@ -267,7 +270,7 @@ final class SqliteCatalog
     private function triggersOf(string $table): array
     {
         $triggers = [];
-        foreach ($this->db->fetchAll("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ? ORDER BY name", [$table]) as $r) {
+        foreach ($this->db->fetchAll("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ? COLLATE NOCASE ORDER BY name", [$table]) as $r) {
             $triggers[] = ['name' => $r['name']] + $this->parseTrigger((string) $r['sql']);
         }
         return $triggers;
@@ -288,7 +291,7 @@ final class SqliteCatalog
         if ($row['type'] === 'table') {
             // append the table's explicit indexes and triggers, like SHOW CREATE in spirit
             $extra = [];
-            foreach ($this->db->fetchAll("SELECT sql FROM sqlite_master WHERE tbl_name = ? AND type IN ('index'" . ($withTriggers ? ",'trigger'" : '') . ") AND sql IS NOT NULL ORDER BY type, name", [$name]) as $r) {
+            foreach ($this->db->fetchAll("SELECT sql FROM sqlite_master WHERE tbl_name = ? COLLATE NOCASE AND type IN ('index'" . ($withTriggers ? ",'trigger'" : '') . ") AND sql IS NOT NULL ORDER BY type, name", [$name]) as $r) {
                 $extra[] = $r['sql'] . ';';
             }
             if ($extra && $type === 'table') {

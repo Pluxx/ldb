@@ -296,7 +296,7 @@ final class SqlFormatter
                 $n = max(1, strlen($m[0] ?? ''));
                 $tokens[] = [self::T_NUMBER, substr($sql, $i, $n)];
                 $i += $n;
-            } elseif (preg_match('/\G(?::(?=[A-Za-z_])|\$(?=\d)|U&(?=[\'"]))/i', $sql, $m, 0, $i) && substr($sql, $i - 1, 1) !== ':') {
+            } elseif (preg_match('/\G(?::(?=[A-Za-z_])|\$(?=\d)|U&(?=[\'"]))/i', $sql, $m, 0, $i) && ($i === 0 || $sql[$i - 1] !== ':')) {
                 // :name, $1, U&'…'
                 $n = strlen($m[0]) + (int) strspn($sql, self::NAME_CHARS, $i + strlen($m[0]));
                 $tokens[] = [self::T_WORD, substr($sql, $i, $n)];

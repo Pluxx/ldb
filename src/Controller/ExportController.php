@@ -219,17 +219,17 @@ final class ExportController extends AbstractController
         $dir = sys_get_temp_dir();
         $plain = tempnam($dir, 'ldb_exp_');
         $zipPath = tempnam($dir, 'ldb_zip_');
-        if ($plain === false || $zipPath === false) {
-            throw new ApiException('Could not create a temporary file', 'internal', 500);
-        }
         // Also runs when the visitor cancels the download, unlike the code after the output.
         register_shutdown_function(static function () use ($plain, $zipPath): void {
-            foreach ([$plain, $zipPath] as $file) {
+            foreach (array_filter([$plain, $zipPath]) as $file) {
                 if (is_file($file)) {
                     @unlink($file);
                 }
             }
         });
+        if ($plain === false || $zipPath === false) {
+            throw new ApiException('Could not create a temporary file', 'internal', 500);
+        }
         try {
             $fh = fopen($plain, 'wb');
             if ($fh === false) {
@@ -244,8 +244,9 @@ final class ExportController extends AbstractController
             if ($zip->open($zipPath, \ZipArchive::OVERWRITE) !== true) {
                 throw new ApiException('Could not create zip archive', 'internal', 500);
             }
-            $zip->addFile($plain, $innerName);
-            $zip->close();
+            if (!$zip->addFile($plain, $innerName) || !$zip->close()) {
+                throw new ApiException('Could not create zip archive', 'internal', 500);
+            }
         } catch (\Throwable $e) {
             @unlink($plain);
             @unlink($zipPath);
@@ -278,7 +279,7 @@ final class ExportController extends AbstractController
             $parts[] = $table;
         }
         $parts[] = preg_match('/^\d{8}_\d{6}$/D', $stamp) === 1 ? $stamp : date('Ymd_His');
-        $name = implode('_', $parts);
+        $name = (string) mb_convert_encoding(implode('_', $parts), 'UTF-8', 'UTF-8'); // a name can have any bytes
         $name = (string) preg_replace('/[\x00-\x1F\x7F\/\\\\:*?"<>|]+/u', '_', $name);
         if (mb_strlen($name, 'UTF-8') > 150) {
             $name = mb_substr($name, 0, 150, 'UTF-8');

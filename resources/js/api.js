@@ -80,6 +80,9 @@ export async function recoverSession(code) {
   return code === 'csrf' || !!status.authenticated;
 }
 
+/** For requests that don't go through api(): the server refused one, because nobody is logged in any more. */
+export const requireLogin = (error) => authRequiredHandler?.(error);
+
 /** Connections that got a new id because the user logged in again: old id → current id. */
 const renewed = new Map();
 

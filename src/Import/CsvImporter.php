@@ -70,7 +70,10 @@ class CsvImporter
         return $out;
     }
 
-    /** @return string iconv charset name for an encoding id (case-insensitive, aliases accepted) */
+    /**
+     * iconv charset name for an encoding id (case-insensitive, aliases accepted).
+     * @throws \RuntimeException for others: the name becomes part of a stream filter
+     */
     public static function iconvName(string $enc): string
     {
         $e = trim($enc);
@@ -84,8 +87,11 @@ class CsvImporter
             'euc-jp' => 'EUC-JP', 'big5' => 'BIG5', 'cp949' => 'CP949', 'utf8' => 'UTF-8',
             'cp1251' => 'CP1251', 'cp1258' => 'CP1258',
         ];
-        $k = strtolower($e);
-        return $alias[$k] ?? $e;
+        $name = $alias[strtolower($e)] ?? null;
+        if ($name === null) {
+            throw new \RuntimeException('Unsupported encoding: ' . $enc);
+        }
+        return $name;
     }
 
     private function opt(string $k, $default)
@@ -121,6 +127,7 @@ class CsvImporter
         $maxErrors = max(1, (int) $this->opt('max_errors', 50));
         $tableCols = $this->tableColumns($table);
 
+        CsvReader::verify($path, (string) $this->opt('encoding', 'UTF-8'));
         $csv = new CsvReader(
             $path,
             (string) $this->opt('encoding', 'UTF-8'),

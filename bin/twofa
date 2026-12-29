@@ -26,6 +26,8 @@ require is_file($root . '/vendor/autoload.php') ? $root . '/vendor/autoload.php'
 use Ldb\Auth\TwoFactor;
 use Ldb\Auth\TwoFactorStore;
 use Ldb\Config;
+use Ldb\ConfigException;
+use Ldb\Support\PrivateDir;
 
 $usage = <<<'TXT'
 Usage: php bin/twofa list [--config=FILE]
@@ -57,15 +59,25 @@ $opt = static function (string $k) use ($opts): ?string {
     return is_string($v) && $v !== '' ? $v : null;
 };
 
-$config = Config::load($opt('config') ?? Config::defaultFile());
+try {
+    $config = Config::load($opt('config') ?? Config::defaultFile());
+} catch (ConfigException $e) {
+    fwrite(STDERR, $e->getMessage() . "\n");
+    exit(1);
+}
 $dir = TwoFactorStore::recordDir($config);
 if (!is_dir($dir)) {
     // The default data_dir depends on the process user: a different user looks elsewhere.
     fwrite(STDERR, "No two-factor store at $dir.\nRun this as the user PHP runs as (e.g. sudo -u www-data php bin/twofa …) or set data_dir.\n");
     exit(1);
 }
+$isOwner = @fileowner($dir) === (PrivateDir::uid() ?? @fileowner($dir));
 
 if ($cmd === 'list') {
+    if (!$isOwner || !PrivateDir::isSafe($dir, 'two-factor store')) {
+        fwrite(STDERR, "$dir is not a private directory of this user. Run this as the user PHP runs as (e.g. sudo -u www-data php bin/twofa …).\n");
+        exit(1);
+    }
     $store = TwoFactorStore::fromConfig($config);
     if ($store === null) {
         fwrite(STDERR, "secret_key is not set: listing record files only (identities are encrypted).\n");
@@ -124,20 +136,33 @@ if ($opt('sqlite') !== null) {
     fwrite(STDERR, $usage);
     exit(2);
 }
-$identity = TwoFactor::identity($params);
-$files = [];
-foreach (array_filter([$identity, TwoFactor::formerIdentity($identity)]) as $id) {
-    $files[] = $dir . '/' . hash('sha256', $id) . '.json';
-}
-$files = array_filter($files, 'is_file');
-if ($files === []) {
-    fwrite(STDERR, 'No two-factor record for ' . TwoFactor::describe($identity) . "\n");
+/** Delete the records of a login. @return bool whether there was one */
+$reset = static function (array $params) use ($config, $dir, $isOwner): bool {
+    $twoFactor = new TwoFactor($config);
+    // Root deletes by file name only: its lock files would keep the PHP user out.
+    $isReset = $isOwner && $twoFactor->available() && $twoFactor->disable($params);
+    // What is left cannot be read with the current secret_key; the file names are known without it.
+    foreach (array_merge([TwoFactor::identity($params)], TwoFactor::formerIdentities($params)) as $id) {
+        $file = $dir . '/' . hash('sha256', $id) . '.json';
+        if (!is_file($file)) {
+            continue;
+        }
+        if (!@unlink($file)) {
+            throw new RuntimeException("Could not delete $file (run as the PHP user?)");
+        }
+        $isReset = true;
+    }
+    return $isReset;
+};
+try {
+    // The exact spelling first: on a case-sensitive SQL Server the others are logins of other people.
+    $isReset = $reset(['case_sensitive' => true] + $params) || $reset($params);
+} catch (RuntimeException $e) {
+    fwrite(STDERR, $e->getMessage() . "\n");
     exit(1);
 }
-foreach ($files as $file) {
-    if (!@unlink($file)) {
-        fwrite(STDERR, "Could not delete $file (run as the PHP user?)\n");
-        exit(1);
-    }
+if (!$isReset) {
+    fwrite(STDERR, 'No two-factor record for ' . TwoFactor::describe(TwoFactor::identity($params)) . "\n");
+    exit(1);
 }
-echo 'Two-factor authentication reset for ' . TwoFactor::describe($identity) . "\n";
+echo 'Two-factor authentication reset for ' . TwoFactor::describe(TwoFactor::identity($params)) . "\n";

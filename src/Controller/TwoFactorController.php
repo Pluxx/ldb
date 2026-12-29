@@ -27,7 +27,7 @@ final class TwoFactorController extends AbstractController
         $params = $this->params();
         $tf = new TwoFactor($this->config);
         $identity = TwoFactor::identity($params);
-        $enabled = $tf->available() && $tf->enabled($identity);
+        $enabled = $tf->available() && $tf->enabled($params);
         return [
             'available' => $tf->available(),
             'enabled' => $enabled,
@@ -43,7 +43,7 @@ final class TwoFactorController extends AbstractController
     {
         $params = $this->params();
         $tf = $this->twoFactor();
-        if ($tf->enabled(TwoFactor::identity($params))) {
+        if ($tf->enabled($params)) {
             throw new ApiException('Two-factor authentication is already enabled for this login', 'conflict', 409);
         }
         $secret = Totp::generateSecret();
@@ -100,7 +100,7 @@ final class TwoFactorController extends AbstractController
             throw new ApiException('Two-factor authentication is required for this login by the administrator', 'twofa_policy', 403);
         }
         $identity = $this->verifyCurrent($tf, $params);
-        $tf->disable($identity);
+        $tf->disable($params);
         error_log('[ldb] 2FA disabled for ' . TwoFactor::describe($identity));
         return true;
     }
@@ -130,7 +130,7 @@ final class TwoFactorController extends AbstractController
     {
         $tf = new TwoFactor($this->config);
         if (!$tf->available()) {
-            throw new ApiException('Two-factor authentication needs secret_key in config/config.php', 'twofa_unavailable', 503);
+            throw new ApiException('Two-factor authentication needs secret_key and a persistent data_dir in config/config.php', 'twofa_unavailable', 503);
         }
         return $tf;
     }
@@ -159,7 +159,7 @@ final class TwoFactorController extends AbstractController
     private function verifyCurrent(TwoFactor $tf, array $params): string
     {
         $identity = TwoFactor::identity($params);
-        if (!$tf->enabled($identity)) {
+        if (!$tf->enabled($params)) {
             throw new ApiException('Two-factor authentication is not enabled for this login', 'bad_request', 400);
         }
         $limiter = LoginService::identityLimiter($this->config);

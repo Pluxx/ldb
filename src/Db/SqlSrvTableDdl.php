@@ -206,14 +206,17 @@ final class SqlSrvTableDdl extends AbstractTableDdl
         $old = (string) $cur['name'];
         $new = (string) $def['name'];
         $comment = array_key_exists('comment', $def) ? $def['comment'] : $cur['comment'];
-        if ($new === $old && SqlSrvCatalog::stripParens($expression) === SqlSrvCatalog::stripParens((string) $cur['computed_def'])) {
+        $isPersisted = empty($def['extra']) ? (bool) $cur['is_persisted'] : self::isPersisted($def);
+        $isNullable = $isPersisted && isset($def['nullable']) ? (bool) $def['nullable'] : (bool) $cur['is_nullable']; // else the expression decides
+        if ($new === $old && $isNullable === (bool) $cur['is_nullable'] && $isPersisted === (bool) $cur['is_persisted']
+            && SqlSrvCatalog::stripParens($expression) === SqlSrvCatalog::stripParens((string) $cur['computed_def'])) {
             return $this->changeComment($cur['comment'], $comment, $table, $old);
         }
         $alter = 'ALTER TABLE ' . $this->db->quoteTable($table) . ' ';
         return self::inTransaction(array_merge(
             [
                 $alter . 'DROP COLUMN ' . $this->db->quoteIdentifier($old),
-                $alter . 'ADD ' . $this->existingColumnSql(['name' => $new, 'computed_def' => '(' . $expression . ')'] + $cur),
+                $alter . 'ADD ' . $this->existingColumnSql(['name' => $new, 'computed_def' => '(' . $expression . ')', 'is_persisted' => $isPersisted, 'is_nullable' => $isNullable] + $cur),
             ],
             $this->changeComment(null, $comment, $table, $new),
         ));
@@ -453,12 +456,17 @@ final class SqlSrvTableDdl extends AbstractTableDdl
         return null;
     }
 
+    private static function isPersisted(array $col): bool
+    {
+        return preg_match('/\)\s*PERSISTED$/i', (string) ($col['extra'] ?? '')) === 1;
+    }
+
     private function columnSql(array $col): string
     {
         $name = $this->db->quoteIdentifier((string) ($col['name'] ?? ''));
         $expression = trim((string) ($col['generated'] ?? ''));
         if ($expression !== '') {
-            return $name . ' AS (' . $expression . ')' . (preg_match('/\)\s*PERSISTED$/i', (string) ($col['extra'] ?? '')) ? ' PERSISTED' : '');
+            return $name . ' AS (' . $expression . ')' . (self::isPersisted($col) ? ' PERSISTED' : '');
         }
         $sql = $name . ' ' . $this->typeSql($col) . $this->collationSql($col)
             . (!empty($col['auto_increment']) ? ' IDENTITY(1,1)' : '')

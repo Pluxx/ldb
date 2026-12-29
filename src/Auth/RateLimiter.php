@@ -125,10 +125,8 @@ final class RateLimiter
 
     public function clear(string $key): void
     {
-        $file = $this->file($key);
-        if (is_file($file)) {
-            @unlink($file);
-        }
+        // Emptied under the lock: deleting the file would let the next request lock another one.
+        $this->modify($key, static fn(): array => []);
     }
 
     /** @return list<array{0:int,1:string,2:bool}> [time, tag, still running] inside the current window */

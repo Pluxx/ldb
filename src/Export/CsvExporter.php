@@ -112,8 +112,8 @@ class CsvExporter extends AbstractExporter
     }
 
     /**
-     * CSV/formula injection: spreadsheets evaluate cells starting with = + - @ (also after a tab
-     * or CR), e.g. =HYPERLINK(…) or DDE payloads stored by an attacker in the database.
+     * CSV/formula injection: spreadsheets evaluate cells starting with = + - @ (also after a tab,
+     * CR or line feed), e.g. =HYPERLINK(…) or DDE payloads stored by an attacker in the database.
      * Such cells get a leading apostrophe; plain numbers like -5 are left alone. Cells that already
      * look neutralised get another one, so that restoreFormula() returns every value unchanged.
      */
@@ -122,7 +122,7 @@ class CsvExporter extends AbstractExporter
         if (self::isNeutralised($s)) {
             return "'" . $s;
         }
-        if ($s !== '' && strpos("=+-@\t\r", $s[0]) !== false && !is_numeric($s)) {
+        if ($s !== '' && strpos("=+-@\t\r\n", $s[0]) !== false && !is_numeric($s)) {
             return "'" . $s;
         }
         return $s;
@@ -136,7 +136,7 @@ class CsvExporter extends AbstractExporter
 
     private static function isNeutralised(string $s): bool
     {
-        return $s !== '' && $s[0] === "'" && preg_match('/^\'+[=+\-@\t\r]/', $s) === 1;
+        return $s !== '' && $s[0] === "'" && preg_match('/^\'+[=+\-@\t\r\n]/', $s) === 1;
     }
 
     /**

@@ -126,9 +126,12 @@ final class SqlController extends AbstractController
         if ($entry === null || $entry['conn'] !== $conn || $entry['driver'] !== (string) ($params['driver'] ?? '')) {
             return ['cancelled' => false, 'found' => false]; // not started yet, finished, or not ours
         }
-        // Flag first, so the running request reports the resulting error as a cancel.
-        $registry->markCancelled($sid, $runId);
         $db = $this->factory->connect($params);
+        // Flag first, so the running request reports the resulting error as a cancel. A run that has ended
+        // meanwhile must not be stopped: its backend may belong to somebody else by now.
+        if (!$registry->markCancelled($sid, $runId)) {
+            return ['cancelled' => false, 'found' => false];
+        }
         return ['cancelled' => $db->cancelBackend($entry['backend']), 'found' => true];
     }
 

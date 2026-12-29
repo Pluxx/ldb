@@ -6,6 +6,7 @@ namespace Ldb\Import;
 
 use Ldb\Db\ColumnKind;
 use Ldb\Db\DriverInterface;
+use Ldb\Db\MySqlDriver;
 use PDO;
 use PDOStatement;
 
@@ -47,6 +48,11 @@ final class BatchInserter
         $id = $db::id();
         $paramLimit = $id === 'sqlite' ? 999 : ($id === 'sqlsrv' ? 2000 : 60000);
         $this->batchSize = max(1, min($batchSize, intdiv($paramLimit, $n)));
+        if ($db instanceof MySqlDriver && !$db->isTransactional($table)) {
+            // The rows before a wrong one would stay and be inserted again one by one; MySQL also
+            // turns wrong values after the first row into something else instead of refusing them.
+            $this->batchSize = 1;
+        }
         $this->maxErrors = $maxErrors;
         $this->pdo = $db->pdo();
         $this->isSqlServer = $id === 'sqlsrv';

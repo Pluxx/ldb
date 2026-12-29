@@ -73,7 +73,7 @@ class MarkdownExporter extends AbstractExporter
 
     private function cell(string $s): string
     {
-        $s = str_replace(['\\', '|'], ['\\\\', '\\|'], $s);
+        $s = str_replace(['\\', '|', '<'], ['\\\\', '\\|', '\\<'], $s); // \<: no HTML from the data
         return str_replace(["\r\n", "\r", "\n"], '<br>', $s);
     }
 }

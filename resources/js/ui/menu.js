@@ -116,7 +116,7 @@ export function openMenu(anchor, items, opts = {}) {
   const offs = [];
   const outside = (e) => { if (!menu.contains(e.target) && !(anchorEl && anchorEl.contains(e.target))) close(); };
   // defer so the opening click doesn't immediately close it
-  setTimeout(() => {
+  const listenTimer = setTimeout(() => {
     offs.push(on(document, 'pointerdown', outside, true));
     offs.push(on(window, 'resize', () => close()));
     offs.push(on(window, 'blur', () => close()));
@@ -130,6 +130,8 @@ export function openMenu(anchor, items, opts = {}) {
   function close(selected) {
     if (closed) return;
     closed = true;
+    clearTimeout(listenTimer);
+    clearTimeout(typeTimer);
     offs.forEach((off) => off());
     leave(menu);
     if (anchorEl) anchorEl.setAttribute('aria-expanded', 'false');

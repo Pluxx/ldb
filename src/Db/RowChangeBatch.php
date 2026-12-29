@@ -55,6 +55,7 @@ final class RowChangeBatch
         $affected = [];
         $ids = [];
         $i = 0;
+        $isUndone = true;
         try {
             foreach ($this->plan as $i => $change) {
                 if ($change['op'] === 'insert') {
@@ -73,12 +74,13 @@ final class RowChangeBatch
             if ($own && $pdo->inTransaction()) {
                 try {
                     $pdo->rollBack();
+                    $isUndone = !$this->db instanceof MySqlDriver || !$this->db->isRollbackIncomplete();
                 } catch (\Throwable $ignored) {
                     // connection lost: the server rolls back by itself
                 }
             }
             $this->db->forgetTableInfo();
-            throw $this->failure($i, $e);
+            throw $this->failure($i, $e, $isUndone);
         }
         $this->db->forgetTableInfo();
         return ['sql' => $this->displaySql, 'affected' => $affected, 'insert_ids' => $ids, 'executed' => true];
@@ -105,11 +107,12 @@ final class RowChangeBatch
     }
 
     /** Database and API errors get the position of the failed change; anything else stays as it is. */
-    private function failure(int $i, \Throwable $e): \Throwable
+    private function failure(int $i, \Throwable $e, bool $isUndone): \Throwable
     {
         $op = $this->plan[$i]['op'] ?? '';
         $sql = $this->displaySql[$i] ?? null;
-        $message = 'Change ' . ($i + 1) . ' of ' . count($this->plan) . ' (' . strtoupper($op) . ') failed, all changes were rolled back: ' . $e->getMessage();
+        $message = 'Change ' . ($i + 1) . ' of ' . count($this->plan) . ' (' . strtoupper($op) . ') failed, '
+            . ($isUndone ? 'all changes were rolled back' : 'the changes before it stay, as the table has no transactions (e.g. MyISAM)') . ': ' . $e->getMessage();
         if ($e instanceof ApiException) {
             $wrapped = new ApiException($message, $e->getErrorCode(), $e->getHttpStatus(), $sql, $e);
         } elseif ($e instanceof \PDOException) {

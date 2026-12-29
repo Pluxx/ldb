@@ -293,7 +293,7 @@ final class SchemaComparer
         $renamed = [];
         foreach ($added as $new => $i) {
             $old = array_search($i, $removed, true);
-            if ($old !== false && $this->columnKey($s[$i]) == $this->columnKey($t[$i])) {
+            if ($old !== false && $this->columnKey($s[$i]) === $this->columnKey($t[$i])) {
                 $renamed[$old] = (string) $new;
             }
         }

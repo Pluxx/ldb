@@ -39,7 +39,7 @@ final class SqlSrvMonitor extends ServerMonitor
     public function slowLog(int $limit, string $source, string $order): array
     {
         $limit = self::limit($limit);
-        $orderBy = ['total' => 'qs.total_elapsed_time', 'avg' => 'qs.total_elapsed_time / qs.execution_count', 'count' => 'qs.execution_count'][self::orderKey($order)];
+        $orderBy = ['total' => 'qs.total_elapsed_time', 'avg' => 'qs.total_elapsed_time / NULLIF(qs.execution_count, 0)', 'count' => 'qs.execution_count'][self::orderKey($order)];
         // Times are microseconds. Statements that read the server's own statistics, as this monitor does, are left out.
         $rows = $this->rows(
             "SELECT TOP $limit

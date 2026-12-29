@@ -670,7 +670,7 @@ class PgSqlDriver extends AbstractPdoDriver
                 continue;
             }
             $column = $this->quoteIdentifier($c['name']);
-            $sequence = $this->quoteIdentifier($schema) . '.' . $this->quoteIdentifier(substr($table . '_' . $c['name'], 0, 59) . '_seq');
+            $sequence = $this->quoteIdentifier($schema) . '.' . $this->quoteIdentifier(mb_strcut($table . '_' . $c['name'], 0, 59, 'UTF-8') . '_seq');
             $type = ['int2' => 'smallint', 'int4' => 'integer', 'int8' => 'bigint'][$c['typname']] ?? 'bigint';
             $this->exec('CREATE SEQUENCE ' . $sequence . ' AS ' . $type . ' OWNED BY ' . $quotedTable . '.' . $column);
             $this->exec('ALTER TABLE ' . $quotedTable . ' ALTER COLUMN ' . $column

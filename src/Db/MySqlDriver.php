@@ -197,6 +197,30 @@ class MySqlDriver extends AbstractPdoDriver
         return (string) $this->fetchValue('SELECT @@SESSION.sql_mode');
     }
 
+    /** Name the server logged this connection in with. Behind a proxy it can be another one than was sent. */
+    public function loginName(): string
+    {
+        $user = (string) $this->fetchValue('SELECT USER()');
+        return substr($user, 0, (int) strrpos($user, '@'));
+    }
+
+    /** Whether changes of the table can be undone (not with MyISAM, Aria, MEMORY …). */
+    public function isTransactional(string $table): bool
+    {
+        return $this->fetchValue(
+            'SELECT e.TRANSACTIONS FROM information_schema.TABLES t JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE'
+                . ' WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ?',
+            [$this->requireDb(), $table],
+        ) === 'YES';
+    }
+
+    /** Whether the ROLLBACK that just ran could not undo everything (tables without transactions, e.g. MyISAM). */
+    public function isRollbackIncomplete(): bool
+    {
+        $warnings = $this->executeRaw('SHOW WARNINGS')->fetchAll(PDO::FETCH_ASSOC);
+        return in_array('1196', array_map('strval', array_column($warnings, 'Code')), true);
+    }
+
     /** Statement that sets the session's sql_mode; the value may come from a stored object. */
     public function setSqlModeSql(string $mode): string
     {
@@ -646,7 +670,7 @@ class MySqlDriver extends AbstractPdoDriver
         if (isset($stops[$type]) && preg_match($stops[$type], $ddl, $m, PREG_OFFSET_CAPTURE)) {
             $pos = (int) $m[0][1];
         } elseif (!isset($stops[$type])) {
-            $pos = strpos($ddl, '(');
+            $pos = preg_match('/^(?:`(?:[^`]|``)*`|[^`(])*+/', $ddl, $m) && strlen($m[0]) < strlen($ddl) ? strlen($m[0]) : false; // "(" outside of names
         }
         if ($pos === false) {
             return $ddl;
@@ -950,7 +974,7 @@ class MySqlDriver extends AbstractPdoDriver
             'SELECT IF(@@lower_case_table_names = 0, CAST(DATABASE() AS BINARY) = CAST(? AS BINARY), LOWER(DATABASE()) = LOWER(?))',
             [$this->database, $this->database],
         );
-        return $isCurrent && strncmp((string) $this->fetchOne('SHOW CREATE TABLE ' . $this->quoteIdentifier($table))['Create Table'], 'CREATE TEMPORARY', 16) !== 0;
+        return $isCurrent && strncmp((string) ($this->fetchOne('SHOW CREATE TABLE ' . $this->quoteIdentifier($table))['Create Table'] ?? ''), 'CREATE TEMPORARY', 16) !== 0;
     }
 
     /**
@@ -960,9 +984,14 @@ class MySqlDriver extends AbstractPdoDriver
      */
     public function explain(string $sql): array
     {
+        return $this->explainAs('TRADITIONAL', $sql);
+    }
+
+    private function explainAs(string $format, string $sql): array
+    {
         $mayWrite = preg_match('/^[\s(]*(?:SELECT|TABLE|VALUES)\b/i', $sql) !== 1
             && preg_match('/\b(?:INSERT|REPLACE|UPDATE|DELETE)\b/i', $sql) === 1;
-        return $this->queryAndUndo('EXPLAIN FORMAT=TRADITIONAL ' . $sql, 'START TRANSACTION' . ($mayWrite ? '' : ' READ ONLY'));
+        return $this->queryAndUndo('EXPLAIN FORMAT=' . $format . ' ' . $sql, 'START TRANSACTION' . ($mayWrite ? '' : ' READ ONLY'));
     }
 
     /** EXPLAIN with FORMAT=JSON / TREE (MySQL 8) / ANALYZE. JSON on MariaDB: EXPLAIN FORMAT=JSON works too. */
@@ -970,12 +999,12 @@ class MySqlDriver extends AbstractPdoDriver
     {
         switch (strtolower($format)) {
             case 'json':
-                return $this->query('EXPLAIN FORMAT=JSON ' . $sql, 10000);
+                return $this->explainAs('JSON', $sql);
             case 'tree':
                 if (!$this->since('8.0.16', null)) {
                     throw $this->mariaDb ? $this->unsupported('EXPLAIN FORMAT=TREE') : $this->needsVersion('EXPLAIN FORMAT=TREE', 'MySQL 8.0.16');
                 }
-                return $this->query('EXPLAIN FORMAT=TREE ' . $sql, 10000);
+                return $this->explainAs('TREE', $sql);
             case 'analyze':
                 if (!$this->since('8.0.18', '10.1.0')) {
                     throw $this->needsVersion('EXPLAIN ANALYZE', 'MySQL 8.0.18');
@@ -1264,6 +1293,17 @@ class MySqlDriver extends AbstractPdoDriver
         } catch (\PDOException $e) {
         }
         return $roles;
+    }
+
+    /** @return string[] grants of the current account, including those of its active roles */
+    public function ownGrants(): array
+    {
+        $using = '';
+        if (!$this->mariaDb && version_compare($this->numericVersion(), '8.0.0', '>=')) { // MariaDB lists them anyway
+            $roles = (string) $this->fetchValue('SELECT CURRENT_ROLE()');
+            $using = $roles === '' || $roles === 'NONE' ? '' : ' FOR CURRENT_USER() USING ' . $roles;
+        }
+        return array_map('strval', $this->executeRaw('SHOW GRANTS' . $using)->fetchAll(PDO::FETCH_COLUMN));
     }
 
     public function userGrants(string $user, ?string $host): array

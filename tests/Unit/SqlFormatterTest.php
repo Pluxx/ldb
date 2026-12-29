@@ -78,6 +78,7 @@ final class SqlFormatterTest extends TestCase
             'nested comment' => ['pgsql', "select 1 /* /* a */ from  b */ from t", "SELECT 1 /* /* a */ from  b */\nFROM t"],
             'range' => ['pgsql', 'for i in 1..10 loop', 'FOR i IN 1..10 loop'],
             'batches' => ['sqlsrv', "select 1\nGO 2\nselect 2", "select 1\nGO 2\nselect 2"],
+            'colon at the start' => ['mysql', ':x', ':x'],
             'delimiter' => ['mysql', "DELIMITER //\nselect 1//", "DELIMITER //\nselect 1//"],
         ];
     }

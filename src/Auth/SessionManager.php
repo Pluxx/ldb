@@ -321,9 +321,14 @@ final class SessionManager
     {
         $timeout = $this->config->int('session_idle_timeout', 1800);
         $last = (int) ($_SESSION[self::SLOT]['last'] ?? 0);
-        if ($timeout > 0 && $last > 0 && time() - $last > $timeout) {
-            $_SESSION[self::SLOT]['connections'] = [];
-            $_SESSION[self::SLOT]['transient'] = [];
+        if ($timeout <= 0 || $last <= 0 || time() - $last <= $timeout) {
+            return;
+        }
+        $hadSecrets = !empty($_SESSION[self::SLOT]['connections']) || !empty($_SESSION[self::SLOT]['transient']);
+        $_SESSION[self::SLOT]['connections'] = [];
+        $_SESSION[self::SLOT]['transient'] = [];
+        if ($hadSecrets) {
+            $this->issueKey(); // the old key would still open a copy of the session file
         }
     }
 

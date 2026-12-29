@@ -1,0 +1,1 @@
+import{a}from"./chunk-QDAMZMDM.js";import"./chunk-XXOAHIHY.js";import"./chunk-VSG2ZARX.js";import"./chunk-WUAB7GM2.js";import"./chunk-MYZOBRUZ.js";import"./chunk-RQFAGDSD.js";import"./chunk-IFIXJPI6.js";import"./chunk-43GC76PK.js";export{a as openShortcuts};

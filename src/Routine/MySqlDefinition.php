@@ -20,6 +20,7 @@ final class MySqlDefinition
         . '|SQL SECURITY (?:DEFINER|INVOKER)|COMMENT \')/';
 
     private string $ddl;
+    private bool $backslashEscapes;
     /** @var list<array{0:string,1:int,2:int}> upper-cased word, or first character of anything else; start; end */
     private array $tokens = [];
 
@@ -27,6 +28,7 @@ final class MySqlDefinition
     public function __construct(string $ddl, bool $backslashEscapes = true)
     {
         $this->ddl = $ddl;
+        $this->backslashEscapes = $backslashEscapes;
         $pattern = sprintf(self::TOKEN, $backslashEscapes ? '\\\\' : '', $backslashEscapes ? '\\\\.|' : '');
         $offset = 0;
         while (preg_match($pattern, $ddl, $m, PREG_UNMATCHED_AS_NULL, $offset)) {
@@ -173,9 +175,16 @@ final class MySqlDefinition
         for ($i = $from; $i < $to && isset($this->tokens[$i]); $i++) {
             $gap = $i > $from && $this->tokens[$i][1] > $this->tokens[$i - 1][2] ? ' ' : '';
             $token = substr($this->ddl, $this->tokens[$i][1], $this->tokens[$i][2] - $this->tokens[$i][1]);
-            $text .= $gap . ($token[0] === "'" ? "'" . str_replace("\\'", "''", substr($token, 1, -1)) . "'" : $token);
+            $text .= $gap . ($token[0] === "'" ? "'" . $this->withoutQuoteEscapes(substr($token, 1, -1)) . "'" : $token);
         }
         return $text;
+    }
+
+    private function withoutQuoteEscapes(string $quoted): string
+    {
+        return $this->backslashEscapes
+            ? (string) preg_replace_callback('/\\\\(.)/s', static fn(array $m): string => $m[1] === "'" ? "''" : $m[0], $quoted)
+            : $quoted;
     }
 
     /** Everything after the token before $index, comments included; null when there is nothing. */

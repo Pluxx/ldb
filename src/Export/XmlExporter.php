@@ -101,6 +101,6 @@ class XmlExporter extends AbstractExporter
     private function esc(string $s): string
     {
         $s = (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $s);
-        return htmlspecialchars($s, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        return str_replace("\r", '&#13;', htmlspecialchars($s, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')); // XML readers turn a plain CR into LF
     }
 }

@@ -126,6 +126,51 @@ final class CsvImporterTest extends TestCase
         $this->imp("PK\x03\x04\x14\0\0\0");
     }
 
+    /** @return array<string,array{0:string,1:string}> */
+    public function wrongEncodings(): array
+    {
+        return [
+            'Latin 1 as UTF-8' => ["id,name\n1,M\xfcller\n", 'UTF-8'],
+            'Shift_JIS with an invalid byte' => ["id,name\n1,a\n2,b\x81\n3,c\n", 'SJIS-win'],
+            'half a UTF-16 character' => [mb_convert_encoding("id,name\n1,a\n", 'UTF-16LE', 'UTF-8') . 'A', 'UTF-16LE'],
+            'cut UTF-8 character' => ["id,name\n1,\xe6\x97", 'UTF-8'],
+        ];
+    }
+
+    /**
+     * Each would lose characters or all following rows without an error.
+     * @dataProvider wrongEncodings
+     */
+    public function testWrongEncodingChangesNothing(string $csv, string $encoding): void
+    {
+        $this->db->pdo()->exec("INSERT INTO t VALUES (99,'old',NULL)");
+        try {
+            $this->imp($csv, ['encoding' => $encoding, 'truncate_first' => true]);
+            $this->fail('accepted');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('not valid ' . $encoding, $e->getMessage());
+        }
+        $this->assertSame(['old'], $this->names());
+    }
+
+    public function testCharactersOnTheEdgeOfAChunk(): void
+    {
+        $csv = "id,name\n";
+        for ($i = 1; $i <= 9000; $i++) {
+            $csv .= $i . ",日本語😀\n";
+        }
+        foreach (['', 'x', 'xx', 'xxx'] as $shift) {
+            $this->db->pdo()->exec('DELETE FROM t');
+            $this->assertSame([9000, []], array_values(array_intersect_key($this->imp($shift . "\n" . $csv, ['skip_rows' => 1]), ['rows' => 1, 'errors' => 1])));
+        }
+    }
+
+    public function testUnknownEncodingIsRefused(): void
+    {
+        $this->expectExceptionMessage('Unsupported encoding');
+        $this->imp("id\n1\n", ['encoding' => 'UTF-8/../x']);
+    }
+
     public function testShiftJis(): void
     {
         $utf = "id,name\n1,日本語のテスト\n2,表計算\n";

@@ -105,8 +105,10 @@ class SqlImporter
                 do {
                     // drain
                 } while ($st->nextRowset());
-            } catch (\Throwable $e) {
-                // drivers without multiple rowsets
+            } catch (\PDOException $e) {
+                if (($e->errorInfo[0] ?? null) !== 'IM001') { // else: a driver without multiple rowsets
+                    throw $e;
+                }
             }
             $st->closeCursor();
             return;
@@ -152,7 +154,16 @@ class SqlImporter
         if (strncmp($magic, 'BZh', 3) === 0) {
             return $this->openBzip2($path);
         }
+        return $this->readStream($path);
+    }
+
+    /** @return array{read:callable,close:callable} */
+    private function readStream(string $path): array
+    {
         $fh = fopen($path, 'rb');
+        if ($fh === false) {
+            throw new \RuntimeException('Cannot open import file');
+        }
         return [
             'read' => static function (int $n) use ($fh) {
                 return feof($fh) ? '' : fread($fh, $n);
@@ -183,20 +194,21 @@ class SqlImporter
         ];
     }
 
-    /** First entry of the archive. @return array{read:callable,close:callable} */
+    /** First file in the archive. @return array{read:callable,close:callable} */
     private function openZip(string $path): array
     {
         if (!class_exists('ZipArchive')) {
             throw new \RuntimeException('ZipArchive (ext-zip) is required for .zip files');
         }
         $zip = new \ZipArchive();
-        if ($zip->open($path) !== true || $zip->numFiles < 1) {
+        if ($zip->open($path) !== true) {
             throw new \RuntimeException('Cannot open zip file');
         }
-        $name = $zip->getNameIndex(0);
-        $stream = $zip->getStream((string) $name);
+        $entry = CompressedFile::zipEntry($zip);
+        $stream = $entry === null ? false : $zip->getStream((string) $zip->getNameIndex($entry));
         if (!is_resource($stream)) {
-            throw new \RuntimeException('Cannot read first zip entry');
+            $zip->close();
+            throw new \RuntimeException('The zip file contains no file that can be read');
         }
         return [
             'read' => static function (int $n) use ($stream) {
@@ -215,17 +227,17 @@ class SqlImporter
         if (!function_exists('bzopen')) {
             throw new \RuntimeException('bz2 extension is required for .bz2 files');
         }
-        $bz = bzopen($path, 'r');
-        if ($bz === false) {
-            throw new \RuntimeException('Cannot open bzip2 file');
-        }
+        $bz = CompressedFile::openBzip2($path);
         return [
             'read' => static function (int $n) use ($bz) {
-                $d = bzread($bz, $n);
-                return is_string($d) ? $d : '';
+                $data = '';
+                while ($data === '' && !feof($bz)) { // the filter may need more input before it has output
+                    $data = (string) fread($bz, $n);
+                }
+                return $data;
             },
             'close' => static function () use ($bz) {
-                bzclose($bz);
+                fclose($bz);
             },
         ];
     }

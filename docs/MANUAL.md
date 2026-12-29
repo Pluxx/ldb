@@ -369,7 +369,7 @@ is missing, defaults are used.
 |---|---|---|
 | `debug` | `false` | Detailed errors (stack traces) in API responses. Only for local debugging; never in production. |
 | `servers` | `[]` | Preset servers on the login page (see [3.2](#32-server-presets)). With no presets and `allow_arbitrary_server` off, presets for localhost MySQL/MariaDB and PostgreSQL are offered. |
-| `only_presets` | `false` | Only the presets can be used; no free host entry, and drivers without a preset are hidden (SQLite excepted). |
+| `only_presets` | `false` | Only the presets can be used; no free host entry, and drivers without a preset, SQLite included, are hidden. Also needed when a preset's `read_only` has to be binding, see [3.2](#32-server-presets). |
 | `allow_arbitrary_server` | `false` | Let the login form accept any host and port. Off by default so LDB cannot be used to probe internal hosts. Turn it on only on a trusted network. |
 | `read_only` | `false` | Force every connection to be read-only. See [Read-only connections](#read-only-connections). |
 | `sqlite_paths` | `[]` | Directories or glob patterns where SQLite files may be opened or created. Empty disables SQLite. Keep them outside the web root. See [3.3](#33-sqlite). |
@@ -383,6 +383,7 @@ is missing, defaults are used.
 | `stats_sample_rows` | `100000` | Column profile in the **Statistics** tab ([8.6](#86-table-statistics)): tables with more estimated rows (and all views) are profiled from a sample of about this many rows; **Profile full table** reads everything. `0` never samples. |
 | `max_rows_browse` | `1000` | Upper limit for rows per page when browsing a table (the page-size list offers 25 to 1000 and is capped by this value). |
 | `upload_max` | `67108864` (64 MiB) | Import size limit in bytes. PHP's `upload_max_filesize` and `post_max_size` also apply; the smallest of the three wins. |
+| `import_max_unpacked` | `4294967296` (4 GiB) | Largest size in bytes a compressed import file may unpack to. `0` = no limit. |
 | `theme_default` | `'system'` | Default theme: `light`, `dark` or `system`. Users can override it in the interface. |
 | `login_max_attempts` | `5` | Failed logins allowed per client IP and window. |
 | `login_window` | `300` | The window, in seconds. |
@@ -432,7 +433,7 @@ password; the host and port are fixed by you. Credentials are never stored in th
 | `driver` | `mysql` (also MariaDB and Percona), `pgsql`, `sqlsrv` or `sqlite`. Default `mysql`. |
 | `host`, `port` | Server address. The port defaults to the engine's standard port. |
 | `database` | Optional default database or schema to open after login. |
-| `read_only` | `true` forces read-only connections for this preset; users cannot turn it off. |
+| `read_only` | `true` forces read-only connections for this preset; users cannot turn it off. It applies to logins through this preset: where another preset or free host entry reaches the same server, set `only_presets` and mark every preset of it. |
 | `env` | `'production'`, `'staging'`, `'development'` or `'test'` (also `prod`, `stage`, `dev`). LDB shows a coloured badge next to the connection name, a coloured stripe at the top of the window (red, amber, green, violet) and prefixes the browser tab title, so environments are hard to confuse. Other values are ignored. |
 | `options` | Optional driver options, for example `['pdo_driver' => 'dblib']` for SQL Server. |
 
@@ -1267,8 +1268,10 @@ review before it runs; read-only connections see only the overview.
   routines, triggers and events are kept.
 - **Rename database**: MySQL cannot rename a database, so LDB copies it to the new name and then
   drops the old one, only when everything was copied (not the case for MariaDB sequences and the row history
-  of system-versioned tables). If the old one stays, the events are disabled in the new one. Privileges for the old name are not moved. LDB can only copy what your account
-  sees: the server hides triggers, events and routines from accounts without privileges on them.
+  of system-versioned tables). If the old one stays, the events are disabled in the new one. Privileges for the old name are not moved.
+- LDB can only copy what your account sees: the server hides triggers, events and routines from accounts without
+  privileges on them. If your account lacks `TRIGGER`, `EVENT` or `EXECUTE` for the whole database, the result lists
+  them as not copied (`trigger *`), and a rename keeps the old database.
 
 **PostgreSQL**
 - **Owner, comment & connection limit** (`-1` means unlimited). Encoding and locale are fixed at
@@ -1514,6 +1517,8 @@ files you also pick the existing **Target table**; until you do, it is the one n
 `upload_max_filesize` / `post_max_size`; larger files are rejected (**The file exceeds the upload
 limit of …**). Archives are decompressed as a stream and never extracted to disk. Compressed
 files need the matching PHP extension (`zlib`, `zip`, `bz2`). CSV files can only be compressed with gzip.
+LDB unpacks an archive once before it imports anything: damaged or incomplete files, and those that unpack to more than
+`import_max_unpacked`, are refused and change nothing. Of a zip file, the first file in it is imported.
 
 **Format**: **SQL** or **CSV**, detected from the file name. You can change it.
 
@@ -1527,7 +1532,8 @@ files need the matching PHP extension (`zlib`, `zip`, `bz2`). CSV files can only
   UTF-16 variants), Japanese (Shift_JIS/CP932, EUC-JP), Chinese (GB18030, Big5), Korean (EUC-KR,
   CP949), Vietnamese (Windows-1258), Cyrillic (Windows-1251, KOI8-R, KOI8-U), Arabic, Hebrew,
   Greek, Turkish, Baltic and Central European Windows code pages, and ISO-8859-1 to -15. Converting
-  non-UTF-8 files needs the PHP `iconv` extension. When a file is not valid UTF-8 LDB tries
+  non-UTF-8 files needs the PHP `iconv` extension. A file that is not valid in the chosen encoding is refused with the
+  line number before anything is imported or emptied. When a file is not valid UTF-8 LDB tries
   the encodings of your interface language (for example Shift_JIS in Japanese), then Windows-1252; check
   the preview.
 - **Delimiter**: **Detect automatically** (shows **Detected: …**), comma, semicolon, tab or pipe.

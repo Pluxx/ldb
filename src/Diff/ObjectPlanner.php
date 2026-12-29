@@ -163,6 +163,14 @@ final class ObjectPlanner
         $this->script->emit('create_routine', $this->definitions->adaptDdl($ddl), [$this->changeId('routine', $key)]);
     }
 
+    /** The script may be run in a session that goes on. */
+    public function finish(): void
+    {
+        if ($this->areBodiesUnchecked) {
+            $this->script->emit('create_routine', ['RESET check_function_bodies']);
+        }
+    }
+
     /** Whether a PostgreSQL routine without a quoted body, which is bound to the columns it uses, names a table whose columns change. */
     private function bindsChangedColumns(string $ddl): bool
     {

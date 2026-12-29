@@ -15,7 +15,7 @@ import { toast, toastError } from '../ui/toast.js';
 import { skeleton, errorState, callout, readOnlyState } from '../ui/feedback.js';
 import { t, plural, fmtNumber, fmtBytes, locale } from '../i18n/index.js';
 import { api, uploadForm } from '../api.js';
-import { href } from '../router.js';
+import { href, setLeaveGuard } from '../router.js';
 import { getDatabases, getObjects, getSchemas, getTableInfo, invalidate } from '../data.js';
 import { PREVIEW_BYTES, guessEncoding, previewCsv, defaultMapping } from './_import-csv.js';
 import { csvPreview } from './_import-preview.js';
@@ -29,6 +29,8 @@ function detectFormat(name) {
   const n = name.toLowerCase().replace(/\.(gz|zip|bz2)$/, '');
   return /\.(csv|tsv|txt)$/.test(n) ? 'csv' : 'sql';
 }
+let upload = null; // AbortController of the running upload, from the checks before it on
+
 /** Engines of MySQL that can take back emptying a table; other databases always can. */
 const TRANSACTIONAL = /^(innodb|rocksdb|tokudb|ndb)/i;
 const isCompressed = (name) => /\.(gz|zip|bz2)$/i.test(name);
@@ -325,6 +327,10 @@ export default {
 
     /* -------------------------------------------------------------- upload */
     const progress = createUploadProgress();
+    setLeaveGuard(el, {
+      dirty: () => !!upload && !progress.el.hidden, // during the checks nothing is sent yet
+      confirm: () => confirmDialog({ title: t('import.leaveTitle'), message: t('import.leaveMessage'), danger: true, confirmLabel: t('import.leave') }),
+    });
     const submitBtn = h('button', { type: 'button', class: 'btn btn-primary', onClick: () => start() }, icon('upload'), t('import.submit'));
     const cancelBtn = h('button', { type: 'button', class: 'btn', hidden: true, onClick: () => state.busy?.abort() }, t('common.cancel'));
     const submitHint = h('span', { class: 'text-[12.5px] text-muted' });
@@ -394,15 +400,18 @@ export default {
     async function start() {
       if (blocker() || state.busy) return;
       const fields = uploadFields(); // what is asked about is what is sent, whatever changes meanwhile
-      state.busy = new AbortController();
+      const own = new AbortController();
+      state.busy = own;
+      upload = own;
       updateSubmit();
       let isReady = false;
       try {
-        isReady = await isFileReadable() && await mayReplaceRows(fields) && body.isConnected;
+        isReady = await isFileReadable() && await mayReplaceRows(fields) && body.isConnected && !own.signal.aborted;
       } catch (e) {
         if (body.isConnected) toastError(e, t('import.failed'));
       }
       if (!isReady) {
+        if (upload === own) upload = null; // else: of a page opened since
         state.busy = null;
         updateSubmit();
         return;
@@ -414,7 +423,7 @@ export default {
       updateSubmit();
       progress.set(0, fields.file.size);
       try {
-        const res = await uploadForm('import.upload', fields, { onProgress: progress.set, signal: state.busy.signal });
+        const res = await uploadForm('import.upload', fields, { onProgress: progress.set, signal: own.signal });
         state.result = res;
         invalidate(conn, state.db);
         const n = state.format === 'csv' ? plural('import.rowsImported', res.rows ?? res.statements ?? 0) : plural('import.statementsRun', res.statements ?? 0);
@@ -427,12 +436,13 @@ export default {
         if (e.code !== 'aborted') toastError(e, t('import.failed'));
         else toast.info(t('import.cancelled'));
       } finally {
+        if (upload === own) upload = null; // else: of a page opened since
         state.busy = null;
         progress.el.hidden = true;
         cancelBtn.hidden = true;
         updateSubmit();
         drawResult();
-        if (state.result) showResult();
+        if (state.result && body.isConnected) showResult();
       }
     }
 
@@ -479,5 +489,10 @@ export default {
     await drawTarget();
     if (state.db) await loadTables();
     updateSubmit();
+  },
+
+  destroy() {
+    upload?.abort();
+    upload = null;
   },
 };

@@ -1288,7 +1288,7 @@ abstract class AbstractPdoDriver implements DriverInterface
         } finally {
             try {
                 $this->exec('ROLLBACK');
-            } catch (PDOException $e) { // connection lost, and the transaction with it
+            } catch (\PDOException $e) { // connection lost, and the transaction with it
             }
         }
     }

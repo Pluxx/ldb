@@ -6,6 +6,9 @@ namespace Ldb\Auth;
 
 use Ldb\Config;
 use Ldb\Db\DriverFactory;
+use Ldb\Db\DriverInterface;
+use Ldb\Db\MySqlDriver;
+use Ldb\Db\SqlSrvDriver;
 use Ldb\Http\ApiException;
 
 /**
@@ -28,6 +31,9 @@ final class LoginService
     public const PENDING = 'pending_2fa';
     public const PENDING_TTL = 300;
     public const MAX_CODE_ATTEMPTS = 5;
+
+    /** Old MySQL servers cut longer names to as many characters. */
+    private const MYSQL_SHORTEST_LIMIT = 16;
 
     /** Login channels (login() $via): the login form, an SSO token, a direct (plain credentials) login. */
     public const VIA_FORM = 'form';
@@ -86,6 +92,7 @@ final class LoginService
         try {
             $params = $this->factory->resolveLogin($input, $allowArbitrary);
             $db = $this->factory->connect(['create' => true] + $params);
+            $params += self::account($db, (string) $params['user']);
             $info = $db->serverInfo();
             $state = $this->bypassesTwoFactor($via) ? TwoFactor::OFF : $this->twoFactor->loginState($params);
             if ($via === self::VIA_SSO && $state === TwoFactor::ENABLED) {
@@ -101,6 +108,9 @@ final class LoginService
             $reason = self::failureReason($e);
             throw (new ApiException('Login failed: ' . self::preview($e->getMessage(), 300), 'db_error', 401, null, $e))
                 ->withDetails($reason === null ? [] : ['reason' => $reason]);
+        } catch (\Throwable $e) {
+            $this->limiter->settle($rateKey, $rateTag);
+            throw $e;
         }
         $meta = $this->meta($input, $params, $info);
 
@@ -222,6 +232,25 @@ final class LoginService
             $config->int('twofa_window', 900),
             is_string($dir) && $dir !== '' ? $dir : null,
         );
+    }
+
+    /**
+     * The account as the server names it: two spellings of one login must not be two logins for two-factor
+     * authentication. The connection itself keeps the name that worked.
+     * @return array{account?:string,case_sensitive?:bool} for TwoFactor::identity()
+     */
+    private static function account(DriverInterface $db, string $user): array
+    {
+        if ($db instanceof SqlSrvDriver) {
+            return $user === '' ? [] : $db->loginAccount(); // '' = the Windows account of the web server
+        }
+        if (!$db instanceof MySqlDriver) {
+            return [];
+        }
+        $name = $db->loginName();
+        $typed = (string) preg_replace("/^'(.*)'$/sD", '$1', $user); // MariaDB takes the quotes off before it cuts
+        $isCut = strlen($name) >= self::MYSQL_SHORTEST_LIMIT && strncmp($typed, $name, strlen($name)) === 0;
+        return $isCut ? ['account' => $name] : [];
     }
 
     /**

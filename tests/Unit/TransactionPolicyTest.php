@@ -42,6 +42,7 @@ final class TransactionPolicyTest extends TestCase
             'sqlite delete' => ['sqlite', 'DELETE FROM t', $ok],
             'sqlsrv insert' => ['sqlsrv', 'INSERT INTO t VALUES (1)', $ok],
             // transaction control
+            'mysql quoted autocommit' => ['mysql', 'SET `autocommit` = 0', $tx],
             'mysql begin' => ['mysql', 'BEGIN', $tx],
             'mysql start transaction' => ['mysql', 'start transaction read only', $tx],
             'mysql commit' => ['mysql', 'COMMIT', $tx],

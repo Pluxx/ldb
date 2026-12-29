@@ -127,6 +127,9 @@ return [
     // Maximum import upload size in bytes (also bounded by php.ini upload_max_filesize/post_max_size).
     'upload_max' => 64 * 1024 * 1024,
 
+    // Largest size in bytes a compressed import file (.gz, .zip, .bz2) may unpack to; 0 = no limit.
+    'import_max_unpacked' => 4 * 1024 * 1024 * 1024,
+
     // Export time limit in seconds for a single export request (0 = no limit), and optional PHP
     // memory_limit for exports (e.g. '512M' or '-1'; null = keep the php.ini value).
     'export_time_limit' => 0,

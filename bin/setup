@@ -89,6 +89,10 @@ function ensureDir(string $dir): void
 {
     if (!is_dir($dir) && !@mkdir($dir, 0700, true)) {
         fwrite(STDERR, "Warning: could not create $dir; create it (mode 0700, owned by the PHP user).\n");
+        return;
+    }
+    if (!file_exists("$dir/.htaccess")) { // the default is inside the project, which some web servers serve
+        @copy(dirname(__DIR__) . '/src/.htaccess', "$dir/.htaccess");
     }
 }
 

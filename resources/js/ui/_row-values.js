@@ -69,6 +69,15 @@ export const hasDefault = (col) => !!col.default_kind && col.default_kind !== 'n
 /** Whether an empty field of a new row stands for the DEFAULT (or the next number). */
 export const emptyMeansDefault = (col, mode) => !['edit', 'bulk'].includes(mode) && (!!col.auto_increment || (mode === 'insert' && hasDefault(col)));
 
+/** Digits a JavaScript number keeps exactly. */
+const EXACT_DIGITS = 15;
+
+/** A cell that held a number gets one again, unless that would change what was typed (long numbers, blanks). */
+export function editedValue(previous, entered) {
+  if (typeof previous !== 'number' || !/^-?\d+(\.\d+)?$/.test(entered ?? '')) return entered;
+  return entered.replace(/\D/g, '').length > EXACT_DIGITS ? entered : Number(entered);
+}
+
 /**
  * What to write for a field; undefined leaves the column out.
  * @param {object} f

@@ -438,7 +438,6 @@ final class SqlSrvRoutineEditor extends RoutineEditor
 
     private function commentSql(string $type, string $name, ?string $comment, bool $exists): array
     {
-        $args = "N'SCHEMA', " . self::lit($this->schema()) . ', ' . self::lit($type) . ', ' . self::lit($name);
         if ($comment === null || $comment === '') {
             return $exists ? ["EXEC sys.sp_dropextendedproperty @name = N'MS_Description', @level0type = N'SCHEMA', @level0name = " . self::lit($this->schema())
                 . ', @level1type = ' . self::lit($type) . ', @level1name = ' . self::lit($name)] : [];

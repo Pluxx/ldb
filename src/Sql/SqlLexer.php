@@ -102,6 +102,7 @@ final class SqlLexer
         $tokens = [];
         $len = strlen($sql);
         $i = 0;
+        $nameEnd = 0; // end of the last unquoted name: MySQL reads "t.5" right after one as table and column
         while ($i < $len) {
             $c = $sql[$i];
             $n = $i + 1 < $len ? $sql[$i + 1] : '';
@@ -193,7 +194,13 @@ final class SqlLexer
                     continue;
                 }
                 $tokens[] = ['w', $word];
-                $i = $j;
+                $i = $nameEnd = $j;
+                continue;
+            }
+            if ($this->dialect === 'mysql' && $i !== $nameEnd
+                && preg_match('/\G(?:\d+\.\d*(?:E[+-]?\d+)?|\.\d+(?:E[+-]?\d+)?|\d+E[+-]?\d+)/i', $sql, $m, 0, $i)) {
+                $tokens[] = ['n', '']; // "1.5INTO", ".5INTO" and "1e5INTO" are a number and a word
+                $i += strlen($m[0]);
                 continue;
             }
             if (ctype_digit($c) && $this->hasStrictTokens() && preg_match('/\G(0x[0-9A-F]*|\d+(\.\d*)?(E[+-]?\d*)?)/i', $sql, $m, 0, $i)) {
@@ -203,11 +210,11 @@ final class SqlLexer
             }
             if (ctype_digit($c)) {
                 $j = $i + 1;
-                while ($j < $len && (ctype_alnum($sql[$j]) || $sql[$j] === '.' || $sql[$j] === '_')) {
+                while ($j < $len && (ctype_alnum($sql[$j]) || $sql[$j] === '_' || ($sql[$j] === '.' && $this->dialect !== 'mysql'))) {
                     $j++;
                 }
                 $tokens[] = ['n', ''];
-                $i = $j;
+                $i = $nameEnd = $j;
                 continue;
             }
             $tokens[] = ['p', $c];

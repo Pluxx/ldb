@@ -27,6 +27,7 @@ import { bodyLine } from './_routine-error.js';
 import { createExecutor } from './_routine-execute.js';
 
 let cleanup = [];
+let gen = 0; // render generation: a render that awaited past its destroy() stops there
 
 /** "New procedure" / "New trigger" … */
 const newLabel = (kind, type) => t(kind === 'trigger' ? 'routines.newTrigger' : kind === 'event' ? 'routines.newEvent' : String(type).toUpperCase() === 'FUNCTION' ? 'routines.newFunction' : 'routines.newProcedure');
@@ -235,6 +236,8 @@ export default {
   title: (ctx) => ctx.object || newLabel(ctx.kind, ctx.params?.new || ctx.params?.type),
 
   async render(el, ctx) {
+    this.destroy();
+    const myGen = gen;
     const { conn, db, schema, caps, kind } = ctx;
     const readOnly = !!ctx.readOnly;
     const root = h('div', { class: 'flex min-h-0 flex-1 flex-col' }, skeleton({ rows: 8 }));
@@ -246,9 +249,11 @@ export default {
     try {
       loaded = await load(ctx);
     } catch (e) {
+      if (myGen !== gen) return;
       root.replaceChildren(errorState(e, { onRetry: () => this.render(el, ctx) }));
       return;
     }
+    if (myGen !== gen) return;
     const { driver, currentUser, types, objects, info } = loaded;
     const base = { conn, db, schema };
     const def = info ? structuredClone(info) : blankDef(kind, driver, ctx);
@@ -316,6 +321,7 @@ export default {
   },
 
   destroy() {
+    gen++;
     cleanup.forEach((f) => { try { f(); } catch { /* ignore */ } });
     cleanup = [];
   },

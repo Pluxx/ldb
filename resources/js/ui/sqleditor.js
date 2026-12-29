@@ -15,6 +15,7 @@
 import { h, cls, uid, modKey } from './dom.js';
 import { highlightedLines } from '../sql/highlight.js';
 import { statementAt } from '../sql/split.js';
+import { toastError } from './toast.js';
 import { t } from '../i18n/index.js';
 import { createEdits, WORD } from './_sqled-edits.js';
 import { createCaret } from './_sqled-caret.js';
@@ -175,7 +176,7 @@ export function createSqlEditor(o = {}) {
   function shortcut(e) {
     const mod = modKey(e);
     if (e.key === 'Enter' && mod) return e.shiftKey ? runAll : run;
-    if (mod && e.shiftKey && (e.key === 'F' || e.key === 'f')) return format;
+    if (mod && e.shiftKey && (e.key === 'F' || e.key === 'f')) return () => format().catch(toastError);
     if (mod && e.key === '/') return edits.toggleComment;
     if (e.ctrlKey && (e.key === ' ' || e.code === 'Space')) return () => popup.open({ force: true });
     return null;

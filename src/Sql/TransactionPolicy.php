@@ -209,7 +209,7 @@ final class TransactionPolicy
             return $w1 === 'TRANSACTION' ? self::TX_CONTROL : self::IMPLICIT_COMMIT; // START REPLICA/SLAVE/GROUP_REPLICATION
         }
         if ($w0 === 'SET') {
-            if (in_array(['w', 'AUTOCOMMIT'], $t, true)) { // also @@session.autocommit
+            if (in_array(['w', 'AUTOCOMMIT'], $t, true) || in_array(['q', 'AUTOCOMMIT'], $t, true)) { // also @@session.`autocommit`
                 return self::TX_CONTROL;
             }
             return $w1 === 'PASSWORD' ? self::IMPLICIT_COMMIT : self::OK;

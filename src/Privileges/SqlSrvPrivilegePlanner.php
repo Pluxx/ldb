@@ -79,7 +79,7 @@ final class SqlSrvPrivilegePlanner extends AbstractPrivilegePlanner
         $plan = new PrivilegePlan($this->ident($user, 'login name'), $current);
         $this->planLock($plan, $this->section($changes, 'account'));
         // "roles" is an alias
-        $this->planServerRoles($plan, $this->section($changes, 'server_roles') + $this->section($changes, 'roles'));
+        $this->planServerRoles($plan, array_merge_recursive($this->section($changes, 'server_roles'), $this->section($changes, 'roles')));
         $this->planNewDbUsers($plan, $user, $changes['create_db_user'] ?? []);
         $this->planDbRoles($plan, $user, $this->entries($changes, 'db_roles'));
         $changed = [];

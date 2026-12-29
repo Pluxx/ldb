@@ -70,7 +70,7 @@ final class PrivilegesController extends AbstractController
             $this->changes(),
             $this->request->bool('confirm_self'),
             $this->request->bool('stop_on_error'),
-            $this->request->optString('fingerprint'),
+            $this->request->string('fingerprint'),
         );
     }
 

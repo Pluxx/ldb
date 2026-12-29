@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ldb\Db;
 
 use Ldb\Http\ApiException;
+use Ldb\Privileges\MySqlGrantParser;
 
 /**
  * Copies a database: CREATE DATABASE (same defaults) → every base table via SHOW CREATE TABLE
@@ -24,6 +25,13 @@ final class MySqlDatabaseCopy
 {
     private const FK_CHECKS_OFF = 'SET FOREIGN_KEY_CHECKS = 0';
     private const FK_CHECKS_ON = 'SET FOREIGN_KEY_CHECKS = 1';
+
+    /** The server hides objects of these types without an error from accounts that have none of the privileges. */
+    private const VISIBLE_WITH = [
+        'trigger' => ['TRIGGER'],
+        'event' => ['EVENT'],
+        'routine' => ['EXECUTE', 'CREATE ROUTINE', 'ALTER ROUTINE', 'SHOW CREATE ROUTINE', 'SHOW_ROUTINE'],
+    ];
 
     /** Rounds of creating the objects that failed before (views may depend on each other). */
     private const MAX_OBJECT_ROUNDS = 10;
@@ -79,6 +87,7 @@ final class MySqlDatabaseCopy
         $this->add('session', '', $this->db->setSqlModeSql(MySqlDriver::COPY_SQL_MODE));
         $this->add('session', '', self::FK_CHECKS_OFF);
         $this->add('session', '', 'USE ' . $this->quotedTarget);
+        $this->skipHiddenObjects();
         $views = $this->planTables();
         $objects = $this->objects($views);
         foreach ($objects as [$group, $type, $name]) {
@@ -129,6 +138,48 @@ final class MySqlDatabaseCopy
     }
 
     // ------------------------------------------------------------------ planning
+
+    /** A move would delete what the account cannot see, so it then keeps the source (see execute()). */
+    private function skipHiddenObjects(): void
+    {
+        $held = $this->heldPrivileges();
+        foreach (self::VISIBLE_WITH as $type => $privileges) {
+            if (array_intersect(array_merge(['ALL PRIVILEGES', 'ALL'], $privileges), $held) === []) {
+                $this->skip($type, '*', 'the account has no ' . $privileges[0] . ' privilege for the whole database and may not see all of them');
+            }
+        }
+    }
+
+    /** @return string[] privileges of the account for the whole source database */
+    private function heldPrivileges(): array
+    {
+        $global = [];
+        $onDatabase = null; // only what all matching grants contain, as the server applies the most specific one
+        $revoked = [];
+        foreach ($this->db->ownGrants() as $line) {
+            if (strncmp($line, 'REVOKE ', 7) === 0) { // partial revoke of a global privilege
+                $grant = MySqlGrantParser::parse('GRANT ' . str_replace(' FROM ', ' TO ', substr($line, 7)));
+                $isHere = ($grant['on']['db'] ?? null) === $this->source;
+                $revoked = $isHere ? array_merge($revoked, array_column($grant['privileges'], 'name')) : $revoked;
+                continue;
+            }
+            $grant = MySqlGrantParser::parse($line);
+            $level = $grant['on']['level'] ?? null;
+            $names = array_column($grant['privileges'] ?? [], 'name');
+            if ($level === 'global') {
+                $global = array_merge($global, $names);
+            } elseif ($level === 'database' && $this->matchesSource((string) $grant['on']['db'])) {
+                $onDatabase = $onDatabase === null ? $names : array_intersect($onDatabase, $names);
+            }
+        }
+        return array_merge(array_diff($global, $revoked), $onDatabase ?? []);
+    }
+
+    /** @param string $pattern database name of a grant, with the wildcards % and _ */
+    private function matchesSource(string $pattern): bool
+    {
+        return (int) $this->db->fetchValue('SELECT CAST(? AS BINARY) LIKE CAST(? AS BINARY)', [$this->source, $pattern]) === 1;
+    }
 
     /** @param array{group?:string,type?:string,mode?:string} $extra */
     private function add(string $kind, string $name, string $sql, array $extra = []): void

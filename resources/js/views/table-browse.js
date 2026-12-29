@@ -118,6 +118,7 @@ export default {
       autoRefresh.dispose();
       stop.end(); // ends a Stop retry loop of this view
       toolbar.dispose();
+      grid.destroy();
     };
 
     toolbar.update();

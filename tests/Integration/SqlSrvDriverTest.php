@@ -368,6 +368,17 @@ final class SqlSrvDriverTest extends TestCase
         $this->assertSame('CASCADE', $d->tableInfo('books')['foreign_keys'][0]['on_delete']);
     }
 
+    /** Two-factor authentication relies on it. */
+    public function testLoginNameIsTheOneOfTheServer(): void
+    {
+        $params = (array) SqlSrvServer::params(null);
+        foreach ([strtoupper($params['user']), $params['user'] . ' '] as $typed) {
+            $d = new SqlSrvDriver();
+            $d->connect(['user' => $typed] + $params);
+            $this->assertSame(self::$d->loginAccount(), $d->loginAccount());
+        }
+    }
+
     public function testAlterIdentityDefaultAndComputedColumns(): void
     {
         $d = self::$d;
@@ -394,6 +405,10 @@ final class SqlSrvDriverTest extends TestCase
         $this->assertSame(['nvarchar(20)', true, 'x'], [$columns['n']['full_type'], $columns['n']['nullable'], $columns['n']['default']]);
         $this->assertSame(['AS ([b]*(2)) PERSISTED', 'About c'], [$columns['twice']['extra'], $columns['twice']['comment']]);
         $this->assertStringContainsString('CONSTRAINT [DF_n] DEFAULT', $d->createStatement('alter_me'));
+        $modify('twice', ['nullable' => false]);
+        $this->assertStringContainsString('PERSISTED NOT NULL', $d->createStatement('alter_me'));
+        $modify('twice', ['extra' => 'AS ([b]*(2))']);
+        $this->assertSame('AS ([b]*(2))', array_column($d->tableInfo('alter_me')['columns'], 'extra', 'name')['twice'], 'no longer PERSISTED');
 
         // the next identity value, for a table without and with rows
         foreach ([100, 200] as $next) {

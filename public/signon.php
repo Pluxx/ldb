@@ -23,7 +23,7 @@ try {
     error_log('[ldb] Direct login error: ' . get_class($e) . ': ' . $e->getMessage());
     header('Cache-Control: no-store');
     header('Referrer-Policy: no-referrer');
-    http_response_code(500);
+    http_response_code($e instanceof \Ldb\Http\ApiException ? $e->getHttpStatus() : 500);
     header('Content-Type: text/plain; charset=utf-8');
     echo "Sign-on failed.\n";
     exit;

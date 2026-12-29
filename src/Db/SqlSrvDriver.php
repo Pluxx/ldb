@@ -56,7 +56,7 @@ class SqlSrvDriver extends AbstractPdoDriver
 
     private function dsnValue(string $v): string
     {
-        if (strpbrk($v, ";\0{}") !== false) {
+        if (preg_match('/[;{}\x00-\x1F\x7F]/', $v) === 1) {
             throw ApiException::badRequest('Invalid character in connection parameter');
         }
         return $v;
@@ -99,6 +99,7 @@ class SqlSrvDriver extends AbstractPdoDriver
     public function connect(array $params): void
     {
         $this->params = $params;
+        $this->readOnly = !empty($params['read_only']);
         $this->productVersion = null;
         $this->pdoDriver = self::usesSqlsrvExtension($params) ? 'sqlsrv' : 'dblib';
         $options = [
@@ -126,6 +127,20 @@ class SqlSrvDriver extends AbstractPdoDriver
             $options,
         );
         $this->afterConnect($params);
+    }
+
+    /**
+     * The login as the server spells it: it also accepts "SA", "sa " and full-width letters for "sa".
+     * @return array{account?:string,case_sensitive?:bool}
+     */
+    public function loginAccount(): array
+    {
+        $row = $this->fetchOne("SELECT SUSER_SNAME() AS login, CAST(SERVERPROPERTY('Collation') AS nvarchar(128)) AS collation") ?? [];
+        $login = (string) ($row['login'] ?? '');
+        if ($login === '') {
+            return [];
+        }
+        return ['account' => $login, 'case_sensitive' => preg_match('/_(CS|BIN2?)(_|$)/', (string) $row['collation']) === 1];
     }
 
     protected function afterConnect(array $params): void

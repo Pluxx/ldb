@@ -280,6 +280,17 @@ final class ApplyChangesTest extends TestCase
         $d->updateRow($this->table, ['id' => 1], ['mask' => 'abc']);
     }
 
+    public function testFailureInATableWithoutTransactionsIsNotCalledUndone(): void
+    {
+        $d = $this->boot('MYSQL');
+        $d->pdo()->exec('ALTER TABLE ' . $d->quoteTable($this->table) . ' ENGINE = MyISAM');
+        $this->expectExceptionMessage('the changes before it stay');
+        $d->applyRowChanges($this->table, [
+            ['op' => 'update', 'key' => ['id' => 1], 'values' => ['name' => 'Zoe']],
+            ['op' => 'delete', 'key' => ['id' => 99]],
+        ]);
+    }
+
     /** Rows changed by a trigger, and the rows it selects, don't count. */
     public function testSqlServerTriggersDoNotCount(): void
     {

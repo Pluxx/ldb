@@ -39,6 +39,7 @@ import { createLinkMode, bindPointer, bindKeyboard } from './_erd-input.js';
 import { downloadSvg, downloadPng } from './_erd-export.js';
 
 let cleanup = [];
+let gen = 0; // render generation: a render that awaited past its destroy() stops there
 
 /** Card positions (once the user moved something) and viewport, kept per connection / database. */
 function createLayoutStore(key, diagram, viewport) {
@@ -288,7 +289,8 @@ export default {
 
   /** @param {{data?: object, focus?: string, link?: boolean}} [opts]  reload after an edit: new db.erd data, table to focus, link mode */
   async render(el, ctx, opts = {}) {
-    cleanup = [];
+    this.destroy();
+    const myGen = gen;
     const { conn, db, schema, caps = {} } = ctx;
     const canEdit = !ctx.readOnly;
     const canFk = canEdit && caps.foreign_keys !== false;
@@ -301,9 +303,11 @@ export default {
     try {
       [data] = await Promise.all([opts.data || api('db.erd', base), loadCardFonts()]);
     } catch (e) {
+      if (myGen !== gen) return;
       body.replaceChildren(errorState(e, { onRetry: () => this.render(el, ctx) }));
       return;
     }
+    if (myGen !== gen) return;
     const tables = data.tables || [];
     const rels = (data.relations || []).filter((r) => tables.some((x) => x.name === r.from_table) && tables.some((x) => x.name === r.to_table));
     stats.textContent = `${plural('erd.tables', tables.length)} · ${plural('erd.relations', rels.length)}`;
@@ -333,7 +337,6 @@ export default {
       const next = await api('db.erd', base);
       if (!svg.isConnected) return;
       layout.saveNow(renamed);
-      this.destroy();
       await this.render(el, ctx, { data: next, focus, link: link.on });
     };
     // editing actions and the table editor are loaded on demand
@@ -361,6 +364,7 @@ export default {
   },
 
   destroy() {
+    gen++;
     cleanup.forEach((fn) => { try { fn(); } catch { /* ignore */ } });
     cleanup = [];
   },
